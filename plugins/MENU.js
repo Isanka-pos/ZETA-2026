@@ -10,7 +10,7 @@ const categories = {
     "1": {
         title: "*⚡ 𝗔𝗟𝗟 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦*",
         items: [
-            "getdp","boom","settings","tiktok", "fb", "song","intragram","settings","alive","short"
+            "getdp","owner","boom","settings","tiktok", "fb", "song","intragram","settings","alive","short"
         ]
     }
 };
@@ -54,7 +54,7 @@ async (conn, mek, m, {
 │ 👤 *ᴜꜱᴇʀ* : ${pushname}
 ╰────────────⊷
 
-╭─── [ 📂 ᴄᴀᴛᴇɢᴏʀɪᴇꜱ ] ─⊷
+╭─── [ 📂 ᴀʟʟ ᴄᴍᴅ ] ─⊷
 ${categoryList}
 ╰───────────────⊷
 
@@ -111,7 +111,7 @@ ${categoryList}
                         isForwarded: true,
                         forwardedNewsletterMessageInfo: {
                             newsletterJid: "120363395674230271@newsletter",
-                            newsletterName: "𝐃𝐂𝐓-𝐌𝐃-𝐁𝐎𝐓",
+                            newsletterName: "ᴢᴇᴛᴀ-ᴍɪɴɪ",
                             serverMessageId: 2,
                         },
                     },
