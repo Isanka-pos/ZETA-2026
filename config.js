@@ -38,7 +38,7 @@ module.exports = {
     // widiyata). Meka danna one: aye methana thibba eka mokuth GitHub ekata push
     // unoth, wena kenekuta zip eka evva unoth — meka wisin database password eka
     // aye leak wenna puluwan. process.env eken denna nam eka override wela wada karai.
-    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://r7bh30EeVpJqYGK2:HTimlMMPyoUw8Drr@cluster0.rhp8xrl.mongodb.net/",
+    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://isankamalith5_db_user:r7bh30EeVpJqYGK2@cluster0.rhp8xrl.mongodb.net/?appName=Cluster0",
 
     // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
     // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
