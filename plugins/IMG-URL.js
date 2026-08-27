@@ -4,7 +4,7 @@ const axios = require('axios');
 const FormData = require('form-data');
 
 cmd({
-    pattern: "imgurl",
+    pattern: "short",
     desc: "Get image URL",
     category: "tools",
 },
