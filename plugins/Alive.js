@@ -1,0 +1,212 @@
+const mongoose = require('mongoose');
+const os = require('os');
+
+const config = require('../config');
+const { cmd } = require('../command');
+const { runtime } = require('../lib/functions');
+
+const SettingsSchema = new mongoose.Schema({
+    jid: { type: String, unique: true },
+    PREFIX: { type: String, default: config.PREFIX || '.' },
+    BOT_NAME: { type: String, default: 'ZETA MINI' },
+    WORK_MODE: { type: String, default: 'public' },
+    ALIVE_MSG: { type: String, default: '' }
+});
+
+const UserSettings =
+    mongoose.models.UserSettings ||
+    mongoose.model('UserSettings', SettingsSchema);
+
+const normalizeJid = (id) => {
+    if (!id || typeof id !== 'string') return '';
+    return id.split('@')[0].split(':')[0] + '@s.whatsapp.net';
+};
+
+cmd({
+    pattern: 'alive',
+    alias: ['status', 'online', 'a'],
+    desc: 'Check bot alive status',
+    category: 'main',
+    react: '⚡',
+    filename: __filename
+},
+async (conn, mek, m, { from, reply }) => {
+
+    try {
+        const botJid = normalizeJid(conn.user?.id || from);
+
+        let settings = await UserSettings.findOne({ jid: botJid });
+
+        if (!settings) {
+            settings = await UserSettings.create({
+                jid: botJid,
+                BOT_NAME: 'ZETA MINI'
+            });
+        }
+
+        const name = 'ZETA MINI';
+        const prefix = settings.PREFIX || config.PREFIX || '.';
+        const mode = settings.WORK_MODE
+            ? settings.WORK_MODE.toUpperCase()
+            : 'PUBLIC';
+
+        const ram = (
+            process.memoryUsage().heapUsed /
+            1024 /
+            1024
+        ).toFixed(2);
+
+        const uptime = runtime(process.uptime());
+
+        let aliveMessage;
+
+        if (settings.ALIVE_MSG) {
+
+            aliveMessage = settings.ALIVE_MSG
+                .replace(/%name/g, name)
+                .replace(/%prefix/g, prefix)
+                .replace(/%mode/g, mode)
+                .replace(/%runtime/g, uptime)
+                .replace(/%ram/g, `${ram} MB`);
+
+        } else {
+
+            aliveMessage = `
+╭━━━〔 ⚡ *ZETA MINI* ⚡ 〕━━━╮
+┃
+┃        🟢 *I'M ALIVE*
+┃
+┃  🤖 *BOT*     : ZETA MINI
+┃  ⚡ *PREFIX*  : ${prefix}
+┃  🌐 *MODE*    : ${mode}
+┃  ⏱️ *UPTIME*  : ${uptime}
+┃  💾 *RAM*     : ${ram} MB
+┃  🚀 *STATUS*  : ONLINE
+┃
+╰━━━━━━━━━━━━━━━━━━━━━━╯
+
+╭━━━〔 🔥 *QUICK MENU* 〕━━━╮
+┃
+┃  1️⃣  🏓 *PING*
+┃  2️⃣  📂 *MENU*
+┃
+╰━━━━━━━━━━━━━━━━━━━━━━╯
+
+> ⚡ *ZETA MINI IS READY*
+> 💀 *FAST • SMART • POWERFUL*
+`.trim();
+        }
+
+        await conn.sendMessage(
+            from,
+            {
+                text: aliveMessage
+            },
+            { quoted: mek }
+        );
+
+        // Wait for 1 / 2
+        const replyMsg = await new Promise((resolve) => {
+
+            let done = false;
+
+            const handler = (update) => {
+
+                const msg = update?.messages?.[0];
+
+                if (!msg) return;
+
+                if (msg.key?.remoteJid !== from) return;
+                if (msg.key?.fromMe) return;
+
+                const text =
+                    msg.message?.conversation ||
+                    msg.message?.extendedTextMessage?.text ||
+                    '';
+
+                if (['1', '2'].includes(text.trim())) {
+
+                    done = true;
+
+                    conn.ev.off(
+                        'messages.upsert',
+                        handler
+                    );
+
+                    resolve(msg);
+                }
+            };
+
+            conn.ev.on(
+                'messages.upsert',
+                handler
+            );
+
+            setTimeout(() => {
+
+                if (done) return;
+
+                conn.ev.off(
+                    'messages.upsert',
+                    handler
+                );
+
+                resolve(null);
+
+            }, 30000);
+        });
+
+        if (!replyMsg) return;
+
+        const selected =
+            (
+                replyMsg.message?.conversation ||
+                replyMsg.message?.extendedTextMessage?.text ||
+                ''
+            ).trim();
+
+        // 🏓 PING
+        if (selected === '1') {
+
+            return reply(`
+╭━━〔 🏓 *ZETA PONG* 〕━━╮
+┃
+┃  🟢 *STATUS* : ONLINE
+┃  ⚡ *SPEED*  : FAST
+┃  ⏱️ *UPTIME* : ${uptime}
+┃
+╰━━━━━━━━━━━━━━━━╯
+
+> ⚡ *ZETA MINI*
+`.trim());
+        }
+
+        // 📂 MENU
+        if (selected === '2') {
+
+            const fakeMek = {
+                ...replyMsg,
+                body: `${prefix}menu`
+            };
+
+            conn.ev.emit(
+                'messages.upsert',
+                {
+                    messages: [fakeMek],
+                    type: 'notify'
+                }
+            );
+        }
+
+    } catch (error) {
+
+        console.error(
+            '❌ ZETA ALIVE ERROR:',
+            error
+        );
+
+        return reply(
+            `❌ *ZETA MINI ERROR*\n\n${error.message}`
+        );
+    }
+});
