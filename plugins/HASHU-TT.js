@@ -29,101 +29,61 @@ async (conn, mek, m, {
 
         await reply("⏳ *ZETA MINI - Downloading TikTok video...*");
 
-        // API REQUEST - Using a more reliable TikTok API
-        const api = `https://api.tikmate.app/api/lookup?url=${encodeURIComponent(q)}`;
+        // USING YOUR WORKING API
+        const apiUrl = `https://whiteshadow-x-api.onrender.com/api/download/tiktok?url=${encodeURIComponent(q)}&apitoken=${API_TOKEN}`;
         
-        const response = await axios.get(api, { 
+        const response = await axios.get(apiUrl, { 
             timeout: 30000,
             headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept': 'application/json'
             }
         });
         
         const data = response.data;
-        console.log("TIKTOK API RESPONSE =>", JSON.stringify(data, null, 2));
+        console.log("API RESPONSE =>", JSON.stringify(data, null, 2));
 
-        // Extract video URL from Tikmate API response
-        let videoUrl = '';
-        let title = '';
-        let thumbnail = '';
-
-        // Tikmate API response format
-        if (data.video_url || data.url) {
-            videoUrl = data.video_url || data.url || '';
-            title = data.title || data.description || 'TikTok Video';
-            thumbnail = data.thumbnail || data.thumb || '';
+        // Check if API returned success
+        if (!data.success || !data.result || !data.result.data) {
+            return reply("❌ *ZETA MINI*\n\nFailed to fetch video data.\n\n*Error:* Invalid response from API");
         }
 
-        // If no video URL found, try alternative API
-        if (!videoUrl || !videoUrl.startsWith('http')) {
-            // Fallback API - SSSTikTok
-            const fallbackApi = `https://api.ssstik.io/convert?url=${encodeURIComponent(q)}`;
-            const fallbackResponse = await axios.get(fallbackApi, {
-                timeout: 30000,
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-                }
-            });
-            
-            const fallbackData = fallbackResponse.data;
-            console.log("FALLBACK API RESPONSE =>", JSON.stringify(fallbackData, null, 2));
-            
-            if (fallbackData.link) {
-                videoUrl = fallbackData.link;
-                title = fallbackData.title || 'TikTok Video';
-                thumbnail = fallbackData.thumbnail || fallbackData.thumb || '';
-            }
-        }
-
-        // Try regex extraction as last resort
-        if (!videoUrl || !videoUrl.startsWith('http')) {
-            const text = JSON.stringify(data);
-            // Match any MP4 URL
-            const mp4Match = text.match(/https?:\/\/[^\s"']+\.mp4[^\s"']*/gi);
-            if (mp4Match && mp4Match.length > 0) {
-                videoUrl = mp4Match[0].replace(/\\/g, '').replace(/"/g, '');
-            }
-            
-            // Try to find any video URL
-            if (!videoUrl || !videoUrl.startsWith('http')) {
-                const videoMatch = text.match(/https?:\/\/[^\s"']+(?:video|download|play)[^\s"']*/gi);
-                if (videoMatch && videoMatch.length > 0) {
-                    videoUrl = videoMatch[0].replace(/\\/g, '').replace(/"/g, '');
-                }
-            }
-        }
-
-        // Clean the URL
-        videoUrl = videoUrl.replace(/\\/g, '').trim();
-
-        console.log("FINAL VIDEO URL =>", videoUrl);
+        const videoData = data.result.data;
+        
+        // Extract video URLs
+        const videoUrl = videoData.play || videoData.hdplay || videoData.wmplay || '';
+        const title = videoData.title || 'TikTok Video';
+        const thumbnail = videoData.cover || videoData.origin_cover || 'https://files.catbox.moe/8k0m9p.jpg';
+        const duration = videoData.duration || 0;
+        const author = videoData.author?.nickname || videoData.author?.unique_id || 'Unknown';
+        const likes = videoData.digg_count || 0;
+        const comments = videoData.comment_count || 0;
+        const shares = videoData.share_count || 0;
 
         if (!videoUrl || !videoUrl.startsWith('http')) {
-            return reply("❌ *ZETA MINI*\n\nCould not extract video link.\nThe video might be private or unavailable.\n\n*Please try another TikTok video.*");
+            return reply("❌ *ZETA MINI*\n\nCould not extract video link.\nThe video might be private or unavailable.");
         }
 
-        // Set default values if not found
-        if (!title) title = "TikTok Video";
-        if (!thumbnail) thumbnail = "https://files.catbox.moe/8k0m9p.jpg";
-
-        // Get video info for better caption
-        let videoInfo = '';
-        if (title && title.length > 0) {
-            videoInfo = `📹 *${title.substring(0, 80)}*`;
-        }
+        // Create caption with video info
+        const caption = `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
+┃
+┃ 🤖 *Bot:* ZETA MINI
+┃ 📹 *Title:* ${title.substring(0, 60)}${title.length > 60 ? '...' : ''}
+┃ 👤 *Author:* ${author}
+┃ ⏱️ *Duration:* ${Math.floor(duration / 60)}:${(duration % 60).toString().padStart(2, '0')}
+┃ ❤️ *Likes:* ${likes.toLocaleString()}
+┃ 💬 *Comments:* ${comments.toLocaleString()}
+┃ 🔄 *Shares:* ${shares.toLocaleString()}
+┃ ✅ *Download Completed ⚡*
+┃
+╰━━━━━━━━━━━━━━━━━━⬣
+✨ *Powered by ZETA MINI* ✨`;
 
         // SEND VIDEO
         await conn.sendMessage(from, {
             video: { url: videoUrl },
             mimetype: "video/mp4",
-            caption: `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
-┃
-┃ 🤖 *Bot:* ZETA MINI
-┃ ${videoInfo}
-┃ ✅ *Download Completed ⚡*
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-✨ *Powered by ZETA MINI* ✨`,
+            caption: caption,
             contextInfo: {
                 externalAdReply: {
                     title: title.substring(0, 50),
@@ -144,24 +104,21 @@ async (conn, mek, m, {
     } catch (e) {
         console.log("ERROR =>", e.response?.data || e.message || e);
         
-        // Try one more API as last resort
+        // Try fallback API if main fails
         try {
-            // Try using tikdown API
-            const lastResortApi = `https://tikdown.org/api/ajaxSearch?q=${encodeURIComponent(q)}`;
-            const lastResortResponse = await axios.get(lastResortApi, {
+            const fallbackApi = `https://api.tikwm.com/api/?url=${encodeURIComponent(q)}`;
+            const fallbackResponse = await axios.get(fallbackApi, {
                 timeout: 15000,
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
                 }
             });
             
-            const lastData = lastResortResponse.data;
-            console.log("LAST RESORT API RESPONSE =>", JSON.stringify(lastData, null, 2));
-            
-            if (lastData.video) {
-                const videoUrl = lastData.video;
-                const title = lastData.title || 'TikTok Video';
-                const thumbnail = lastData.thumbnail || '';
+            const fallbackData = fallbackResponse.data;
+            if (fallbackData.data && fallbackData.data.play) {
+                const videoUrl = fallbackData.data.play;
+                const title = fallbackData.data.title || 'TikTok Video';
+                const thumbnail = fallbackData.data.cover || '';
                 
                 await conn.sendMessage(from, {
                     video: { url: videoUrl },
@@ -191,8 +148,8 @@ async (conn, mek, m, {
                 });
                 return;
             }
-        } catch (lastError) {
-            console.log("LAST RESORT ERROR =>", lastError.message);
+        } catch (fallbackError) {
+            console.log("FALLBACK ERROR =>", fallbackError.message);
         }
         
         reply("❌ *ZETA MINI*\n\nTikTok download failed.\n\n*Error:* " + (e.message || "Unknown error") + "\n\n*Please try another video or try again later.*");
