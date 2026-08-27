@@ -30,7 +30,7 @@ async (conn, mek, m, { from, reply }) => {
             message: {
                 contactMessage: {
                     displayName: `${sysBotName} ✨`,
-                    vcard: `BEGIN:VCARD\nVERSION:3.0\nFN:${sysBotName} ✨\nORG:MRHASHU\nTEL;type=CELL;type=VOICE;waid=${number}:+94 70 489 6880\nEND:VCARD`,
+                    vcard: `BEGIN:VCARD\nVERSION:3.0\nFN:${sysBotName} ✨\nORG:ZETA MINI\nTEL;type=CELL;type=VOICE;waid=${number}:+94 70 489 6880\nEND:VCARD`,
                     jpegThumbnail: thumb
                 }
             }
@@ -51,7 +51,7 @@ async (conn, mek, m, { from, reply }) => {
 │ 👤 *𝗨𝗦𝗘𝗥:* @${m.sender.split('@')[0]}
 │ ⚙️ *𝗠𝗢𝗗𝗘:* 𝗣𝗨𝗕𝗟𝗜𝗖
 ├───────────────◉
-│ ✨ *𝗨𝗟𝗧𝗥𝗔 𝗙𝗔𝗦𝗧 𝗪𝗔 𝗕𝗢𝗧*
+│ ✨ *𝗨𝗟𝗧𝗥𝗔 𝗙𝗔𝗦𝗧 𝗪𝗔 𝗭𝗘𝗧𝗔 𝗠𝗜𝗡𝗜 𝗕𝗢𝗧*
 ╰────────────────◉
 
 > ⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝐙𝐄𝐓𝐀 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`;
