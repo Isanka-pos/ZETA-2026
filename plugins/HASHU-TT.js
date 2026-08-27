@@ -20,38 +20,36 @@ async (conn, mek, m, {
     try {
         // CHECK URL
         if (!q) {
-            return reply("❌ *ZETA MINI*\n\n📌 Please provide a TikTok URL.\n\n*Example:* `.tiktok https://vt.tiktok.com/xxxxx/`");
+            return reply("❌ *ZETA MINI*\n\n📌 කරුණාකර TikTok URL එකක් ඇතුළත් කරන්න.\n\n*උදාහරණ:* `.tiktok https://vt.tiktok.com/xxxxx/`");
         }
 
         if (!q.includes("tiktok.com")) {
-            return reply("❌ *Invalid TikTok URL*\n\nPlease provide a valid TikTok video link.");
+            return reply("❌ *වලංගු TikTok URL එකක් නොවේ*\n\nකරුණාකර නිවැරදි TikTok වීඩියෝ ලින්ක් එකක් ඇතුළත් කරන්න.");
         }
 
-        await reply("⏳ *ZETA MINI - Downloading TikTok video...*");
+        await reply("⏳ *ZETA MINI - TikTok වීඩියෝව බාගත වෙමින්...*");
 
-        // USING YOUR WORKING API
+        // API CALL
         const apiUrl = `https://whiteshadow-x-api.onrender.com/api/download/tiktok?url=${encodeURIComponent(q)}&apitoken=${API_TOKEN}`;
         
         const response = await axios.get(apiUrl, { 
             timeout: 30000,
             headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Accept': 'application/json'
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
             }
         });
         
         const data = response.data;
-        console.log("API RESPONSE =>", JSON.stringify(data, null, 2));
 
-        // Check if API returned success
+        // CHECK RESPONSE
         if (!data.success || !data.result || !data.result.data) {
-            return reply("❌ *ZETA MINI*\n\nFailed to fetch video data.\n\n*Error:* Invalid response from API");
+            return reply("❌ *ZETA MINI*\n\nවීඩියෝ දත්ත ලබා ගැනීමට අසමත් විය.");
         }
 
         const videoData = data.result.data;
         
-        // Extract video URLs
-        const videoUrl = videoData.play || videoData.hdplay || videoData.wmplay || '';
+        // EXTRACT VIDEO URLS
+        const videoUrl = videoData.hdplay || videoData.play || videoData.wmplay || '';
         const title = videoData.title || 'TikTok Video';
         const thumbnail = videoData.cover || videoData.origin_cover || 'https://files.catbox.moe/8k0m9p.jpg';
         const duration = videoData.duration || 0;
@@ -59,27 +57,34 @@ async (conn, mek, m, {
         const likes = videoData.digg_count || 0;
         const comments = videoData.comment_count || 0;
         const shares = videoData.share_count || 0;
+        const plays = videoData.play_count || 0;
 
         if (!videoUrl || !videoUrl.startsWith('http')) {
-            return reply("❌ *ZETA MINI*\n\nCould not extract video link.\nThe video might be private or unavailable.");
+            return reply("❌ *ZETA MINI*\n\nවීඩියෝ ලින්ක් එක සොයා ගැනීමට නොහැකි විය.\nවීඩියෝව පෞද්ගලික හෝ නොමැති විය හැක.");
         }
 
-        // Create caption with video info
+        // FORMAT DURATION
+        const minutes = Math.floor(duration / 60);
+        const seconds = duration % 60;
+        const durationText = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+
+        // CREATE CAPTION
         const caption = `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
 ┃
 ┃ 🤖 *Bot:* ZETA MINI
-┃ 📹 *Title:* ${title.substring(0, 60)}${title.length > 60 ? '...' : ''}
-┃ 👤 *Author:* ${author}
-┃ ⏱️ *Duration:* ${Math.floor(duration / 60)}:${(duration % 60).toString().padStart(2, '0')}
-┃ ❤️ *Likes:* ${likes.toLocaleString()}
-┃ 💬 *Comments:* ${comments.toLocaleString()}
-┃ 🔄 *Shares:* ${shares.toLocaleString()}
-┃ ✅ *Download Completed ⚡*
+┃ 📹 *ශීර්ෂය:* ${title.substring(0, 50)}${title.length > 50 ? '...' : ''}
+┃ 👤 *හිමිකරු:* ${author}
+┃ ⏱️ *කාලය:* ${durationText}
+┃ 👁️ *නැරඹීම්:* ${plays.toLocaleString()}
+┃ ❤️ *ලයික්:* ${likes.toLocaleString()}
+┃ 💬 *අදහස්:* ${comments.toLocaleString()}
+┃ 🔄 *බෙදාගැනීම්:* ${shares.toLocaleString()}
+┃ ✅ *බාගත කිරීම සාර්ථකයි ⚡*
 ┃
 ╰━━━━━━━━━━━━━━━━━━⬣
-✨ *Powered by ZETA MINI* ✨`;
+✨ *ZETA MINI මගින් බල ගැන්වේ* ✨`;
 
-        // SEND VIDEO
+        // SEND VIDEO WITH THUMBNAIL
         await conn.sendMessage(from, {
             video: { url: videoUrl },
             mimetype: "video/mp4",
@@ -96,15 +101,15 @@ async (conn, mek, m, {
             }
         }, { quoted: mek });
 
-        // Success reaction
+        // SUCCESS REACTION
         await conn.sendMessage(from, {
             react: { text: "✅", key: mek.key }
         });
 
     } catch (e) {
-        console.log("ERROR =>", e.response?.data || e.message || e);
+        console.log("ERROR =>", e.message);
         
-        // Try fallback API if main fails
+        // FALLBACK API
         try {
             const fallbackApi = `https://api.tikwm.com/api/?url=${encodeURIComponent(q)}`;
             const fallbackResponse = await axios.get(fallbackApi, {
@@ -127,10 +132,10 @@ async (conn, mek, m, {
 ┃
 ┃ 🤖 *Bot:* ZETA MINI
 ┃ 📹 *${title.substring(0, 80)}*
-┃ ✅ *Download Completed ⚡*
+┃ ✅ *බාගත කිරීම සාර්ථකයි ⚡*
 ┃
 ╰━━━━━━━━━━━━━━━━━━⬣
-✨ *Powered by ZETA MINI* ✨`,
+✨ *ZETA MINI මගින් බල ගැන්වේ* ✨`,
                     contextInfo: {
                         externalAdReply: {
                             title: title.substring(0, 50),
@@ -152,6 +157,6 @@ async (conn, mek, m, {
             console.log("FALLBACK ERROR =>", fallbackError.message);
         }
         
-        reply("❌ *ZETA MINI*\n\nTikTok download failed.\n\n*Error:* " + (e.message || "Unknown error") + "\n\n*Please try another video or try again later.*");
+        reply(`❌ *ZETA MINI*\n\nTikTok බාගත කිරීම අසාර්ථකයි.\n\n*දෝෂය:* ${e.message || "නොදන්නා දෝෂයක්"}\n\n*කරුණාකර වෙනත් වීඩියෝවක් උත්සාහ කරන්න.*`);
     }
 });
