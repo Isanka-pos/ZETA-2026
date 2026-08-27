@@ -11,8 +11,8 @@ cmd({
 async (conn, mek, m, { from }) => {
     try {
         // Owner's contact info
-        const ownerNumber = '94763353367'; // Replace this with the actual owner number
-        const ownerName = '𝗠𝗥 𝗜𝗦𝗔𝗡𝗞𝗔'; // Replace this with the owner's name
+        const ownerNumber = '94703457206'; // Replace this with the actual owner number
+        const ownerName = '𝗠𝗥 𝗛𝗔𝗦𝗛𝗨𝗨'; // Replace this with the owner's name
         const organization = 'ᴄʏʙᴇʀ ꜱᴏᴄɪᴇᴛʏ'; // Optional: replace with the owner's organization
 
         // Create a vCard (contact card) for the owner
@@ -35,7 +35,7 @@ async (conn, mek, m, { from }) => {
         await conn.sendMessage(from, {
             text: `This is the owner's contact: ${ownerName}`,
             contextInfo: {
-                mentionedJid: [ownerNumber + '@s.whatsapp.net'], // Mention the owner
+                mentionedJid: [ownerNumber.replace('94703457206') + '94703457206@s.whatsapp.net'], // Mention the owner
                 quotedMessageId: sentVCard.key.id // Reference the vCard message
             }
         }, { quoted: mek });

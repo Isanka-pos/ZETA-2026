@@ -43,11 +43,7 @@ async (conn, mek, m, { from, q, reply }) => {
     }
 
         const apiUrl = `${BASE_URL}/api/fb/dl?apiKey=${API_KEY}&text=${encodeURIComponent(text)}`;
-        // Free-tier hosted APIs (Railway/Vercel) often "sleep" when idle and can
-        // take 30-90s to cold-start on the first request, or hang forever if the
-        // service is down. Without a timeout, axios waits indefinitely — this is
-        // the #1 cause of "the bot replies ~1 minute later". Fail fast instead.
-        const response = await axios.get(apiUrl, { timeout: 20000 });
+        const response = await axios.get(apiUrl);
         const data = response.data;
 
         if (!data || !data.success) {
@@ -61,10 +57,6 @@ async (conn, mek, m, { from, q, reply }) => {
 
     } catch (e) {
         console.error(e);
-        if (e.code === 'ECONNABORTED') {
-            reply("⌛ The download API took too long to respond (timed out). Try again in a bit.");
-        } else {
-            reply("Execution error occurred.");
-        }
+        reply("Execution error occurred.");
     }
 });
