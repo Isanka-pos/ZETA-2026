@@ -18,17 +18,12 @@ async (conn, mek, m, {
 }) => {
 
     try {
-
         // CHECK URL
         if (!q) {
             return reply("❌ *ZETA MINI*\n\n📌 Please provide a TikTok URL.\n\n*Example:* `.tiktok https://vt.tiktok.com/xxxxx/`");
         }
 
-        if (
-            !q.includes("tiktok.com") &&
-            !q.includes("vm.tiktok.com") &&
-            !q.includes("vt.tiktok.com")
-        ) {
+        if (!q.includes("tiktok.com")) {
             return reply("❌ *Invalid TikTok URL*\n\nPlease provide a valid TikTok video link.");
         }
 
@@ -36,105 +31,68 @@ async (conn, mek, m, {
 
         // API REQUEST
         const api = `https://whiteshadow-x-api.onrender.com/api/download/tiktok?url=${encodeURIComponent(q)}&apitoken=${API_TOKEN}`;
-
-        const response = await axios.get(api, { timeout: 30000 });
+        
+        const response = await axios.get(api, { 
+            timeout: 60000,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            }
+        });
+        
         const data = response.data;
+        console.log("TIKTOK API FULL RESPONSE =>", JSON.stringify(data, null, 2));
 
-        console.log("TIKTOK API =>", JSON.stringify(data, null, 2));
+        // Try to extract video URL from various possible response formats
+        let videoUrl = '';
+        let title = '';
+        let thumbnail = '';
 
-        // FIND VIDEO URL - Multiple response format support
-        const findVideo = (obj) => {
-            if (!obj) return null;
+        // Format 1: data.result.video or data.result.url
+        if (data.result) {
+            videoUrl = data.result.video || data.result.videoUrl || data.result.url || data.result.play || data.result.hdplay || data.result.download || '';
+            title = data.result.title || data.result.desc || data.result.description || '';
+            thumbnail = data.result.thumbnail || data.result.cover || data.result.image || '';
+        }
 
-            // STRING
-            if (typeof obj === "string") {
-                if (
-                    obj.startsWith("http") &&
-                    (
-                        obj.includes(".mp4") ||
-                        obj.includes("video") ||
-                        obj.includes("download")
-                    )
-                ) {
-                    return obj;
-                }
-            }
-
-            // OBJECT
-            if (typeof obj === "object") {
-                // Check common keys first
-                const commonKeys = ['video', 'videoUrl', 'url', 'download', 'play', 'hdplay', 'watermark', 'no_watermark', 'nowatermark'];
-                
-                for (let key of commonKeys) {
-                    if (obj[key] && typeof obj[key] === "string" && obj[key].startsWith("http")) {
-                        return obj[key];
-                    }
-                }
-
-                // Recursive search
-                for (let key in obj) {
-                    const found = findVideo(obj[key]);
-                    if (found) return found;
-                }
-            }
-
-            return null;
-        };
-
-        // GET VIDEO URL
-        let videoUrl = findVideo(data);
-        
-        // If no direct URL found, try to find in specific paths
+        // Format 2: data.data.video or data.data.url
         if (!videoUrl && data.data) {
-            videoUrl = findVideo(data.data);
-        }
-        
-        if (!videoUrl && data.result) {
-            videoUrl = findVideo(data.result);
+            videoUrl = data.data.video || data.data.videoUrl || data.data.url || data.data.play || data.data.hdplay || data.data.download || '';
+            title = data.data.title || data.data.desc || data.data.description || '';
+            thumbnail = data.data.thumbnail || data.data.cover || data.data.image || '';
         }
 
-        console.log("VIDEO URL =>", videoUrl);
-
+        // Format 3: Direct fields
         if (!videoUrl) {
-            // Try to find any URL in the response
-            const allUrls = JSON.stringify(data).match(/https?:\/\/[^\s"']+/g);
-            if (allUrls && allUrls.length > 0) {
-                videoUrl = allUrls.find(url => 
-                    url.includes(".mp4") || 
-                    url.includes("video") || 
-                    url.includes("download")
-                );
+            videoUrl = data.video || data.videoUrl || data.url || data.play || data.hdplay || data.download || '';
+            title = data.title || data.desc || data.description || '';
+            thumbnail = data.thumbnail || data.cover || data.image || '';
+        }
+
+        // Format 4: Check for no_watermark or watermark fields
+        if (!videoUrl) {
+            const allData = JSON.stringify(data);
+            const urls = allData.match(/https?:\/\/[^\s"']+\.mp4[^\s"']*/g);
+            if (urls && urls.length > 0) {
+                videoUrl = urls[0].replace(/\\/g, '');
             }
         }
 
-        if (!videoUrl) {
-            return reply("❌ *ZETA MINI*\n\nTikTok download link not found.\nThe video might be private or deleted.");
+        // Clean the URL (remove escape characters)
+        videoUrl = videoUrl.replace(/\\/g, '').trim();
+
+        console.log("FINAL VIDEO URL =>", videoUrl);
+
+        if (!videoUrl || !videoUrl.startsWith('http')) {
+            return reply("❌ *ZETA MINI*\n\nCould not extract video link.\nThe API might have changed its response format.\n\n*Please try another TikTok video.*");
         }
 
-        // TITLE
-        const title = 
-            data?.title || 
-            data?.desc ||
-            data?.description ||
-            data?.result?.title ||
-            data?.data?.title ||
-            data?.data?.desc ||
-            "TIKTOK VIDEO";
-
-        // THUMBNAIL
-        const thumb = 
-            data?.thumbnail ||
-            data?.cover ||
-            data?.result?.thumbnail ||
-            data?.data?.cover ||
-            data?.data?.thumbnail ||
-            "https://files.catbox.moe/8k0m9p.jpg";
+        // Set default values if not found
+        if (!title) title = "TIKTOK VIDEO";
+        if (!thumbnail) thumbnail = "https://files.catbox.moe/8k0m9p.jpg";
 
         // SEND VIDEO
         await conn.sendMessage(from, {
-            video: {
-                url: videoUrl
-            },
+            video: { url: videoUrl },
             mimetype: "video/mp4",
             caption: `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
 ┃
@@ -148,7 +106,7 @@ async (conn, mek, m, {
                 externalAdReply: {
                     title: title.substring(0, 50),
                     body: "🎵 ZETA MINI - TikTok Downloader",
-                    thumbnailUrl: thumb,
+                    thumbnailUrl: thumbnail,
                     mediaType: 1,
                     renderLargerThumbnail: true,
                     sourceUrl: q
@@ -163,6 +121,6 @@ async (conn, mek, m, {
 
     } catch (e) {
         console.log("ERROR =>", e.response?.data || e.message || e);
-        reply("❌ *ZETA MINI*\n\nTikTok download failed.\nThe server might be busy or the URL is invalid.\n\n*Please try again later.*");
+        reply("❌ *ZETA MINI*\n\nTikTok download failed.\n\n*Error:* " + (e.message || "Unknown error"));
     }
 });
