@@ -54,7 +54,16 @@ if (!MONGODB_URI) {
 }
 
 // ── DATABASE CONNECTION & INDEX SYNC ──
-mongoose.connect(MONGODB_URI)
+mongoose.connect(MONGODB_URI, {
+    // Fast-fail instead of hanging for a long time when the cluster is
+    // overloaded/unreachable — a shared/leaked MongoDB URI (see config.js)
+    // means this cluster can be under heavy load from OTHER bot deployments
+    // using the same connection string, which is a common cause of every
+    // command feeling slow (every incoming message does a settings lookup).
+    serverSelectionTimeoutMS: 8000,
+    socketTimeoutMS: 20000,
+    maxPoolSize: 20
+})
     .then(async () => {
         console.log('ZETA MINI Mongodb 𝐂ᴏɴɴᴇᴄᴛᴇ Connected ✅ ');
         try {
