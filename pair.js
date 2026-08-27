@@ -54,18 +54,9 @@ if (!MONGODB_URI) {
 }
 
 // ── DATABASE CONNECTION & INDEX SYNC ──
-mongoose.connect(MONGODB_URI, {
-    // Fast-fail instead of hanging for a long time when the cluster is
-    // overloaded/unreachable — a shared/leaked MongoDB URI (see config.js)
-    // means this cluster can be under heavy load from OTHER bot deployments
-    // using the same connection string, which is a common cause of every
-    // command feeling slow (every incoming message does a settings lookup).
-    serverSelectionTimeoutMS: 8000,
-    socketTimeoutMS: 20000,
-    maxPoolSize: 20
-})
+mongoose.connect(MONGODB_URI)
     .then(async () => {
-        console.log('ZETA MINI Mongodb 𝐂ᴏɴɴᴇᴄᴛᴇ Connected ✅ ');
+        console.log('Hashu Mongodb 𝐂ᴏɴɴᴇᴄᴛᴇ Connected ✅ ');
         try {
             await UserSettings.syncIndexes();
             console.log('✅ User Settings Indexes Synced Successfully!');
@@ -86,12 +77,12 @@ const Session = mongoose.model('Session', SessionSchema);
 const SettingsSchema = new mongoose.Schema({
     jid: { type: String, unique: true, required: true }, 
     PREFIX: { type: String, default: config.PREFIX || '.' },
-    BOT_NAME: { type: String, default: config.BOT_NAME || 'ZETA MINI' },
+    BOT_NAME: { type: String, default: config.BOT_NAME || 'DCT-MD-MINI-V6' },
     AUTO_REACT: { type: Boolean, default: config.AUTO_REACT || false },
     WORK_MODE: { type: String, default: 'public' }, 
     AUTO_READ_STATUS: { type: Boolean, default: config.AUTO_READ_STATUS || false },
     AUTO_TYPING: { type: Boolean, default: config.AUTO_TYPING || false },
-    ALIVE_LOGO: { type: String, default: 'https://files.catbox.moe/nmf72n.jpg' },
+    ALIVE_LOGO: { type: String, default: 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg' },
     ALIVE_MSG: { type: String, default: '' },
     ANTILINK: { type: Boolean, default: false },
     ANTIDELETE: { type: Boolean, default: false },
@@ -369,7 +360,7 @@ async function loadUserConfigFromMongo(jid) {
             settings = await UserSettings.create({ 
                 jid: jid, 
                 PREFIX: config.PREFIX || '.',
-                BOT_NAME: config.BOT_NAME || 'ZETA MINI',
+                BOT_NAME: config.BOT_NAME || 'DCT-MD-MINI-V6',
                 AUTO_REACT: config.AUTO_REACT || false,
                 WORK_MODE: 'public',
                 AUTO_READ_STATUS: config.AUTO_READ_STATUS || false,
@@ -382,7 +373,7 @@ async function loadUserConfigFromMongo(jid) {
         console.error('Error loading settings from Mongo:', e);
         return { 
             PREFIX: config.PREFIX || '.', 
-            BOT_NAME: config.BOT_NAME || 'ZETA MINI', 
+            BOT_NAME: config.BOT_NAME || 'DCT-MD-MINI-V6', 
             AUTO_REACT: config.AUTO_REACT || false,
             WORK_MODE: 'public',
             AUTO_READ_STATUS: config.AUTO_READ_STATUS || false,
@@ -999,7 +990,7 @@ async function Pair(number, res = null) {
                 const currentSettings = await loadUserConfigFromMongo(botNumber2);
 
                 const prefix     = currentSettings.PREFIX || '.';
-                const botName    = currentSettings.BOT_NAME || 'ZETA MINI';
+                const botName    = currentSettings.BOT_NAME || 'DCT-MD-MINI-V6';
                 const autoReact  = currentSettings.AUTO_REACT;
                 const workMode   = currentSettings.WORK_MODE || 'public';
                 const autoTyping = currentSettings.AUTO_TYPING;
@@ -1348,7 +1339,7 @@ app.get('/pair', async (req, res) => {
 // key ekk nathuwa kawruth access karanna denne na. .env / Railway Variables
 // walin ADMIN_KEY ekk danna (nathnam dashboard eka wada karanne na).
 // ⚠️ config.js eke ADMIN_KEY eka priority (env eken override karanna one welawakata puluwan).
-// Default eka "ZETA MINI" — deployed public karanawnam config.js eke value eka change karanna.
+// Default eka "HASHUU" — deployed public karanawnam config.js eke value eka change karanna.
 const ADMIN_KEY = process.env.ADMIN_KEY || config.ADMIN_KEY || '';
 function requireAdminKey(req, res, next) {
     if (!ADMIN_KEY) {
