@@ -5,7 +5,7 @@ module.exports = {
 
     // Default bot name eka - settings walin wenas karanna puluwan, ehema
     // wenas nokaruwoth me default eka thamai hama command ekakama pennanne.
-    BOT_NAME: "DCT-MD-MINI-V7",
+    BOT_NAME: "ZETA-MD-MINI-V7",
 
     // Bot owner ge personal WhatsApp number eka (country code samaga, + / spaces nathuwa,
     // uda: "94711234567"). Meka danna owner commands walata full access denna, saha
@@ -13,7 +13,7 @@ module.exports = {
     // Oyage number eka danne methanata — meka danna number ekata *hama bot session
     // ekakatama* (deploy karapu okkoma numbers walata) full owner command access
     // + guaranteed 👨‍💻 react ekk ලැබෙනවා.
-    OWNER_NUMBER: "94763302383",
+    OWNER_NUMBER: "94763353368",
 
     // ⚠️ IMPORTANT: WhatsApp aluth accounts walata group/community messages walin
     // sender eka evann "@lid" (Linked ID) widihatai enne, phone number ekak nemei.
@@ -38,13 +38,13 @@ module.exports = {
     // widiyata). Meka danna one: aye methana thibba eka mokuth GitHub ekata push
     // unoth, wena kenekuta zip eka evva unoth — meka wisin database password eka
     // aye leak wenna puluwan. process.env eken denna nam eka override wela wada karai.
-    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://yecaj46269_db_user:I2KESBU8kmjQP3Do@cluster0.ibdcu7h.mongodb.net/?appName=Cluster0",
+    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://Isanka_31:Isanka#000@cluster0.m68lfzm.mongodb.net/",
 
     // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
     // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
     // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
-    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://dct-mini-server3-production.up.railway.app",
+    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeroofc-c79b4715b76c.herokuapp.com/",
 
     // /dashboard access karanna one password eka.
-    ADMIN_KEY: process.env.ADMIN_KEY || "HASHUUOFC123"
+    ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000"
 };
