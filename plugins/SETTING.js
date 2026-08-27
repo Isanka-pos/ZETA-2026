@@ -73,7 +73,7 @@ async (conn, mek, m, { from, reply, botName }) => {
         const displayMode   = settings?.WORK_MODE
             ? settings.WORK_MODE.charAt(0).toUpperCase() + settings.WORK_MODE.slice(1)
             : 'Public';
-        const aliveLogo = settings?.ALIVE_LOGO || 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg';
+        const aliveLogo = settings?.ALIVE_LOGO || 'https://files.catbox.moe/nmf72n.jpg';
 
         const number = "13135550002";
         const jid    = number + "@s.whatsapp.net";
@@ -90,7 +90,7 @@ async (conn, mek, m, { from, reply, botName }) => {
             message: {
                 contactMessage: {
                     displayName: displayName,
-                    vcard: `BEGIN:VCARD\nVERSION:3.0\nFN:${displayName}\nORG:MRHASHU\nTEL;type=CELL;type=VOICE;waid=${number}:+94 70 489 6880\nEND:VCARD`,
+                    vcard: `BEGIN:VCARD\nVERSION:3.0\nFN:${displayName}\nORG:ISANKA\nTEL;type=CELL;type=VOICE;waid=${number}:+94 70 489 6880\nEND:VCARD`,
                     jpegThumbnail: thumb
                 }
             }
@@ -107,7 +107,7 @@ async (conn, mek, m, { from, reply, botName }) => {
         } else {
             status = `
 ╭───────────────◉
-│ *🤖 ${displayName} IS ALIVE*
+│ *🤖 ZETA IS ALIVE*
 ├───────────────◉
 │ ✨ Bot is Active & Online!
 │ 
@@ -116,11 +116,11 @@ async (conn, mek, m, { from, reply, botName }) => {
 │ 📝 𝗣𝗥𝗘𝗙𝗜𝗫: ${displayPrefix}
 │ 📳 𝗠𝗢𝗗Ｅ: ${displayMode}
 │ 💾 𝗥𝗔𝗠: *${(process.memoryUsage().heapUsed / 1024 / 1024).toFixed(2)}MB / ${(os.totalmem() / 1024 / 1024).toFixed(2)}MB*
-│ 🖥️ 𝗛𝗢𝗦𝗧: 𝗥𝗮𝗶𝗹𝘄𝗮𝘆 𝗣𝗿𝗼
+│ 🖥️ 𝗛𝗢𝗦𝗧: HEROKU PRO
 │ ⌛ 𝗨𝗣𝗧𝗜𝗠𝗘: *${runtime(process.uptime())}*
 ╰────────────────◉
 
-> ⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 *${displayName}*
+> ⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗜𝗦𝗔𝗡𝗞𝗔
 `;
         }
 
@@ -140,7 +140,7 @@ async (conn, mek, m, { from, reply, botName }) => {
                 }
             }
         }, { quoted: contactCard });
-        await conn.sendMessage(from, { audio: { url: "https://files.catbox.moe/6figid.mp3" }, mimetype: 'audio/mpeg', ptt: false }, { quoted: contactCard });
+        await conn.sendMessage(from, { audio: { url: "https://files.catbox.moe/nmf72n.jpg" }, mimetype: 'audio/mpeg', ptt: false }, { quoted: contactCard });
 
         const filter = (message) => {
             if (!message.message) return false;
