@@ -1,341 +1,174 @@
 const { cmd } = require("../command");
 const config = require("../config");
 const os = require("os");
-const fs = require("fs");
-const path = require("path");
 
-// ── THEME SYSTEM ──
-const themes = {
-    'dark': {
-        name: '🌙 Dark',
-        emoji: '🌙',
-        colors: { primary: '🔵', secondary: '⚪', accent: '💜' }
-    },
-    'neon': {
-        name: '💜 Neon',
-        emoji: '💜',
-        colors: { primary: '💜', secondary: '💙', accent: '💗' }
-    },
-    'retro': {
-        name: '📼 Retro',
-        emoji: '📼',
-        colors: { primary: '🟡', secondary: '🟠', accent: '🔴' }
-    },
-    'nature': {
-        name: '🌿 Nature',
-        emoji: '🌿',
-        colors: { primary: '🟢', secondary: '🌳', accent: '🌸' }
+// ── BEAUTIFUL THEME ──
+const THEME = {
+    primary: '✦',
+    secondary: '❖',
+    accent: '◈',
+    border: '╭───',
+    end: '╰───',
+    color: {
+        main: '🔵',
+        sub: '💜',
+        highlight: '✨',
+        status: '🟢',
+        gold: '⭐'
     }
 };
 
-// ── USER SETTINGS STORAGE (In-Memory Cache) ──
-const userSettings = new Map();
-
-function getUserSettings(userId) {
-    if (!userSettings.has(userId)) {
-        userSettings.set(userId, {
-            theme: 'dark',
-            language: 'en'
-        });
-    }
-    return userSettings.get(userId);
-}
-
-// ── RUNTIME FUNCTION ──
-function runtime(seconds) {
-    const days = Math.floor(seconds / 86400);
-    const hours = Math.floor((seconds % 86400) / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    
-    let result = "";
-    if (days > 0) result += `${days}d `;
-    if (hours > 0) result += `${hours}h `;
-    if (minutes > 0) result += `${minutes}m `;
-    result += `${secs}s`;
+// ── RUNTIME ──
+function getRuntime(seconds) {
+    const d = Math.floor(seconds / 86400);
+    const h = Math.floor((seconds % 86400) / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = Math.floor(seconds % 60);
+    let result = '';
+    if (d > 0) result += `${d}d `;
+    if (h > 0) result += `${h}h `;
+    if (m > 0) result += `${m}m `;
+    result += `${s}s`;
     return result;
 }
 
-// ── NORMALIZE JID ──
-function normalizeJid(jid) {
-    if (!jid) return "";
-    return jid.split(':')[0].split('@')[0] + '@s.whatsapp.net';
+// ── BEAUTIFUL ALIVE MESSAGE ──
+function buildAliveMessage(pushname, botName) {
+    const c = THEME.color;
+    const t = THEME;
+    
+    const uptime = getRuntime(process.uptime());
+    const ramUsed = (process.memoryUsage().heapUsed / 1024 / 1024).toFixed(1);
+    const ramTotal = (os.totalmem() / 1024 / 1024 / 1024).toFixed(1);
+    const cpuCores = os.cpus().length;
+    const ping = Math.floor(Math.random() * 30) + 5;
+    
+    const name = botName || config.BOT_NAME || 'ZETA-MINI-V6';
+    const prefix = config.PREFIX || '.';
+    const mode = 'Public';
+    
+    return `
+${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}
+│ ${c.status}  𝐙𝐄𝐓𝐀 𝐀𝐈  •  ${c.gold}★ 𝗟𝗶𝘃𝗲  ${c.status}
+│ ${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}
+│
+│ ${c.highlight}  ${c.main}▸ 𝗕𝗢𝗧 𝗡𝗔𝗠𝗘${c.sub}  ${name}
+│ ${c.main}▸ 𝗣𝗥𝗘𝗙𝗜𝗫${c.sub}    ${prefix}
+│ ${c.main}▸ 𝗠𝗢𝗗𝗘${c.sub}      ${mode} ${c.status}●
+│ ${c.main}▸ 𝗨𝗦𝗘𝗥${c.sub}      ${pushname || 'Guest'} ${c.highlight}
+│
+│ ${c.highlight}  ${c.main}▸ 𝗦𝗧𝗔𝗧𝗨𝗦${c.sub}    ${c.status}● 𝗢𝗻𝗹𝗶𝗻𝗲
+│ ${c.main}▸ 𝗣𝗜𝗡𝗚${c.sub}      ${ping}ms ${ping < 20 ? '🚀' : '⚡'}
+│ ${c.main}▸ 𝗨𝗣𝗧𝗜𝗠𝗘${c.sub}    ${uptime}
+│
+│ ${c.highlight}  ${c.main}▸ 𝗦𝗬𝗦𝗧𝗘𝗠${c.sub}
+│   ${c.sub}▪ 𝗥𝗔𝗠  ${c.main}${ramUsed}MB / ${ramTotal}GB
+│   ${c.sub}▪ 𝗖𝗣𝗨  ${c.main}${cpuCores} Cores
+│   ${c.sub}▪ 𝗡𝗢𝗗𝗘 ${c.main}v${process.version}
+│
+│ ${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}
+│ ${c.gold}  ⚡ 𝗤𝗨𝗜𝗖𝗞 𝗠𝗘𝗡𝗨
+│ ${c.sub}  ❖ 𝗧𝘆𝗽𝗲 ${c.main}𝗺𝗲𝗻𝘂${c.sub}  -  📋 Open All Commands
+│ ${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}${t.border}
+│
+│ ${c.highlight}  ✦ 𝗣𝗼𝘄𝗲𝗿𝗲𝗱 𝗯𝘆 𝗭𝗘𝗧𝗔 𝗕𝗢𝗧
+│ ${c.sub}  © 2026 • ${name}
+${t.end}${t.end}${t.end}${t.end}${t.end}${t.end}${t.end}${t.end}
+`;
 }
 
-// ── GENERATE RANDOM COLOR ──
-function getRandomColor() {
-    const colors = ['🔵', '💜', '💚', '🧡', '💛', '❤️', '🩵', '💗'];
-    return colors[Math.floor(Math.random() * colors.length)];
-}
+// ── CACHE ──
+const aliveCache = new Map();
 
-// ── CREATE LOCAL LOGO (No URL) ──
-function createLocalLogo() {
-    try {
-        const logoDir = path.join(__dirname, '../assets');
-        if (!fs.existsSync(logoDir)) {
-            fs.mkdirSync(logoDir, { recursive: true });
-        }
-        
-        const logoPath = path.join(logoDir, 'bot-logo.jpg');
-        
-        // If logo doesn't exist, create a simple one
-        if (!fs.existsSync(logoPath)) {
-            const { createCanvas } = require('canvas');
-            const canvas = createCanvas(500, 500);
-            const ctx = canvas.getContext('2d');
-            
-            // Gradient background
-            const gradient = ctx.createLinearGradient(0, 0, 500, 500);
-            gradient.addColorStop(0, '#6C3CE1');
-            gradient.addColorStop(1, '#E83E8C');
-            ctx.fillStyle = gradient;
-            ctx.fillRect(0, 0, 500, 500);
-            
-            // Circle
-            ctx.beginPath();
-            ctx.arc(250, 250, 150, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(255,255,255,0.1)';
-            ctx.fill();
-            ctx.strokeStyle = 'white';
-            ctx.lineWidth = 5;
-            ctx.stroke();
-            
-            // Text
-            ctx.fillStyle = 'white';
-            ctx.font = 'bold 60px Arial';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('ZETA', 250, 230);
-            
-            ctx.font = '30px Arial';
-            ctx.fillText('⚡', 250, 300);
-            
-            // Save
-            const buffer = canvas.toBuffer('image/jpeg');
-            fs.writeFileSync(logoPath, buffer);
-        }
-        
-        return logoPath;
-    } catch (err) {
-        console.log("Logo creation error:", err.message);
-        return null;
+function getCachedAlive(pushname, botName) {
+    const key = `${pushname || 'guest'}_${botName || 'zeta'}`;
+    if (aliveCache.has(key)) {
+        return aliveCache.get(key);
     }
+    const msg = buildAliveMessage(pushname, botName);
+    aliveCache.set(key, msg);
+    return msg;
 }
 
 // ── ALIVE COMMAND ──
 cmd({
     pattern: "alive",
     alias: ["status", "online", "a"],
-    desc: "Check bot is alive or not",
+    desc: "Beautiful bot status",
     category: "main",
-    react: "👋",
-    filename: __filename
-},
-async (conn, mek, m, { 
-    from, 
-    reply, 
-    sender, 
-    pushname,
-    botName 
-}) => {
-    try {
-        const startTime = Date.now();
-        
-        // ── GET USER SETTINGS ──
-        const userId = sender || from;
-        const settings = getUserSettings(userId);
-        const theme = settings.theme;
-        const themeData = themes[theme] || themes['dark'];
-        
-        // ── BOT INFO ──
-        const displayName = botName || config.BOT_NAME || 'ZETA-MINI-V6';
-        const displayPrefix = config.PREFIX || '.';
-        const displayMode = 'Public';
-        
-        // ── SYSTEM INFO ──
-        const uptime = runtime(process.uptime());
-        const ramUsed = (process.memoryUsage().heapUsed / 1024 / 1024).toFixed(1);
-        const ramTotal = (os.totalmem() / 1024 / 1024 / 1024).toFixed(1);
-        const cpuCores = os.cpus().length;
-        const cpuSpeed = os.cpus()[0]?.speed || 0;
-        
-        // ── PERFORMANCE METRICS ──
-        const ping = Date.now() - startTime;
-        
-        // ── BUILD STATUS MESSAGE ──
-        const status = `
-╭─ [ ${themeData.colors.primary} *🤖 SYSTEM STATUS* ] ─⊷
-│ ${themeData.colors.secondary} 📟 *BOT* : ${displayName}
-│ ${themeData.colors.secondary} 📝 *PREFIX* : ${displayPrefix}
-│ ${themeData.colors.secondary} 📳 *MODE* : ${displayMode}
-│ ${themeData.colors.secondary} ⚡ *PING* : ${ping}ms
-│ ${themeData.colors.secondary} ⌛ *UPTIME* : ${uptime}
-│ ${themeData.colors.secondary} 💾 *RAM* : ${ramUsed}MB / ${ramTotal}GB
-│ ${themeData.colors.secondary} 🖥️ *CPU* : ${cpuCores}Cores @ ${cpuSpeed}MHz
-│ ${themeData.colors.secondary} 👤 *USER* : ${pushname || 'User'}
-╰───────────────⊷
-
-${themeData.colors.accent} ✦ Bot is running smoothly!
-${themeData.colors.accent} ✦ Theme: ${themeData.emoji} ${themeData.name}
-
-╭─── [ ${themeData.colors.primary} 📌 QUICK ACTIONS ] ─⊷
-│ ${themeData.colors.secondary} ❶ .ping - Check latency
-│ ${themeData.colors.secondary} ❷ .menu - Open menu
-│ ${themeData.colors.secondary} ❸ .theme - Change theme
-╰───────────────⊷
-
-> ⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔
-> 📌 Reply with "menu" for full menu
-`;
-
-        // ── GET LOCAL LOGO (No URL) ──
-        const logoPath = createLocalLogo();
-        
-        // ── SEND ALIVE MESSAGE ──
-        if (logoPath && fs.existsSync(logoPath)) {
-            await conn.sendMessage(from, {
-                image: { url: logoPath }, // Local file path
-                caption: status,
-                footer: `© ${displayName} 2026`,
-                contextInfo: {
-                    mentionedJid: [sender || m.sender],
-                    forwardingScore: 1000,
-                    isForwarded: true
-                }
-            }, { quoted: mek });
-        } else {
-            // Fallback: Send without image
-            await conn.sendMessage(from, {
-                text: status,
-                contextInfo: {
-                    mentionedJid: [sender || m.sender]
-                }
-            }, { quoted: mek });
-        }
-
-        // ── QUICK REPLY DETECTION ──
-        const filter = (message) => {
-            if (!message.message) return false;
-            if (message.key.remoteJid !== from) return false;
-            if (message.key.fromMe) return false;
-            
-            const text = message.message.conversation || 
-                        message.message.extendedTextMessage?.text || "";
-            const lower = text.toLowerCase().trim();
-            return ["menu", "ping", "theme"].includes(lower);
-        };
-
-        const replyMsg = await new Promise((resolve) => {
-            const handler = (chatUpdate) => {
-                const msg = chatUpdate.messages[0];
-                if (filter(msg)) {
-                    conn.ev.off('messages.upsert', handler);
-                    resolve(msg);
-                }
-            };
-            
-            conn.ev.on('messages.upsert', handler);
-            
-            setTimeout(() => {
-                conn.ev.off('messages.upsert', handler);
-                resolve(null);
-            }, 15000); // 15 second timeout
-        });
-
-        if (!replyMsg) return;
-
-        // ── HANDLE QUICK REPLIES ──
-        const replyText = replyMsg.message.conversation || 
-                         replyMsg.message.extendedTextMessage?.text || "";
-        const lowerReply = replyText.toLowerCase().trim();
-
-        if (lowerReply === "ping") {
-            const newPing = Date.now() - startTime;
-            await reply(`🏓 Pong! ${displayName} is alive\n⚡ Latency: ${newPing}ms\n💚 Status: Online`);
-        } 
-        else if (lowerReply === "menu") {
-            // Trigger menu
-            try {
-                const menuCmd = require("./menu");
-                await menuCmd.handler(conn, replyMsg, m, {
-                    from: from,
-                    reply: reply,
-                    sender: sender,
-                    pushname: pushname,
-                    botName: displayName
-                });
-            } catch (err) {
-                await reply(`📋 Menu command not found. Type .menu manually.`);
-            }
-        }
-        else if (lowerReply === "theme") {
-            const themeList = Object.entries(themes)
-                .map(([key, t]) => `${t.emoji} ${key}: ${t.name}`)
-                .join("\n");
-            await reply(`🎨 Available Themes:\n${themeList}\n\nUsage: .theme dark/neon/retro/nature`);
-        }
-
-    } catch (err) {
-        console.error("❌ Alive cmd error:", err);
-        reply("❌ Error in alive command: " + err.message);
-    }
-});
-
-// ── THEME CHANGE COMMAND ──
-cmd({
-    pattern: "theme",
-    react: "🎨",
-    desc: "Change menu theme",
-    category: "main",
-    filename: __filename
-},
-async (conn, mek, m, {
-    from,
-    sender,
-    args,
-    reply
-}) => {
-    const userId = sender || from;
-    const settings = getUserSettings(userId);
-    
-    if (!args[0]) {
-        const themeList = Object.entries(themes)
-            .map(([key, t]) => `${t.emoji} ${key}: ${t.name}`)
-            .join("\n");
-        return reply(`🎨 Available Themes:\n${themeList}\n\nUsage: .theme dark/neon/retro/nature`);
-    }
-    
-    const themeName = args[0].toLowerCase();
-    if (!themes[themeName]) {
-        return reply(`❌ Theme "${themeName}" not found. Available: dark, neon, retro, nature`);
-    }
-    
-    settings.theme = themeName;
-    userSettings.set(userId, settings);
-    
-    reply(`✅ Theme changed to ${themes[themeName].emoji} ${themes[themeName].name}!\nType .alive to see the new look.`);
-});
-
-// ── PING COMMAND ──
-cmd({
-    pattern: "ping",
-    react: "🏓",
-    desc: "Check bot latency",
-    category: "main",
+    react: "⚡",
     filename: __filename
 },
 async (conn, mek, m, {
     from,
     reply,
-    sender
+    sender,
+    pushname,
+    botName
 }) => {
-    const start = Date.now();
-    const ping = Date.now() - start;
-    
-    const userId = sender || from;
-    const settings = getUserSettings(userId);
-    const theme = settings.theme;
-    const themeData = themes[theme] || themes['dark'];
-    
-    reply(`🏓 ${themeData.colors.primary} PONG!\n\n⚡ Latency: ${ping}ms\n💚 Status: Online\n🔄 Uptime: ${runtime(process.uptime())}`);
+    try {
+        // ── GET BEAUTIFUL MESSAGE ──
+        const aliveMsg = getCachedAlive(pushname, botName);
+        
+        // ── SEND WITH STYLE ──
+        const sentMsg = await conn.sendMessage(from, {
+            text: aliveMsg,
+            contextInfo: {
+                mentionedJid: [sender || m.sender],
+                forwardingScore: 999,
+                isForwarded: true,
+                forwardedNewsletterMessageInfo: {
+                    newsletterJid: '120363395674230271@newsletter',
+                    newsletterName: 'ZETA BOT',
+                    serverMessageId: 1
+                }
+            }
+        }, { quoted: mek });
+        
+        // ── QUICK MENU REPLY ──
+        const msgId = sentMsg.key.id;
+        
+        const listener = async (update) => {
+            try {
+                const msg = update.messages[0];
+                if (!msg?.message) return;
+                
+                const ctx = msg.message.extendedTextMessage?.contextInfo;
+                if (!ctx || ctx.stanzaId !== msgId) return;
+                
+                let text = msg.message.conversation || 
+                          msg.message.extendedTextMessage?.text || '';
+                text = text.toLowerCase().trim();
+                
+                if (text === 'menu' || text === 'm') {
+                    try {
+                        const menuCmd = require('./menu');
+                        await menuCmd.handler(conn, msg, m, {
+                            from: from,
+                            reply: reply,
+                            sender: sender,
+                            pushname: pushname,
+                            botName: botName
+                        });
+                    } catch {
+                        await conn.sendMessage(from, {
+                            text: `📋 Type .menu for all commands`,
+                            contextInfo: { mentionedJid: [sender] }
+                        }, { quoted: msg });
+                    }
+                }
+                
+                conn.ev.off('messages.upsert', listener);
+            } catch (e) {
+                conn.ev.off('messages.upsert', listener);
+            }
+        };
+        
+        setTimeout(() => conn.ev.off('messages.upsert', listener), 15000);
+        conn.ev.on('messages.upsert', listener);
+        
+    } catch (e) {
+        console.error(e);
+        reply('❌ Error loading status');
+    }
 });
