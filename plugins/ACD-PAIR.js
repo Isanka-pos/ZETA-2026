@@ -12,7 +12,7 @@ async (conn, mek, m, { from, q, reply }) => {
     try {
         // Validate if number is provided
         if (!q) {
-            return reply("❌ *ZETA MINI*\n\nPlease provide a valid WhatsApp number.\n\n*Example:* `.pair 94771234567` (with country code, without + sign)");
+            return reply("🗣️ *ZETA MINI*\n\nPlease provide a valid WhatsApp number.\n\n*Example:* `.pair 94771234567` (with country code, without + sign)");
         }
 
         // Clean input number by removing spaces, plus signs, or dashes
