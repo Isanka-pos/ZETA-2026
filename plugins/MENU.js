@@ -1,82 +1,139 @@
 const { cmd } = require("../command");
 
-// ╔══════════════════════════════════════╗
-// ║          Z E T A   M I N I           ║
-// ║       CYBER • FAST • POWERFUL         ║
-// ╚══════════════════════════════════════╝
-
-const menuImage = "https://files.catbox.moe/nmf72n.jpg";
-
+// ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
     "1": {
-        title: "⚡ 𝗔𝗟𝗟 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦",
+        title: "📥 𝐃𝐋 & 𝐒𝐄𝐀𝐑𝐂𝐇",
         items: [
-            "tiktok",
-            "fb",
-            "song",
-            "intragram",
-            "settings",
-            "alive"
+            "tiktok", "fb", "song", "video", "ig", "yt", "ysprank", "sublk",
+            "twitter", "xnxx", "xndl", "apk", "cinesubz", "cinesubz2", "play",
+            "paper", "pdl", "gitclone", "movie", "thenkiri", "cartoon",
+            "cinetv", "lyrics", "ytchannel", "ttsearch", "pinterest",
+            "sitecode", "getdp", "imgurl", "steal"
+        ]
+    },
+
+    "2": {
+        title: "👥 𝐆𝐑𝐎𝐔𝐏 & 𝐀𝐃𝐌𝐈𝐍",
+        items: [
+            "kick", "kick2", "add", "del", "invite", "warn", "jid", "forward",
+            "tagall", "setpp", "admins", "promote", "demote", "unmute",
+            "open", "close", "mute", "revoke", "link", "grouplink",
+            "setsubject", "setdesc", "groupinfo", "ginfo", "gstatus",
+            "online", "poll", "vote", "presults", "pclose", "antilink"
+        ]
+    },
+
+    "3": {
+        title: "👑 𝐎𝐖𝐍𝐄𝐑 & 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒",
+        items: [
+            "save", "listsave", "broadcast", "block", "unblock", "blockall",
+            "pp", "restart", "shutdown", "eval", "setvar", "getvar",
+            "grouplist", "leave", "setname", "setbio", "botinfo",
+            "clearchat", "getcontact", "anticall", "kickall", "settings",
+            "mode", "autoreact", "autostatus", "autotyping", "antidelete",
+            "welcome", "goodbye", "autoblock", "statusreply", "setprefix",
+            "setlogo", "setalivemsg", "setwelcomemsg", "setgoodbyemsg",
+            "setstatusreply", "blacklist", "areply"
+        ]
+    },
+
+    "4": {
+        title: "🛠️ 𝐓𝐎𝐎𝐋𝐒 & 𝐓𝐄𝐗𝐓",
+        items: [
+            "say", "repeat", "upper", "lower", "reverse", "length", "count",
+            "b64enc", "b64dec", "binary", "hex", "md5", "sha1", "sha256",
+            "sha384", "sha512", "md4", "ripemd", "hmac", "crc32", "urlenc",
+            "urldec", "escape", "unescape", "jsonparse", "jsonstring",
+            "base64url", "hexdump", "binarydump", "ascii", "charcode",
+            "unicode", "random", "mock", "clap", "vowel", "leet", "fliptext",
+            "space", "zalgo", "fancy", "lenny", "shrug", "removebg",
+            "enhance", "colour", "timer", "remind", "note", "getnote",
+            "delnote", "afk", "titlecase", "camelcase", "snakecase",
+            "kebabcase", "removeemoji", "removenum", "removespace",
+            "dupline", "sortline", "revline", "swapcase", "strikethru",
+            "underline", "wide", "smallcaps", "bubble", "square", "mirror",
+            "zigzag", "usee", "qr", "short", "password"
+        ]
+    },
+
+    "5": {
+        title: "🎮 𝐅𝐔𝐍 & 𝐆𝐀𝐌𝐄𝐒",
+        items: [
+            "animegirl1", "animegirl2", "animegirl3", "animegirl4",
+            "animegirl5", "animegirl6", "joke", "veryjoke", "quote", "fact",
+            "8ball", "truth", "dare", "ship", "hug", "kiss", "slap", "roast",
+            "compliment", "roll", "flip", "pick", "rate", "meme", "laugh",
+            "cry", "angry", "love", "sleep", "happy", "magic", "loli", "dog",
+            "dog2", "cat", "fox", "hack", "y3prank", "yprank", "tik",
+            "igprank", "fbprank", "avatar", "dick", "gayrate", "simp",
+            "waifu", "neko", "process", "adarey", "sticker1", "tictactoe",
+            "hangman", "rps", "slots", "boom", "zombie", "lie", "slime",
+            "scary", "secret", "egg", "friend", "day", "shuffle", "bodytemp",
+            "myanimal", "myjob", "wealth", "coffee", "color", "smoke", "lines"
+        ]
+    },
+
+    "6": {
+        title: "🤖 𝐀𝐈 & 𝐌𝐄𝐃𝐈𝐀",
+        items: [
+            "ai", "athal", "aiimg2", "translate", "img", "meta", "sticker",
+            "toimg", "toaudio", "toptt", "anime0", "anime", "manga",
+            "waifupic"
+        ]
+    },
+
+    "7": {
+        title: "⚙️ 𝐒𝐘𝐒𝐓𝐄𝐌 & 𝐈𝐍𝐅𝐎",
+        items: [
+            "alive", "ping", "ping7", "uptime", "repo", "status", "owner",
+            "react", "autoreply", "system", "hashan", "hashiya", "antibad",
+            "menu2", "menu3", "menu4", "menu5", "othermenu2", "pair",
+            "hostname", "platform", "arch", "freem", "totalmem", "cpus",
+            "uptimeos", "nodever", "env", "pid", "cwd", "argv", "execpath",
+            "tempdir", "homedir", "user", "loadavg", "network", "release",
+            "type", "developer", "post", "whois", "srepo", "news", "news2",
+            "calc", "report", "pingip", "whoare"
+        ]
+    },
+
+    "8": {
+        title: "📐 𝐔𝐓𝐈𝐋𝐈𝐓𝐘 & 𝐌𝐀𝐓𝐇",
+        items: [
+            "weather", "quran", "bible", "sqrt", "pow", "sin", "cos", "tan",
+            "log", "ln", "abs", "ceil", "floor", "round", "gcd", "lcm",
+            "prime", "fib", "avg", "sum", "min", "max", "epoch", "isotime",
+            "utc", "timezone", "timezoneconv", "weekday", "month", "year",
+            "leap", "daynum", "weeknum", "addday", "subday", "diffday",
+            "timestamp", "countdown", "age", "daylight", "millis", "seconds"
         ]
     }
 };
 
 function buildCategoryText(key) {
-
     const cat = categories[key];
 
-    if (!cat) {
-        return `
-╔══════════════════════════════╗
-║      ⚠️ 𝗔𝗖𝗖𝗘𝗦𝗦 𝗗𝗘𝗡𝗜𝗘𝗗      ║
-╚══════════════════════════════╝
-
-> 𝗜𝗡𝗩𝗔𝗟𝗜𝗗 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 𝗖𝗢𝗗𝗘
-
-┌─〔 🧬 𝗭𝗘𝗧𝗔 𝗠𝗜𝗡𝗜 〕
-│
-│ 🟢 Available Module : 01
-│ ⚡ Try Again         : 1
-│
-└─────────────────────────────
-
-> ZETA://WAITING_FOR_INPUT
-`;
-    }
+    if (!cat) return "❌ *Invalid Number*\n\nPlease reply with a number between *1 - 8*.";
 
     const lines = cat.items
-        .map((c, i) =>
-            `│ ${String(i + 1).padStart(2, "0")}  ❯  .${c}`
-        )
+        .map((c, i) => `┃ ${String(i + 1).padStart(2, "0")} │ .${c}`)
         .join("\n");
 
     return `
-╔══════════════════════════════╗
-║     ⚡ 𝗭𝗘𝗧𝗔 𝗠𝗜𝗡𝗜 𝗖𝗢𝗥𝗘     ║
-╚══════════════════════════════╝
-
-┌─〔 ${cat.title} 〕
+╭━━〔 ${cat.title} 〕━━╮
+┃
 ${lines}
-└─────────────────────────────
+┃
+╰━━━━━━━━━━━━━━━━━━╯
 
-┌─〔 🧬 𝗖𝗬𝗕𝗘𝗥 𝗖𝗢𝗥𝗘 〕
-│
-│ 🟢 STATUS   : ONLINE
-│ ⚡ ENGINE   : ULTRA FAST
-│ 🧠 CORE     : ACTIVE
-│ 📡 NETWORK  : STABLE
-│ 🔐 SECURITY : ENABLED
-│
-└─────────────────────────────
-
-> ZETA://COMMAND_EXECUTION_READY
+🤖 *𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈*
 `;
 }
 
 cmd({
     pattern: "menu",
     react: "🧬",
-    desc: "ZETA MINI Cyber Menu",
+    desc: "ZETA MINI Menu",
     category: "main",
     filename: __filename
 },
@@ -87,73 +144,44 @@ async (conn, mek, m, {
 
     try {
 
-        const speed = Math.floor(Math.random() * 60) + 15;
+        const speed = Math.floor(Math.random() * 100);
 
         const categoryList = Object.entries(categories)
-            .map(([num, cat]) =>
-                `│ 🟢 ${num}  ❯  ${cat.title}`
-            )
+            .map(([num, cat]) => `┃  ${num}  ➜  ${cat.title}`)
             .join("\n");
 
         const menu = `
-╔════════════════════════════════╗
-║                                ║
-║       🧬 𝗭 𝗘 𝗧 𝗔   𝗠𝗜𝗡𝗜       ║
-║                                ║
-║       ⚡ 𝗖𝗬𝗕𝗘𝗥 𝗖𝗢𝗥𝗘 ⚡       ║
-║                                ║
-╚════════════════════════════════╝
+╭━━━〔 🤖 𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 〕━━━╮
+┃
+┃  👋 𝐇𝐞𝐥𝐥𝐨 : ${pushname}
+┃  🟢 𝐒𝐭𝐚𝐭𝐮𝐬 : 𝐎𝐧𝐥𝐢𝐧𝐞
+┃  ⚡ 𝐋𝐚𝐭𝐞𝐧𝐜𝐲 : ${speed}ms
+┃  📦 𝐕𝐞𝐫𝐬𝐢𝐨𝐧 : 6.0.0
+┃
+╰━━━━━━━━━━━━━━━━━━╯
 
-┌─〔 🖥️ 𝗦𝗬𝗦𝗧𝗘𝗠 𝗧𝗘𝗥𝗠𝗜𝗡𝗔𝗟 〕
-│
-│ 👤 USER      : ${pushname}
-│ 🟢 STATUS    : ONLINE
-│ ⚡ LATENCY   : ${speed}ms
-│ 🚀 ENGINE    : ULTRA FAST
-│ 🧠 CORE      : ZETA ENGINE
-│ ☁️ PLATFORM  : CLOUD
-│ 🔐 SECURITY  : ACTIVE
-│
-└────────────────────────────────
-
-┌─〔 📡 𝗡𝗘𝗧𝗪𝗢𝗥𝗞 𝗠𝗢𝗡𝗜𝗧𝗢𝗥 〕
-│
-│ [███████████████████] 100%
-│
-│ CONNECTION   : STABLE
-│ RESPONSE     : INSTANT
-│ PACKET       : SECURE
-│
-└────────────────────────────────
-
-┌─〔 📂 𝗦𝗬𝗦𝗧𝗘𝗠 𝗠𝗢𝗗𝗨𝗟𝗘𝗦 〕
+╭━━〔 📂 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒 〕━━╮
+┃
 ${categoryList}
-└────────────────────────────────
+┃
+╰━━━━━━━━━━━━━━━━━━╯
 
-┌─〔 ⚡ 𝗤𝗨𝗜𝗖𝗞 𝗔𝗖𝗖𝗘𝗦𝗦 〕
-│
-│ Reply with the module number
-│
-│ >>> 1
-│
-└────────────────────────────────
+╭━━〔 📌 𝐇𝐎𝐖 𝐓𝐎 𝐔𝐒𝐄 〕━━╮
+┃
+┃  Reply with *1 - 8*
+┃  Select a category
+┃  View all commands
+┃
+╰━━━━━━━━━━━━━━━━━━╯
 
-╭──────────────────────────────╮
-│ 🧬 ZETA://SYSTEM_READY       │
-│ ⚡ POWERFUL • FAST • SMART    │
-╰──────────────────────────────╯
-
-> 🔥 𝗭𝗘𝗧𝗔 𝗠𝗜𝗡𝗜 — 𝗖𝗬𝗕𝗘𝗥 𝗘𝗗𝗜𝗧𝗜𝗢𝗡
-> ⚡ 𝗙𝗔𝗦𝗧 𝗘𝗡𝗚𝗜𝗡𝗘 • 𝗦𝗠𝗔𝗥𝗧 𝗖𝗢𝗥𝗘
+> ✨ *𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 — 𝐒𝐌𝐀𝐑𝐓 & 𝐅𝐀𝐒𝐓*
 `;
 
+        // TEXT ONLY — NO LOGO / NO IMAGE / NO CHANNEL
         const sentMsg = await conn.sendMessage(
             from,
             {
-                image: {
-                    url: menuImage
-                },
-                caption: menu
+                text: menu
             },
             {
                 quoted: mek
@@ -173,37 +201,27 @@ ${categoryList}
                 msg.message.extendedTextMessage?.text;
 
             const replyId =
-                msg.message.extendedTextMessage
-                    ?.contextInfo?.stanzaId;
+                msg.message.extendedTextMessage?.contextInfo?.stanzaId;
 
             if (replyId !== messageID) return;
 
-            const txt = buildCategoryText(
-                (text || "").trim()
-            );
+            const txt = buildCategoryText((text || "").trim());
 
             await conn.sendMessage(
                 from,
                 {
-                    image: {
-                        url: menuImage
-                    },
-                    caption: txt
+                    text: txt
                 },
                 {
                     quoted: msg
                 }
             );
-
         };
 
         conn.ev.on("messages.upsert", listener);
 
     } catch (e) {
-        console.log(
-            "ZETA MINI MENU ERROR:",
-            e
-        );
+        console.log(e);
     }
 
 });
