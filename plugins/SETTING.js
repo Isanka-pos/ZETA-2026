@@ -68,12 +68,12 @@ async (conn, mek, m, { from, reply, botName }) => {
         const targetBotJid = normalizeJid(conn.user?.id || from);
         let settings = await UserSettings.findOne({ jid: targetBotJid });
 
-        const displayName   = settings?.BOT_NAME || botName || config.BOT_NAME || 'DCT-MD-MINI-V6';
+        const displayName   = settings?.BOT_NAME || botName || config.BOT_NAME || 'ZETA-MINI-V6';
         const displayPrefix = settings?.PREFIX || config.PREFIX || '.';
         const displayMode   = settings?.WORK_MODE
             ? settings.WORK_MODE.charAt(0).toUpperCase() + settings.WORK_MODE.slice(1)
             : 'Public';
-        const aliveLogo = settings?.ALIVE_LOGO || 'https://files.catbox.moe/nmf72n.jpg';
+        const aliveLogo = settings?.ALIVE_LOGO || '';
 
         const number = "13135550002";
         const jid    = number + "@s.whatsapp.net";
