@@ -3,7 +3,7 @@ const config = require("../config");
 
 const menuImage =
   config.MENU_IMAGE ||
-  "https://files.catbox.moe/nmf72n.jpg";
+  "";
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
@@ -58,9 +58,8 @@ async (conn, mek, m, {
 ${categoryList}
 ╰───────────────⊷
 
-*https://zeroofc-c79b4715b76c.herokuapp.com/*
 
-> 📌 ʀᴇᴘʟʏ ᴡɪᴛʜ ɴᴜᴍʙᴇʀ (1-8)
+> 📌 ʀᴇᴘʟʏ ᴡɪᴛʜ ɴᴜᴍʙᴇʀ 1
 > ✦ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝚣𝚎𝚝𝚊 ᴡᴀ ʙᴏᴛ
 `;
 
