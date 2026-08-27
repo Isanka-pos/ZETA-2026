@@ -1,6 +1,5 @@
 const { cmd } = require('../command');
 const axios = require('axios');
-const config = require('../../config');
 
 // API Configuration
 const API_KEY = 'Sasa_Dev_Api_479c9ed9917d15f5cacdb37b6df3fb4b6f4d7b34';
@@ -19,15 +18,6 @@ function extractUrl(text) {
     return m ? m[0].replace(/[)\]>,.]+$/, '') : null;
 }
 
-function extractVideoId(url) {
-    if (!url) return null;
-    let m = String(url).match(/\/video\/(\d{10,})/);
-    if (m) return m[1];
-    m = String(url).match(/[?&](?:id|video_id)=(\d{10,})/i);
-    if (m) return m[1];
-    return null;
-}
-
 async function resolveShortUrl(url) {
     try {
         if (!/vt\.tiktok\.com|vm\.tiktok\.com/i.test(url)) return url;
@@ -39,22 +29,14 @@ async function resolveShortUrl(url) {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             },
         });
-        const finalUrl = res.request?.res?.responseUrl || res.request?.responseURL || (res.headers && res.headers.location) || url;
+        const finalUrl = res.request?.res?.responseUrl || 
+                        res.request?.responseURL || 
+                        (res.headers && res.headers.location) || 
+                        url;
         return finalUrl || url;
     } catch (_) {
         return url;
     }
-}
-
-function pickBestVideo(result, wantedId) {
-    const videos = result?.videos || result?.data || [];
-    if (!Array.isArray(videos) || !videos.length) return null;
-
-    if (wantedId) {
-        const match = videos.find((v) => String(v.id) === String(wantedId));
-        if (match) return match;
-    }
-    return videos[0];
 }
 
 function pickDownloadLink(video) {
@@ -76,11 +58,10 @@ function pickDownloadLink(video) {
     return null;
 }
 
-// ZETA MINI Plugin
 cmd({
     pattern: "tiktok",
-    alias: ["tt", "ttdl", "tiktokdl"],
-    desc: "Download TikTok videos without watermark",
+    alias: ["tt", "ttdl"],
+    desc: "TikTok Video Downloader - ZETA MINI",
     category: "download",
     react: "🎵",
     filename: __filename
@@ -95,21 +76,21 @@ async (conn, mek, m, {
     try {
         // Check if URL provided
         if (!q) {
-            return reply(`╭───「 🎵 *TIKTOK DOWNLOAD* 」───╮
-│
-│  ❌ *Usage:*
-│  ${prefix || '.'}tiktok <tiktok video link>
-│
-│  📌 *Example:*
-│  ${prefix || '.'}tiktok https://www.tiktok.com/@user/video/123
-│  ${prefix || '.'}tt https://vt.tiktok.com/xxxxx
-│
-│  ✅ *Supports:*
-│  • TikTok videos
-│  • Short links (vt / vm)
-│  • No-watermark when available
-│
-╰──────────────────────╯`);
+            return reply(`╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
+┃
+┃ ❌ *Usage:*
+┃ ${prefix || '.'}tiktok <tiktok video link>
+┃
+┃ 📌 *Example:*
+┃ ${prefix || '.'}tt https://www.tiktok.com/@user/video/123
+┃ ${prefix || '.'}tt https://vt.tiktok.com/xxxxx
+┃
+┃ ✅ *Supports:*
+┃ • TikTok videos
+┃ • Short links (vt / vm)
+┃ • No-watermark when available
+┃
+╰━━━━━━━━━━━━━━━━━━⬣`);
         }
 
         // Extract URL
@@ -127,7 +108,6 @@ ${prefix || '.'}tt https://vt.tiktok.com/xxxxx`);
 
         // Resolve short links
         url = await resolveShortUrl(url);
-        const videoId = extractVideoId(url);
 
         // API Request
         const apiUrl = `${API_BASE}?apikey=${API_KEY}&q=${encodeURIComponent(url)}`;
@@ -158,7 +138,16 @@ ${prefix || '.'}tt https://vt.tiktok.com/xxxxx`);
 
         // Extract video data
         const result = data.result || data.data || data;
-        const video = pickBestVideo(result, videoId);
+        
+        // Get video from result
+        let video = null;
+        if (result.videos && Array.isArray(result.videos) && result.videos.length > 0) {
+            video = result.videos[0];
+        } else if (result.data && Array.isArray(result.data) && result.data.length > 0) {
+            video = result.data[0];
+        } else if (typeof result === 'object' && result.video) {
+            video = result;
+        }
 
         if (!video) {
             return reply('❌ *Video හමු නොවීය.*
@@ -229,7 +218,7 @@ WhatsApp limit එක ~60MB.`);
 ╰━━━━━━━━━━━━━━━━━━⬣
 ✨ *Powered by ZETA MINI* ✨`;
 
-        // Send video with thumbnail
+        // Send video
         try {
             await conn.sendMessage(from, {
                 video: buffer,
