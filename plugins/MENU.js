@@ -10,7 +10,7 @@ const categories = {
     "1": {
         title: "*⚡ 𝗔𝗟𝗟 𝗖𝗢𝗠𝗠𝗔𝗡𝗗𝗦*",
         items: [
-            "tiktok", "fb", "song","intragram","settings","alive"
+            "getdp","settings","tiktok", "fb", "song","intragram","settings","alive","short"
         ]
     }
 };
