@@ -1,162 +1,294 @@
-const { cmd } = require('../command');
 const axios = require('axios');
+const config = require('../../config');
+const API_KEY = 'Sasa_Dev_Api_479c9ed9917d15f5cacdb37b6df3fb4b6f4d7b34';
+const API_BASE = 'https://sasa-dev-api.xyz/api/tiktok';
+const MAX_WA_BYTES = 60 * 1024 * 1024;
 
-const API_TOKEN = "aWK0z4";
+function isTtUrl(text) {
+  return /tiktok\.com|vt\.tiktok\.com|vm\.tiktok\.com/i.test(text);
+}
 
-cmd({
-    pattern: "tiktok",
-    alias: ["tt", "ttdl"],
-    desc: "TikTok Video Downloader - ZETA MINI",
-    category: "download",
-    react: "🎵",
-    filename: __filename
-},
-async (conn, mek, m, {
-    from,
-    q,
-    reply
-}) => {
+function extractUrl(text) {
+  const m = String(text || '').match(
+    /https?:\/\/(?:(?:www|vm|vt|m)\.)?tiktok\.com\/[^\s]*/i
+  );
+  return m ? m[0].replace(/[)\]>,.]+$/, '') : null;
+}
+
+function extractVideoId(url) {
+  if (!url) return null;
+  // /video/1234567890
+  let m = String(url).match(/\/video\/(\d{10,})/);
+  if (m) return m[1];
+  // sometimes id in query
+  m = String(url).match(/[?&](?:id|video_id)=(\d{10,})/i);
+  if (m) return m[1];
+  return null;
+}
+
+async function resolveShortUrl(url) {
+  try {
+    if (!/vt\.tiktok\.com|vm\.tiktok\.com/i.test(url)) return url;
+    const res = await axios.get(url, {
+      maxRedirects: 5,
+      timeout: 15000,
+      validateStatus: () => true,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
+    });
+    const finalUrl =
+      res.request?.res?.responseUrl ||
+      res.request?.responseURL ||
+      (res.headers && res.headers.location) ||
+      url;
+    return finalUrl || url;
+  } catch (_) {
+    return url;
+  }
+}
+
+function pickBestVideo(result, wantedId) {
+  const videos = result?.videos || result?.data || [];
+  if (!Array.isArray(videos) || !videos.length) return null;
+
+  if (wantedId) {
+    const match = videos.find((v) => String(v.id) === String(wantedId));
+    if (match) return match;
+  }
+  return videos[0];
+}
+
+function pickDownloadLink(video) {
+  if (!video || typeof video !== 'object') return null;
+  // Prefer no-watermark if available and different
+  const candidates = [
+    video.video,
+    video.no_watermark,
+    video.nwm,
+    video.download,
+    video.play,
+    video.playAddr,
+    video.wmplay,
+    video.watermarked,
+    video.url,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && /^https?:\/\//i.test(c)) return c;
+  }
+  return null;
+}
+
+module.exports = {
+  name: 'tt',
+  aliases: ['tiktok', 'ttdl', 'tiktokdl'],
+  description: 'Download TikTok video (no watermark when available)',
+  category: 'download',
+
+  async execute({ sock, msg, from, args }) {
+    const prefix = config.prefix || '.';
+
+    if (!args.length) {
+      return sock.sendMessage(
+        from,
+        {
+          text: `╭───「 🎵 *TIKTOK DOWNLOAD* 」───╮
+│
+│  ❌ *Usage:*
+│  ${prefix}tt <tiktok video link>
+│
+│  📌 *Example:*
+│  ${prefix}tt https://www.tiktok.com/@user/video/123
+│  ${prefix}tt https://vt.tiktok.com/xxxxx
+│
+│  ✅ Supports:
+│  • TikTok videos
+│  • Short links (vt / vm)
+│  • No-watermark when available
+│
+╰──────────────────────╯`,
+        },
+        { quoted: msg }
+      );
+    }
+
+    const raw = args.join(' ').trim();
+    let url = extractUrl(raw) || (isTtUrl(raw) ? raw : null);
+
+    if (!url) {
+      return sock.sendMessage(
+        from,
+        {
+          text: `❌ Valid TikTok link එකක් නොවේ.\n\n💡 *Example:*\n${prefix}tt https://vt.tiktok.com/xxxxx`,
+        },
+        { quoted: msg }
+      );
+    }
+
+    const loading = await sock.sendMessage(
+      from,
+      { text: '📥 *TikTok video ලබාගනිමින්...*' },
+      { quoted: msg }
+    );
 
     try {
-        // CHECK URL
-        if (!q) {
-            return reply("❌ *ZETA MINI*\n\n📌 කරුණාකර TikTok URL එකක් ඇතුළත් කරන්න.\n\n*උදාහරණ:* `.tiktok https://vt.tiktok.com/xxxxx/`");
-        }
+      // Resolve short links so we can match video id
+      url = await resolveShortUrl(url);
+      const videoId = extractVideoId(url);
 
-        if (!q.includes("tiktok.com")) {
-            return reply("❌ *වලංගු TikTok URL එකක් නොවේ*\n\nකරුණාකර නිවැරදි TikTok වීඩියෝ ලින්ක් එකක් ඇතුළත් කරන්න.");
-        }
+      // This API uses search endpoint; pass URL as q/text to get video + direct links
+      const apiUrl = `${API_BASE}?apikey=${API_KEY}&q=${encodeURIComponent(url)}`;
 
-        await reply("⏳ *ZETA MINI - TikTok වීඩියෝව බාගත වෙමින්...*");
+      const apiRes = await axios.get(apiUrl, {
+        timeout: 90000,
+        validateStatus: () => true,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        },
+      });
 
-        // API CALL
-        const apiUrl = `https://whiteshadow-x-api.onrender.com/api/download/tiktok?url=${encodeURIComponent(q)}&apitoken=${API_TOKEN}`;
-        
-        const response = await axios.get(apiUrl, { 
-            timeout: 30000,
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-            }
+      const data = apiRes.data;
+
+      if (apiRes.status !== 200 || !data) {
+        return sock.sendMessage(from, {
+          text: '❌ API එකෙන් response ආවේ නැහැ. ටිකකින් නැවත try කරන්න.',
+          edit: loading.key,
         });
-        
-        const data = response.data;
+      }
 
-        // CHECK RESPONSE
-        if (!data.success || !data.result || !data.result.data) {
-            return reply("❌ *ZETA MINI*\n\nවීඩියෝ දත්ත ලබා ගැනීමට අසමත් විය.");
-        }
-
-        const videoData = data.result.data;
-        
-        // EXTRACT VIDEO URLS
-        const videoUrl = videoData.hdplay || videoData.play || videoData.wmplay || '';
-        const title = videoData.title || 'TikTok Video';
-        const thumbnail = videoData.cover || videoData.origin_cover || 'https://files.catbox.moe/8k0m9p.jpg';
-        const duration = videoData.duration || 0;
-        const author = videoData.author?.nickname || videoData.author?.unique_id || 'Unknown';
-        const likes = videoData.digg_count || 0;
-        const comments = videoData.comment_count || 0;
-        const shares = videoData.share_count || 0;
-        const plays = videoData.play_count || 0;
-
-        if (!videoUrl || !videoUrl.startsWith('http')) {
-            return reply("❌ *ZETA MINI*\n\nවීඩියෝ ලින්ක් එක සොයා ගැනීමට නොහැකි විය.\nවීඩියෝව පෞද්ගලික හෝ නොමැති විය හැක.");
-        }
-
-        // FORMAT DURATION
-        const minutes = Math.floor(duration / 60);
-        const seconds = duration % 60;
-        const durationText = `${minutes}:${seconds.toString().padStart(2, '0')}`;
-
-        // CREATE CAPTION
-        const caption = `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
-┃
-┃ 🤖 *Bot:* ZETA MINI
-┃ 📹 *ශීර්ෂය:* ${title.substring(0, 50)}${title.length > 50 ? '...' : ''}
-┃ 👤 *හිමිකරු:* ${author}
-┃ ⏱️ *කාලය:* ${durationText}
-┃ 👁️ *නැරඹීම්:* ${plays.toLocaleString()}
-┃ ❤️ *ලයික්:* ${likes.toLocaleString()}
-┃ 💬 *අදහස්:* ${comments.toLocaleString()}
-┃ 🔄 *බෙදාගැනීම්:* ${shares.toLocaleString()}
-┃ ✅ *බාගත කිරීම සාර්ථකයි ⚡*
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-✨ *ZETA MINI මගින් බල ගැන්වේ* ✨`;
-
-        // SEND VIDEO WITH THUMBNAIL
-        await conn.sendMessage(from, {
-            video: { url: videoUrl },
-            mimetype: "video/mp4",
-            caption: caption,
-            contextInfo: {
-                externalAdReply: {
-                    title: title.substring(0, 50),
-                    body: "🎵 ZETA MINI - TikTok Downloader",
-                    thumbnailUrl: thumbnail,
-                    mediaType: 1,
-                    renderLargerThumbnail: true,
-                    sourceUrl: q
-                }
-            }
-        }, { quoted: mek });
-
-        // SUCCESS REACTION
-        await conn.sendMessage(from, {
-            react: { text: "✅", key: mek.key }
+      if (data.status === false || data.success === false) {
+        const reason = data.error || data.msg || data.message || 'Video හමු නොවීය';
+        return sock.sendMessage(from, {
+          text: `❌ Download fail වුණා.\n\n\`${reason}\`\n\n💡 Public TikTok link එකක් දීලා try කරන්න.`,
+          edit: loading.key,
         });
+      }
 
-    } catch (e) {
-        console.log("ERROR =>", e.message);
-        
-        // FALLBACK API
-        try {
-            const fallbackApi = `https://api.tikwm.com/api/?url=${encodeURIComponent(q)}`;
-            const fallbackResponse = await axios.get(fallbackApi, {
-                timeout: 15000,
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-                }
-            });
-            
-            const fallbackData = fallbackResponse.data;
-            if (fallbackData.data && fallbackData.data.play) {
-                const videoUrl = fallbackData.data.play;
-                const title = fallbackData.data.title || 'TikTok Video';
-                const thumbnail = fallbackData.data.cover || '';
-                
-                await conn.sendMessage(from, {
-                    video: { url: videoUrl },
-                    mimetype: "video/mp4",
-                    caption: `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
-┃
-┃ 🤖 *Bot:* ZETA MINI
-┃ 📹 *${title.substring(0, 80)}*
-┃ ✅ *බාගත කිරීම සාර්ථකයි ⚡*
-┃
-╰━━━━━━━━━━━━━━━━━━⬣
-✨ *ZETA MINI මගින් බල ගැන්වේ* ✨`,
-                    contextInfo: {
-                        externalAdReply: {
-                            title: title.substring(0, 50),
-                            body: "🎵 ZETA MINI - TikTok Downloader",
-                            thumbnailUrl: thumbnail || "https://files.catbox.moe/8k0m9p.jpg",
-                            mediaType: 1,
-                            renderLargerThumbnail: true,
-                            sourceUrl: q
-                        }
-                    }
-                }, { quoted: mek });
-                
-                await conn.sendMessage(from, {
-                    react: { text: "✅", key: mek.key }
-                });
-                return;
-            }
-        } catch (fallbackError) {
-            console.log("FALLBACK ERROR =>", fallbackError.message);
-        }
-        
-        reply(`❌ *ZETA MINI*\n\nTikTok බාගත කිරීම අසාර්ථකයි.\n\n*දෝෂය:* ${e.message || "නොදන්නා දෝෂයක්"}\n\n*කරුණාකර වෙනත් වීඩියෝවක් උත්සාහ කරන්න.*`);
+      const result = data.result || data.data || data;
+      const video = pickBestVideo(result, videoId);
+
+      if (!video) {
+        return sock.sendMessage(from, {
+          text: '❌ Video හමු නොවීය.\n💡 Link එක හරිද බලලා ආයෙත් try කරන්න.',
+          edit: loading.key,
+        });
+      }
+
+      const dlUrl = pickDownloadLink(video);
+      if (!dlUrl) {
+        console.error('TT API no download link:', JSON.stringify(video).slice(0, 600));
+        return sock.sendMessage(from, {
+          text: '❌ Download link එක හොයාගන්න බැරි වුණා.',
+          edit: loading.key,
+        });
+      }
+
+      const title =
+        video.title ||
+        video.desc ||
+        video.description ||
+        'TikTok Video';
+      const author =
+        video.author?.nickname ||
+        video.author?.username ||
+        video.author ||
+        'Unknown';
+      const cover = video.cover || video.thumbnail || video.thumb || null;
+      const duration = video.duration ? `${video.duration}s` : 'N/A';
+
+      await sock.sendMessage(from, {
+        text: '⬇️ *Video download වෙමින්...*',
+        edit: loading.key,
+      }).catch(() => {});
+
+      const mediaRes = await axios.get(dlUrl, {
+        responseType: 'arraybuffer',
+        timeout: 180000,
+        maxContentLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+        maxBodyLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          Referer: 'https://www.tiktok.com/',
+        },
+        validateStatus: () => true,
+      });
+
+      const contentType = String(mediaRes.headers?.['content-type'] || '').toLowerCase();
+      if (
+        mediaRes.status !== 200 ||
+        contentType.includes('text/html') ||
+        contentType.includes('application/json')
+      ) {
+        return sock.sendMessage(from, {
+          text: '❌ Video file එක ලබාගන්න බැරි වුණා (link expired / blocked).\n💡 ආයෙත් try කරන්න.',
+          edit: loading.key,
+        });
+      }
+
+      const buffer = Buffer.from(mediaRes.data);
+      if (!buffer.length || buffer.length < 5000) {
+        return sock.sendMessage(from, {
+          text: '❌ Video file එක empty / invalid.',
+          edit: loading.key,
+        });
+      }
+
+      const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
+      if (buffer.length > MAX_WA_BYTES) {
+        return sock.sendMessage(from, {
+          text: `❌ File එක ගොඩක් ලොකුයි (*${sizeMB} MB*).\nWhatsApp limit එක ~60MB.`,
+          edit: loading.key,
+        });
+      }
+
+      const caption = `
+╭───「 🎵 *TIKTOK* 」───╮
+│
+│  📌 *Title*    ›  ${String(title).slice(0, 70)}
+│  👤 *Author*   ›  ${String(author).slice(0, 40)}
+│  ⏱ *Duration* ›  ${duration}
+│  📦 *Size*     ›  ${sizeMB} MB
+│  🔗 *Source*   ›  TikTok
+│  ✅ *Status*   ›  Done
+│
+╰──────────────────────╯`.trim();
+
+      await sock.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+      try {
+        await sock.sendMessage(
+          from,
+          {
+            video: buffer,
+            mimetype: 'video/mp4',
+            caption,
+            fileName: 'tiktok.mp4',
+          },
+          { quoted: msg }
+        );
+      } catch (sendErr) {
+        console.error('TT video send failed, document fallback:', sendErr.message);
+        await sock.sendMessage(
+          from,
+          {
+            document: buffer,
+            mimetype: 'video/mp4',
+            fileName: 'tiktok.mp4',
+            caption: caption + '\n\n📁 _Sent as document_',
+          },
+          { quoted: msg }
+        );
+      }
+    } catch (err) {
+      console.error('TT Download Error:', err.message);
+      await sock.sendMessage(from, {
+        text: `❌ දෝෂයක් ඇතිවිය.\n\n\`${err.message}\`\n\n💡 ආයෙත් \`${prefix}tt <link>\` කරලා try කරන්න.`,
+        edit: loading.key,
+      }).catch(() => {});
     }
-});
+  },
+};
+
