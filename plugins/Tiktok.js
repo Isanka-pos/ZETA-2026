@@ -2,14 +2,14 @@ const { cmd } = require('../command');
 const axios = require('axios');
 
 cmd({
-    pattern: "ටික්ටොක්",
+    pattern: "tiktok",
     desc: "Download TikTok video without watermark",
     category: "download",
     filename: __filename
 },
 async (conn, mek, m, { q, reply }) => {
     // 1. Link එකක් දීලා තියෙද බලනවා
-    if (!q) return reply("❌ Please enter TikTok video URL. (උදා: .tiktok https://vt.tiktok.com/xxxxx)");
+    if (!q) return reply("❌ Please enter TikTok video URL. (උදා: .https://vt.tiktok.com/ZSVqKkQYp/)");
 
     try {
         await reply("🔍 Downloading Started...");
@@ -41,7 +41,7 @@ async (conn, mek, m, { q, reply }) => {
 ┃ 👤 *Author:* ${author}
 ┗━━━━━━━━━━━━━━━━━━━━┛
 
-*⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗕𝗢𝗧*`;
+*⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗕𝗢𝗧*`;
 
             // 5. Video එක caption එකත් එක්ක සෙන්ඩ් කරනවා
             await conn.sendMessage(m.chat, {
