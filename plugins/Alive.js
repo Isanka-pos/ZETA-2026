@@ -86,10 +86,7 @@ async (conn, mek, m, { from, reply }) => {
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
 ╭━━━〔 🔥 *QUICK MENU* 〕━━━╮
-┃
 ┃  1️⃣  🏓 *PING*
-┃  2️⃣  📂 *MENU*
-┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
 > ⚡ *ZETA MINI IS READY*
@@ -169,10 +166,10 @@ async (conn, mek, m, { from, reply }) => {
         if (selected === '1') {
 
             return reply(`
-╭━━〔 🏓 *ZETA PONG* 〕━━╮
+╭━━〔 🏓 *𝗭𝗲𝘁𝗮 𝗣𝗶𝗻𝗴 𝗧𝗲𝘀𝘁* 〕━━╮
 ┃
-┃  🟢 *STATUS* : ONLINE
-┃  ⚡ *SPEED*  : FAST
+┃  🟢 *STATUS* : *𝑶𝒏𝒍𝒊𝒏𝒆 හුත්තෝ ❗*
+┃  ⚡ *SPEED*  : 𝒁𝒆𝒕𝒂 𝑶𝒏 𝒕𝒉𝒆 𝑭𝒂𝒔𝒕 🗣️
 ┃  ⏱️ *UPTIME* : ${uptime}
 ┃
 ╰━━━━━━━━━━━━━━━━╯
