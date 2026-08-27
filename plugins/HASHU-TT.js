@@ -29,66 +29,88 @@ async (conn, mek, m, {
 
         await reply("⏳ *ZETA MINI - Downloading TikTok video...*");
 
-        // API REQUEST
-        const api = `https://whiteshadow-x-api.onrender.com/api/download/tiktok?url=${encodeURIComponent(q)}&apitoken=${API_TOKEN}`;
+        // API REQUEST - Using a more reliable TikTok API
+        const api = `https://api.tikmate.app/api/lookup?url=${encodeURIComponent(q)}`;
         
         const response = await axios.get(api, { 
-            timeout: 60000,
+            timeout: 30000,
             headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
             }
         });
         
         const data = response.data;
-        console.log("TIKTOK API FULL RESPONSE =>", JSON.stringify(data, null, 2));
+        console.log("TIKTOK API RESPONSE =>", JSON.stringify(data, null, 2));
 
-        // Try to extract video URL from various possible response formats
+        // Extract video URL from Tikmate API response
         let videoUrl = '';
         let title = '';
         let thumbnail = '';
 
-        // Format 1: data.result.video or data.result.url
-        if (data.result) {
-            videoUrl = data.result.video || data.result.videoUrl || data.result.url || data.result.play || data.result.hdplay || data.result.download || '';
-            title = data.result.title || data.result.desc || data.result.description || '';
-            thumbnail = data.result.thumbnail || data.result.cover || data.result.image || '';
+        // Tikmate API response format
+        if (data.video_url || data.url) {
+            videoUrl = data.video_url || data.url || '';
+            title = data.title || data.description || 'TikTok Video';
+            thumbnail = data.thumbnail || data.thumb || '';
         }
 
-        // Format 2: data.data.video or data.data.url
-        if (!videoUrl && data.data) {
-            videoUrl = data.data.video || data.data.videoUrl || data.data.url || data.data.play || data.data.hdplay || data.data.download || '';
-            title = data.data.title || data.data.desc || data.data.description || '';
-            thumbnail = data.data.thumbnail || data.data.cover || data.data.image || '';
-        }
-
-        // Format 3: Direct fields
-        if (!videoUrl) {
-            videoUrl = data.video || data.videoUrl || data.url || data.play || data.hdplay || data.download || '';
-            title = data.title || data.desc || data.description || '';
-            thumbnail = data.thumbnail || data.cover || data.image || '';
-        }
-
-        // Format 4: Check for no_watermark or watermark fields
-        if (!videoUrl) {
-            const allData = JSON.stringify(data);
-            const urls = allData.match(/https?:\/\/[^\s"']+\.mp4[^\s"']*/g);
-            if (urls && urls.length > 0) {
-                videoUrl = urls[0].replace(/\\/g, '');
+        // If no video URL found, try alternative API
+        if (!videoUrl || !videoUrl.startsWith('http')) {
+            // Fallback API - SSSTikTok
+            const fallbackApi = `https://api.ssstik.io/convert?url=${encodeURIComponent(q)}`;
+            const fallbackResponse = await axios.get(fallbackApi, {
+                timeout: 30000,
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                }
+            });
+            
+            const fallbackData = fallbackResponse.data;
+            console.log("FALLBACK API RESPONSE =>", JSON.stringify(fallbackData, null, 2));
+            
+            if (fallbackData.link) {
+                videoUrl = fallbackData.link;
+                title = fallbackData.title || 'TikTok Video';
+                thumbnail = fallbackData.thumbnail || fallbackData.thumb || '';
             }
         }
 
-        // Clean the URL (remove escape characters)
+        // Try regex extraction as last resort
+        if (!videoUrl || !videoUrl.startsWith('http')) {
+            const text = JSON.stringify(data);
+            // Match any MP4 URL
+            const mp4Match = text.match(/https?:\/\/[^\s"']+\.mp4[^\s"']*/gi);
+            if (mp4Match && mp4Match.length > 0) {
+                videoUrl = mp4Match[0].replace(/\\/g, '').replace(/"/g, '');
+            }
+            
+            // Try to find any video URL
+            if (!videoUrl || !videoUrl.startsWith('http')) {
+                const videoMatch = text.match(/https?:\/\/[^\s"']+(?:video|download|play)[^\s"']*/gi);
+                if (videoMatch && videoMatch.length > 0) {
+                    videoUrl = videoMatch[0].replace(/\\/g, '').replace(/"/g, '');
+                }
+            }
+        }
+
+        // Clean the URL
         videoUrl = videoUrl.replace(/\\/g, '').trim();
 
         console.log("FINAL VIDEO URL =>", videoUrl);
 
         if (!videoUrl || !videoUrl.startsWith('http')) {
-            return reply("❌ *ZETA MINI*\n\nCould not extract video link.\nThe API might have changed its response format.\n\n*Please try another TikTok video.*");
+            return reply("❌ *ZETA MINI*\n\nCould not extract video link.\nThe video might be private or unavailable.\n\n*Please try another TikTok video.*");
         }
 
         // Set default values if not found
-        if (!title) title = "TIKTOK VIDEO";
+        if (!title) title = "TikTok Video";
         if (!thumbnail) thumbnail = "https://files.catbox.moe/8k0m9p.jpg";
+
+        // Get video info for better caption
+        let videoInfo = '';
+        if (title && title.length > 0) {
+            videoInfo = `📹 *${title.substring(0, 80)}*`;
+        }
 
         // SEND VIDEO
         await conn.sendMessage(from, {
@@ -97,7 +119,7 @@ async (conn, mek, m, {
             caption: `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
 ┃
 ┃ 🤖 *Bot:* ZETA MINI
-┃ 🎬 *${title.substring(0, 100)}*
+┃ ${videoInfo}
 ┃ ✅ *Download Completed ⚡*
 ┃
 ╰━━━━━━━━━━━━━━━━━━⬣
@@ -121,6 +143,58 @@ async (conn, mek, m, {
 
     } catch (e) {
         console.log("ERROR =>", e.response?.data || e.message || e);
-        reply("❌ *ZETA MINI*\n\nTikTok download failed.\n\n*Error:* " + (e.message || "Unknown error"));
+        
+        // Try one more API as last resort
+        try {
+            // Try using tikdown API
+            const lastResortApi = `https://tikdown.org/api/ajaxSearch?q=${encodeURIComponent(q)}`;
+            const lastResortResponse = await axios.get(lastResortApi, {
+                timeout: 15000,
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                }
+            });
+            
+            const lastData = lastResortResponse.data;
+            console.log("LAST RESORT API RESPONSE =>", JSON.stringify(lastData, null, 2));
+            
+            if (lastData.video) {
+                const videoUrl = lastData.video;
+                const title = lastData.title || 'TikTok Video';
+                const thumbnail = lastData.thumbnail || '';
+                
+                await conn.sendMessage(from, {
+                    video: { url: videoUrl },
+                    mimetype: "video/mp4",
+                    caption: `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
+┃
+┃ 🤖 *Bot:* ZETA MINI
+┃ 📹 *${title.substring(0, 80)}*
+┃ ✅ *Download Completed ⚡*
+┃
+╰━━━━━━━━━━━━━━━━━━⬣
+✨ *Powered by ZETA MINI* ✨`,
+                    contextInfo: {
+                        externalAdReply: {
+                            title: title.substring(0, 50),
+                            body: "🎵 ZETA MINI - TikTok Downloader",
+                            thumbnailUrl: thumbnail || "https://files.catbox.moe/8k0m9p.jpg",
+                            mediaType: 1,
+                            renderLargerThumbnail: true,
+                            sourceUrl: q
+                        }
+                    }
+                }, { quoted: mek });
+                
+                await conn.sendMessage(from, {
+                    react: { text: "✅", key: mek.key }
+                });
+                return;
+            }
+        } catch (lastError) {
+            console.log("LAST RESORT ERROR =>", lastError.message);
+        }
+        
+        reply("❌ *ZETA MINI*\n\nTikTok download failed.\n\n*Error:* " + (e.message || "Unknown error") + "\n\n*Please try another video or try again later.*");
     }
 });
