@@ -2,7 +2,7 @@ const { cmd } = require('../command');
 const axios = require('axios');
 
 cmd({
-    pattern: "tiktok",
+    pattern: "ttt",
     desc: "Download TikTok video without watermark",
     category: "download",
     filename: __filename
