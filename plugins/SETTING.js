@@ -56,8 +56,8 @@ const cleanNum = (id) => {
 
 // ── 1️⃣ ALIVE ──
 cmd({
-    pattern: "alive",
-    alias: ["status", "online", "a"],
+    pattern: "",
+    alias: ["", "", ""],
     desc: "Check bot is alive or not",
     category: "main",
     react: "👋",
