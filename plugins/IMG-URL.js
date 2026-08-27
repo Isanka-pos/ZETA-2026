@@ -28,7 +28,8 @@ async (conn, mek, m, { reply }) => {
         form.append('fileToUpload', media, 'file.jpg');
 
         const res = await axios.post('https://litterbox.catbox.moe/resources/internals/api.php', form, {
-            headers: form.getHeaders()
+            headers: form.getHeaders(),
+            timeout: 20000 // avoid hanging forever if catbox is slow/down
         });
 
         reply(`✅ Success!\n\n${res.data}`);

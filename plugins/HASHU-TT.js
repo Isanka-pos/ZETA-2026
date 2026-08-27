@@ -37,7 +37,11 @@ async (conn, mek, m, {
         const api =
 `https://vajira-official-apis.vercel.app/api/ttdl?apikey=${API_KEY}&url=${encodeURIComponent(q)}`;
 
-        const response = await axios.get(api);
+        // Same issue as the Facebook downloader: this is a free public API with
+        // no SLA. Without a timeout, a slow/cold/dead API leaves the user
+        // waiting indefinitely (this is the main reason commands can feel like
+        // they take ~1 minute to reply).
+        const response = await axios.get(api, { timeout: 20000 });
 
         const data = response.data;
 
@@ -140,6 +144,10 @@ async (conn, mek, m, {
             e
         );
 
-        reply("❌ TikTok download failed.");
+        if (e.code === 'ECONNABORTED') {
+            reply("⌛ TikTok API took too long to respond (timed out). Try again in a bit.");
+        } else {
+            reply("❌ TikTok download failed.");
+        }
     }
 });
