@@ -8,7 +8,7 @@ cmd({
     alias: ["tt", "ttdl"],
     desc: "TikTok Video Downloader",
     category: "download",
-    react: "🤫",
+    react: "🎵",
     filename: __filename
 },
 async (conn, mek, m, {
@@ -70,11 +70,28 @@ async (conn, mek, m, {
             info.ai_dynamic_cover ||
             "https://files.catbox.moe/8k0m9p.jpg";
 
+        // DOWNLOAD VIDEO AS BUFFER (direct URL send often fails due to missing headers/referer on CDN)
+        let videoBuffer;
+        try {
+            const videoRes = await axios.get(videoUrl, {
+                responseType: "arraybuffer",
+                headers: {
+                    "User-Agent":
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Referer": "https://www.tiktok.com/"
+                },
+                maxContentLength: Infinity,
+                maxBodyLength: Infinity
+            });
+            videoBuffer = Buffer.from(videoRes.data);
+        } catch (dlErr) {
+            console.log("VIDEO BUFFER DOWNLOAD ERROR =>", dlErr.message);
+            return reply("❌ Failed to fetch the video file from TikTok CDN.");
+        }
+
         // SEND VIDEO
         await conn.sendMessage(from, {
-            video: {
-                url: videoUrl
-            },
+            video: videoBuffer,
             mimetype: "video/mp4",
             caption:
 `╭━━〔 *🎵 𝗧𝗜𝗞𝗧𝗢𝗞 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗𝗘𝗥* 〕━━⬣
@@ -84,9 +101,9 @@ async (conn, mek, m, {
 ┃
 ╰━━━━━━━━━━━━━━━━━━⬣
 *ᴄᴏɴɴᴇᴄᴛ ɴᴏᴡ ʙᴏᴛ ꜰʀᴇᴇ 👨‍💻🤍*
-*https://zeta-f5a11857789d.herokuapp.com/*
+*https://dct.fwh.is*
 
-> *𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧 🌩️✨*`,
+> *𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧 🌩️✨*`,
             contextInfo: {
                 externalAdReply: {
                     title: title,
