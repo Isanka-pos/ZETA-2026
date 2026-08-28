@@ -8,7 +8,7 @@ cmd({
     filename: __filename
 },
 async(conn, mek, m, { from, pushname, sender, reply }) => {
-    const meBotName = config.BOT_NAME || 'HASHAN-MD-MINI';
+    const meBotName = config.BOT_NAME || 'ZETA-MD-MINI';
     const info = `
 *👤 ${meBotName} USER DETAILS*
 
