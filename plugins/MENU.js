@@ -154,7 +154,7 @@ async (conn, mek, m, {
             .join("\n");
 
         const menu = `
-╭━━━〔 🤖 𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 〕━━━╮
+╭━━━〔 🤖 𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 〕
 ┃
 ┃  👋 𝐇𝐞𝐥𝐥𝐨 : ${pushname}
 ┃  🟢 𝐒𝐭𝐚𝐭𝐮𝐬 : 𝐎𝐧𝐥𝐢𝐧𝐞
@@ -163,17 +163,17 @@ async (conn, mek, m, {
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 📂 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒 〕━━╮
+╭━━〔 📂 𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒 〕
 ┃
 ${categoryList}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 📌 𝐇𝐎𝐖 𝐓𝐎 𝐔𝐒𝐄 〕━━╮
+╭━━〔 📌 𝐇𝐎𝐖 𝐓𝐎 𝐔𝐒𝐄 〕
 ┃
-┃  > Reply with *1 - 8*
-┃  > Select a category
-┃  > View all commands
+┃  *Reply with *1 - 8*
+┃  *Select a category*
+┃  *View all commands*
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
