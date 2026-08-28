@@ -70,23 +70,55 @@ async (conn, mek, m, {
             info.ai_dynamic_cover ||
             "https://files.catbox.moe/8k0m9p.jpg";
 
-        // DOWNLOAD VIDEO AS BUFFER (direct URL send often fails due to missing headers/referer on CDN)
-        let videoBuffer;
-        try {
-            const videoRes = await axios.get(videoUrl, {
-                responseType: "arraybuffer",
-                headers: {
-                    "User-Agent":
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    "Referer": "https://www.tiktok.com/"
-                },
-                maxContentLength: Infinity,
-                maxBodyLength: Infinity
-            });
-            videoBuffer = Buffer.from(videoRes.data);
-        } catch (dlErr) {
-            console.log("VIDEO BUFFER DOWNLOAD ERROR =>", dlErr.message);
-            return reply("❌ Failed to fetch the video file from TikTok CDN.");
+        // TRY MULTIPLE CDN URLS IN ORDER (no-watermark first, then hd, then watermark)
+        const candidateUrls = [info.play, info.hdplay, info.wmplay].filter(Boolean);
+
+        console.log("CANDIDATE URLS =>", candidateUrls);
+
+        let videoBuffer = null;
+
+        for (const url of candidateUrls) {
+
+            try {
+
+                console.log("⬇️ Trying to download from:", url);
+
+                const videoRes = await axios.get(url, {
+                    responseType: "arraybuffer",
+                    timeout: 30000, // 30s timeout so it never hangs forever
+                    headers: {
+                        "User-Agent":
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                        "Referer": "https://www.tiktok.com/",
+                        "Accept": "*/*",
+                        "Accept-Encoding": "identity",
+                        "Range": "bytes=0-"
+                    },
+                    maxContentLength: Infinity,
+                    maxBodyLength: Infinity,
+                    maxRedirects: 5
+                });
+
+                videoBuffer = Buffer.from(videoRes.data);
+
+                console.log("✅ Download success. Size:", videoBuffer.length, "bytes");
+
+                break; // stop after first successful download
+
+            } catch (dlErr) {
+                console.log(
+                    "❌ DOWNLOAD FAILED FOR THIS URL =>",
+                    dlErr.code || dlErr.message
+                );
+                // try next candidate url
+            }
+        }
+
+        if (!videoBuffer) {
+            console.log("🚫 All CDN download attempts failed.");
+            return reply(
+                "❌ Failed to fetch the video file from TikTok CDN (server may be blocking the request). Please try again."
+            );
         }
 
         // SEND VIDEO
