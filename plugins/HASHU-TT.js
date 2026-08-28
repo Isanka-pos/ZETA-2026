@@ -100,21 +100,7 @@ async (conn, mek, m, {
 
         if (!q) {
             return reply(
-`╭───「 🎵 *TIKTOK DOWNLOAD* 」───╮
-│
-│  ❌ *Usage:*
-│  .tt <tiktok video link>
-│
-│  📌 *Example:*
-│  .tt https://www.tiktok.com/@user/video/123
-│  .tt https://vt.tiktok.com/xxxxx
-│
-│  ✅ Supports:
-│  • TikTok videos
-│  • Short links (vt / vm)
-│  • No-watermark when available
-│
-╰──────────────────────╯`
+`*Tiktok විඩියෝ එකේ ලින්ක් එක දාපන් 😏*`
             );
         }
 
