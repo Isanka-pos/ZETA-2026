@@ -72,7 +72,7 @@ async (conn, mek, m, { from, reply }) => {
         } else {
 
             aliveMessage = `
-╭━━━〔 ⚡ *ZETA MINI* ⚡ 〕━━━╮
+╭━━━〔 ⚡ *ZETA MINI* ⚡ 〕
 ┃
 ┃        🟢 *I'M ALIVE*
 ┃
@@ -85,12 +85,13 @@ async (conn, mek, m, { from, reply }) => {
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 🔥 *QUICK MENU* 〕━━━╮
+╭━━━〔 🔥 *QUICK MENU* 〕
 ┃  1️⃣  🏓 *PING*
-╰━━━━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━━━━
 
 > ⚡ *ZETA MINI IS READY*
 > 💀 *FAST • SMART • POWERFUL*
+> *https://zeta-f5a11857789d.herokuapp.com/*
 `.trim();
         }
 
