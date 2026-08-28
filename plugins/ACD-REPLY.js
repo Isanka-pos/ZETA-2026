@@ -48,51 +48,51 @@ try {
     
     // කවුරු හරි "hi" හෝ "hello" විතරක්ම එව්වොත්:
     if (cleanMessage === 'hi' || cleanMessage === 'hello') {
-        let replyMsg = `👋 Hi ${pushname}, hello! How can I help you?\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧 `
+        let replyMsg = `👋 Hi ${pushname}, hello! How can I help you?\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧 `
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
     if (cleanMessage === 'gm' || cleanMessage === 'good moring') {
-        let replyMsg = `*GOOD MORNING* 🙂🤍\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*GOOD MORNING* 🙂🤍\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
     if (cleanMessage === 'gn' || cleanMessage === 'good night') {
-        let replyMsg = `*GOOD NIGHT* 🙂🤍\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*GOOD NIGHT* 🙂🤍\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
 
     if (cleanMessage === 'sawi' || cleanMessage === 'mine') {
-        let replyMsg = `*Ow ow sawii patiya thamay mage pana ekit adre tharn eywth dnne na thama 🙂💗*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*Ow ow sawii patiya thamay mage pana ekit adre tharn eywth dnne na thama 🙂💗*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
     if (cleanMessage === 'alive' || cleanMessage === 'bot') {
-        let replyMsg = `*𝗛𝗔𝗦𝗛𝗔𝗡-𝗠𝗗-𝗠𝗜𝗡𝗜 𝗔𝗟𝗜𝗩𝗘 𝗡𝗢𝗪 🙂🤍*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*𝗭𝗘𝗧𝗔-𝗠𝗗-𝗠𝗜𝗡𝗜 𝗔𝗟𝗜𝗩𝗘 𝗡𝗢𝗪 🙂🤍*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
 
     if (cleanMessage === 'mm' || cleanMessage === 'mmm') {
-        let replyMsg = `*මොකද ම්ම් ගාන්නෙ 🫡✨*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*මොකද ම්ම් ගාන්නෙ 🫡✨*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
     if (cleanMessage === 'hmm' || cleanMessage === 'hm') {
-        let replyMsg = `*හ්ම් තමා 🫡🩵*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*හ්ම් තමා 🫡🩵*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
 
     if (cleanMessage === 'mk' || cleanMessage === 'mokada karanne') {
-        let replyMsg = `*👋 anee ${pushname}, මොනවත් නෑ අනේ මන් ඉතින් ඔහේ ඉන්නවා 🙂🤍*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `*👋 anee ${pushname}, මොනවත් නෑ අනේ මන් ඉතින් ඔහේ ඉන්නවා 🙂🤍*\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
     // කවුරු හරි "bot" හෝ "බොටා" කියලා විතරක්ම එව්වොත්:
     if (cleanMessage === 'bot' || cleanMessage === 'බොටා') {
-        let replyMsg = `⚡ Yes, I'm online! Type *.menu* to see my commands.\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗗𝗖𝗧 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
+        let replyMsg = `⚡ Yes, I'm online! Type *.menu* to see my commands.\n\n> © 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬 𝗭𝗘𝗧𝗔 𝗙𝗥𝗘𝗘 𝗕𝗢𝗧`
         return await conn.sendMessage(from, { text: replyMsg }, { quoted: mek })
     }
 
