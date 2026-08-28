@@ -222,14 +222,14 @@ async (conn, mek, m, { from, q, reply }) => {
         }
 
         const caption = `
-╭───「 📘 *𝑭𝑩 𝑫𝑶𝑾𝑵𝑳𝑶𝑨𝑫* 」───╮
+╭───「 📘 *𝑭𝑩 𝑫𝑶𝑾𝑵𝑳𝑶𝑨𝑫* 」
 │
 │  📌 *𝑻𝒊𝒕𝒍𝒆*   ›  ${String(title).slice(0, 80)}
 │  📦 *𝑺𝒊𝒛𝒆*    ›  ${sizeMB} 𝑴𝒃
 │  🔗 *𝑺𝒐𝒖𝒓𝒄𝒆*  ›  𝑭𝒂𝒄𝒆𝒃𝒐𝒐𝒌
 │  ✅ *𝑺𝒕𝒂𝒕𝒖𝒔*  ›  𝑫𝒐𝒏𝒆
 │ 🫶 *𝑷𝒂𝒊𝒓 𝑵𝒐𝒘 : https://zeta-f5a11857789d.herokuapp.com/*
-╰──────────────────────╯`.trim();
+╰────────────────`.trim();
 
         try {
             await conn.sendMessage(from, {
