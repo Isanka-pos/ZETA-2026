@@ -1,62 +1,217 @@
 const { cmd } = require("../command");
 const axios = require("axios");
 
-// Extract SD/HD direct links from a public Facebook video URL.
-// Category: Media
-const BASE_URL = "https://hashu-apis-production.up.railway.app";
-const API_KEY = "hashu_49b1b5c041fcb23326385d0c9420f787"; // <-- put your Hashu API permanent key here
+const API_KEY = "Sasa_Dev_Api_479c9ed9917d15f5cacdb37b6df3fb4b6f4d7b34";
+const API_BASE = "https://sasa-dev-api.xyz/api/facebook2";
+const MAX_WA_BYTES = 60 * 1024 * 1024; // WhatsApp practical limit
 
-function formatResult(data) {
-    if (data === null || data === undefined) return "No data.";
-    const skipKeys = ["thumbnail", "image", "cover", "avatar", "no_watermark", "watermark", "qrcode", "full_image"];
-    if (Array.isArray(data)) {
-        return data.map((item, i) => {
-            if (item && typeof item === "object") {
-                const lines = Object.entries(item)
-                    .filter(([k, v]) => !skipKeys.includes(k) && !(typeof v === "string" && v.startsWith("data:")))
-                    .map(([k, v]) => `${k}: ${v}`);
-                return `*${i + 1}.* ` + lines.join(" | ");
-            }
-            return `${i + 1}. ${item}`;
-        }).join("\n");
+function isFbUrl(text) {
+  return /facebook\.com|fb\.watch|fb\.com|fburl\.com/i.test(text);
+}
+
+function extractUrl(text) {
+  const m = String(text || "").match(
+    /https?:\/\/(?:www\.)?(?:facebook\.com|fb\.watch|fb\.com|m\.facebook\.com|web\.facebook\.com)[^\s]*/i
+  );
+  return m ? m[0].replace(/[)\]>,.]+$/, "") : null;
+}
+
+function pickVideoUrl(data) {
+  if (!data || typeof data !== "object") return null;
+
+  const candidates = [
+    data.hd,
+    data.sd,
+    data.video,
+    data.videoUrl,
+    data.video_url,
+    data.url,
+    data.download,
+    data.download_url,
+    data.link,
+    data.result?.hd,
+    data.result?.sd,
+    data.result?.video,
+    data.result?.url,
+    data.result?.download,
+    data.data?.hd,
+    data.data?.sd,
+    data.data?.video,
+    data.data?.url,
+    data.result?.media?.video_url,
+    data.result?.medias?.[0]?.url,
+    data.medias?.[0]?.url,
+  ];
+
+  for (const c of candidates) {
+    if (typeof c === "string" && /^https?:\/\//i.test(c)) return c;
+  }
+
+  const list = data.result || data.data || data.medias || data.links;
+  if (Array.isArray(list)) {
+    const sorted = [...list].sort((a, b) => {
+      const qa = String(a.quality || a.type || a.resolution || "").toLowerCase();
+      const qb = String(b.quality || b.type || b.resolution || "").toLowerCase();
+      const score = (q) => (q.includes("hd") || q.includes("1080") || q.includes("720") ? 2 : 1);
+      return score(qb) - score(qa);
+    });
+    for (const item of sorted) {
+      const u = item?.url || item?.link || item?.download || item?.video;
+      if (typeof u === "string" && /^https?:\/\//i.test(u)) return u;
     }
-    if (typeof data === "object") {
-        return Object.entries(data)
-            .filter(([k, v]) => !skipKeys.includes(k) && !(typeof v === "string" && v.startsWith("data:")))
-            .map(([k, v]) => `*${k}*: ${v}`).join("\n");
-    }
-    return String(data);
+  }
+
+  return null;
+}
+
+function pickTitle(data, fallback) {
+  return (
+    data?.title ||
+    data?.result?.title ||
+    data?.data?.title ||
+    data?.caption ||
+    data?.result?.caption ||
+    fallback ||
+    "Facebook Video"
+  );
+}
+
+function pickThumb(data) {
+  return (
+    data?.thumbnail ||
+    data?.thumb ||
+    data?.image ||
+    data?.result?.thumbnail ||
+    data?.result?.thumb ||
+    data?.data?.thumbnail ||
+    null
+  );
 }
 
 cmd({
-    pattern: "fbdl",
-    react: "✨",
-    desc: "Extract SD/HD direct links from a public Facebook video URL.",
-    category: "media",
+    pattern: "fb",
+    alias: ["facebook", "fbdl", "fbdown"],
+    react: "📘",
+    desc: "Download Facebook video / reel",
+    category: "download",
     filename: __filename
 },
 async (conn, mek, m, { from, q, reply }) => {
-    try {
-    const text = q || (m.text ? m.text.split(" ").slice(1).join(" ") : "");
-    if (!text) {
-        return reply("Usage: .fbdl https://www.facebook.com/watch/?v=...");
+
+    const raw = (q || "").trim();
+
+    if (!raw) {
+        return reply(
+`*Fb විඩියෝ ලින්ක් එක දාපන් 😏*`
+        );
     }
 
-        const apiUrl = `${BASE_URL}/api/fb/dl?apiKey=${API_KEY}&text=${encodeURIComponent(text)}`;
-        const response = await axios.get(apiUrl);
-        const data = response.data;
+    const url = extractUrl(raw) || (isFbUrl(raw) ? raw : null);
 
-        if (!data || !data.success) {
-            return reply(data?.message || "Request failed.");
+    if (!url) {
+        return reply(`❌ Valid Facebook link එකක් නොවේ.\n\n💡 *Example:*\n.fb https://fb.watch/xxxxx`);
+    }
+
+    let loading;
+    try {
+        loading = await conn.sendMessage(from, { text: "📥 *Facebook video ලබාගනිමින්...*" }, { quoted: mek });
+
+        const apiUrl = `${API_BASE}?apikey=${API_KEY}&url=${encodeURIComponent(url)}`;
+
+        const apiRes = await axios.get(apiUrl, {
+            timeout: 90000,
+            validateStatus: () => true,
+            headers: {
+                "User-Agent":
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            },
+        });
+
+        const data = apiRes.data;
+
+        if (apiRes.status !== 200 || !data) {
+            return reply("❌ API එකෙන් response ආවේ නැහැ. ටිකකින් නැවත try කරන්න.");
         }
-        const results = data.results;
 
-        const link = results.hd_link || results.sd_link;
-        if (!link) return reply("No playable video link returned.");
-        await conn.sendMessage(from, { video: { url: link }, caption: `*FACEBOOK DOWNLOAD*\n\nTitle: ${results.title || "N/A"}\n\n> Powered by Hashu API` }, { quoted: mek });
+        if (
+            data.status === false ||
+            data.success === false ||
+            (data.msg && /not found|invalid|error|fail/i.test(String(data.msg)))
+        ) {
+            const reason = data.msg || data.message || data.error || "Video හමු නොවීය";
+            return reply(`❌ Download fail වුණා.\n\n\`${reason}\`\n\n💡 Public video/reel link එකක් දීලා try කරන්න.`);
+        }
 
-    } catch (e) {
-        console.error(e);
-        reply("Execution error occurred.");
+        const videoUrl = pickVideoUrl(data);
+        if (!videoUrl) {
+            console.error("FB API unexpected payload:", JSON.stringify(data).slice(0, 800));
+            return reply("❌ Video link එක හොයාගන්න බැරි වුණා.\n💡 වෙන link එකක් try කරන්න හෝ public video එකක් දෙන්න.");
+        }
+
+        const title = pickTitle(data, "Facebook Video");
+        const thumb = pickThumb(data);
+
+        const mediaRes = await axios.get(videoUrl, {
+            responseType: "arraybuffer",
+            timeout: 180000,
+            maxContentLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+            maxBodyLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+            headers: {
+                "User-Agent":
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                Referer: "https://www.facebook.com/",
+            },
+            validateStatus: () => true,
+        });
+
+        const contentType = String(mediaRes.headers?.["content-type"] || "").toLowerCase();
+        if (
+            mediaRes.status !== 200 ||
+            contentType.includes("text/html") ||
+            contentType.includes("application/json")
+        ) {
+            return reply("❌ Video file එක ලබාගන්න බැරි වුණා (link expired / blocked).\n💡 ආයෙත් try කරන්න.");
+        }
+
+        const buffer = Buffer.from(mediaRes.data);
+        if (!buffer.length || buffer.length < 5000) {
+            return reply("❌ Video file එක empty / invalid.");
+        }
+
+        const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
+        if (buffer.length > MAX_WA_BYTES) {
+            return reply(`❌ File එක ගොඩක් ලොකුයි (*${sizeMB} MB*).\nWhatsApp limit එක ~60MB.\n💡 කෙටි video එකක් try කරන්න.`);
+        }
+
+        const caption = `
+╭───「 📘 *𝑭𝑩 𝑫𝑶𝑾𝑵𝑳𝑶𝑨𝑫* 」───╮
+│
+│  📌 *𝑻𝒊𝒕𝒍𝒆*   ›  ${String(title).slice(0, 80)}
+│  📦 *𝑺𝒊𝒛𝒆*    ›  ${sizeMB} 𝑴𝒃
+│  🔗 *𝑺𝒐𝒖𝒓𝒄𝒆*  ›  𝑭𝒂𝒄𝒆𝒃𝒐𝒐𝒌
+│  ✅ *𝑺𝒕𝒂𝒕𝒖𝒔*  ›  𝑫𝒐𝒏𝒆
+│ 🫶 *𝑷𝒂𝒊𝒓 𝑵𝒐𝒘 : https://zeta-f5a11857789d.herokuapp.com/*
+╰──────────────────────╯`.trim();
+
+        try {
+            await conn.sendMessage(from, {
+                video: buffer,
+                mimetype: "video/mp4",
+                caption,
+                fileName: "facebook.mp4",
+            }, { quoted: mek });
+        } catch (sendErr) {
+            console.error("FB video send failed, document fallback:", sendErr.message);
+            await conn.sendMessage(from, {
+                document: buffer,
+                mimetype: "video/mp4",
+                fileName: "facebook.mp4",
+                caption: caption + "\n\n📁 _Sent as document_",
+            }, { quoted: mek });
+        }
+
+    } catch (err) {
+        console.error("FB Download Error:", err.message);
+        reply(`❌ දෝෂයක් ඇතිවිය.\n\n\`${err.message}\`\n\n💡 ආයෙත් \`.fb <link>\` කරලා try කරන්න.`);
     }
 });
