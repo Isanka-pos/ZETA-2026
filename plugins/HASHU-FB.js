@@ -1,8 +1,8 @@
 const { cmd } = require("../command");
 const axios = require("axios");
 
-const API_KEY = "Sasa_Dev_Api_479c9ed9917d15f5cacdb37b6df3fb4b6f4d7b34";
-const API_BASE = "https://sasa-dev-api.xyz/api/facebook2";
+const API_TOKEN = "aWK0z4";
+const API_BASE = "https://whiteshadow-x-api.onrender.com/api/download/fb";
 const MAX_WA_BYTES = 60 * 1024 * 1024; // WhatsApp practical limit
 
 function isFbUrl(text) {
@@ -19,6 +19,24 @@ function extractUrl(text) {
 function pickVideoUrl(data) {
   if (!data || typeof data !== "object") return null;
 
+  // WhiteShadow API shape: { Result: [ { Type, Url, Quality: "SD"/"HD", Size }, ... ] }
+  // Handle both capitalized and lowercase key variants defensively.
+  const list = data.Result || data.result || data.data || data.medias || data.links;
+
+  if (Array.isArray(list)) {
+    const sorted = [...list].sort((a, b) => {
+      const qa = String(a.Quality || a.quality || a.type || a.resolution || "").toLowerCase();
+      const qb = String(b.Quality || b.quality || b.type || b.resolution || "").toLowerCase();
+      const score = (q) => (q.includes("hd") || q.includes("1080") || q.includes("720") ? 2 : 1);
+      return score(qb) - score(qa);
+    });
+    for (const item of sorted) {
+      const u = item?.Url || item?.url || item?.link || item?.download || item?.video;
+      if (typeof u === "string" && /^https?:\/\//i.test(u)) return u;
+    }
+  }
+
+  // Fallback: other common shapes
   const candidates = [
     data.hd,
     data.sd,
@@ -29,6 +47,7 @@ function pickVideoUrl(data) {
     data.download,
     data.download_url,
     data.link,
+    data.Result?.hd,
     data.result?.hd,
     data.result?.sd,
     data.result?.video,
@@ -38,27 +57,10 @@ function pickVideoUrl(data) {
     data.data?.sd,
     data.data?.video,
     data.data?.url,
-    data.result?.media?.video_url,
-    data.result?.medias?.[0]?.url,
-    data.medias?.[0]?.url,
   ];
 
   for (const c of candidates) {
     if (typeof c === "string" && /^https?:\/\//i.test(c)) return c;
-  }
-
-  const list = data.result || data.data || data.medias || data.links;
-  if (Array.isArray(list)) {
-    const sorted = [...list].sort((a, b) => {
-      const qa = String(a.quality || a.type || a.resolution || "").toLowerCase();
-      const qb = String(b.quality || b.type || b.resolution || "").toLowerCase();
-      const score = (q) => (q.includes("hd") || q.includes("1080") || q.includes("720") ? 2 : 1);
-      return score(qb) - score(qa);
-    });
-    for (const item of sorted) {
-      const u = item?.url || item?.link || item?.download || item?.video;
-      if (typeof u === "string" && /^https?:\/\//i.test(u)) return u;
-    }
   }
 
   return null;
@@ -67,9 +69,11 @@ function pickVideoUrl(data) {
 function pickTitle(data, fallback) {
   return (
     data?.title ||
+    data?.Title ||
     data?.result?.title ||
     data?.data?.title ||
     data?.caption ||
+    data?.Caption ||
     data?.result?.caption ||
     fallback ||
     "Facebook Video"
@@ -116,7 +120,7 @@ async (conn, mek, m, { from, q, reply }) => {
     try {
         loading = await conn.sendMessage(from, { text: "📥 *Facebook video ලබාගනිමින්...*" }, { quoted: mek });
 
-        const apiUrl = `${API_BASE}?apikey=${API_KEY}&url=${encodeURIComponent(url)}`;
+        const apiUrl = `${API_BASE}?url=${encodeURIComponent(url)}&apitoken=${API_TOKEN}`;
 
         console.log("[FB] Requesting API:", apiUrl);
 
@@ -157,8 +161,10 @@ async (conn, mek, m, { from, q, reply }) => {
 
         if (
             data.status === false ||
+            data.Status === false ||
             data.success === false ||
-            (data.msg && /not found|invalid|error|fail/i.test(String(data.msg)))
+            (data.msg && /not found|invalid|error|fail|maintenance/i.test(String(data.msg))) ||
+            (data.message && /not found|invalid|error|fail|maintenance/i.test(String(data.message)))
         ) {
             const reason = data.msg || data.message || data.error || "Video හමු නොවීය";
             return reply(`❌ Download fail වුණා.\n\n\`${reason}\`\n\n💡 Public video/reel link එකක් දීලා try කරන්න.`);
