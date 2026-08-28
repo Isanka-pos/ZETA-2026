@@ -23,7 +23,7 @@ async function sendDp(conn, mek, m, reply, targetOverride) {
         const ppUrl = await conn.profilePictureUrl(target, 'image');
 
         // Group Logo Caption
-        const groupCaption = `✅ *Group Logo එක ගත්තා හූ හූ 🥹🤍*\n📌 *Group :* ${m.chat}`;
+        const groupCaption = `✅ *Group පොටෝ එක ගත්තා හූ හූ 🥹🤍*\n📌 *Group :* ${m.chat}`;
 
         // User Logo Caption
         const userCaption = `✅ *User DP එක ගත්තා හූ හූ 🥹🤍*\n👤 *User :* ${q ? q : (m.quoted ? '@' + m.quoted.sender.split('@')[0] : '@' + m.sender.split('@')[0])}`;
