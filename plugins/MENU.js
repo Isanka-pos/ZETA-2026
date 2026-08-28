@@ -2,7 +2,7 @@ const { cmd } = require("../command");
 
 // ── LOGO IMAGE ──
 const LOGO_URL =
-    "https://raw.githubusercontent.com/Isanka-pos/ZETA-2026/704b27f95b96f21776eb3339e4bfb7121f002ad1/assets/logo.jpg";
+    "https://ibb.co/k2LD47N4";
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
