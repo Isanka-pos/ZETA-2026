@@ -76,7 +76,7 @@ async (conn, mek, m, { from, reply }) => {
 ┃
 ┃        🟢 *I'M ALIVE*
 ┃
-┃  🤖 *BOT*     : 𝒁*𝑬𝑻𝑨 𝑴𝑰𝑵𝑰*
+┃  🤖 *BOT*     : *𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰*
 ┃  ⚡ *PREFIX*  : ${prefix}
 ┃  🌐 *MODE*    : ${mode}
 ┃  ⏱️ *UPTIME*  : ${uptime}
@@ -85,18 +85,18 @@ async (conn, mek, m, { from, reply }) => {
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 🔥 *QUICK MENU* 〕
-┃  1️⃣  🏓 *PING*
-╰━━━━━━━━━━━━━━━━━━━━━
+〔 🔥 *QUICK MENU* 〕
+1️⃣  🏓 *PING*
 
 > ⚡ *ZETA MINI IS READY*
 > 💀 *FAST • SMART • POWERFUL*
+
 > *https://zeta-f5a11857789d.herokuapp.com/*
 `.trim();
         }
 
         // 🖼️ PICTURE URL (මෙතන ඔබගේ පින්තූර URL එක දාන්න)
-        const imageUrl = 'https://ibb.co/k2LD47N4';
+        const imageUrl = 'https://i.ibb.co/8gyxrC1r/logo.jpg';
 
         // 📤 පින්තූරය + පණිවිඩය එකට යවන්න
         await conn.sendMessage(
