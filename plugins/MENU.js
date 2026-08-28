@@ -110,10 +110,18 @@ const categories = {
     }
 };
 
+// ── BOT PHOTO ──
+// GitHub RAW URL
+const MENU_IMAGE =
+    "https://raw.githubusercontent.com/Isanka-pos/ZETA-2026/704b27f95b96f21776eb3339e4bfb7121f002ad1/assets/logo.jpg";
+
+// ── BUILD CATEGORY ──
 function buildCategoryText(key) {
     const cat = categories[key];
 
-    if (!cat) return "❌ *Invalid Number*\n\nPlease reply with a number between *1 - 8*.";
+    if (!cat) {
+        return "❌ *Invalid Number*\n\nPlease reply with a number between *1 - 8*.";
+    }
 
     const lines = cat.items
         .map((c, i) => `┃ ${String(i + 1).padStart(2, "0")} │ .${c}`)
@@ -130,6 +138,7 @@ ${lines}
 `;
 }
 
+// ── MENU COMMAND ──
 cmd({
     pattern: "menu",
     react: "🧬",
@@ -153,7 +162,7 @@ async (conn, mek, m, {
         const menu = `
 ╭━━━〔 🤖 𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 〕━━━╮
 ┃
-┃  👋 𝐇𝐞𝐥𝐥𝐨 : ${pushname}
+┃  👋 𝐇𝐞𝐥𝐥𝐨 : ${pushname || "User"}
 ┃  🟢 𝐒𝐭𝐚𝐭𝐮𝐬 : 𝐎𝐧𝐥𝐢𝐧𝐞
 ┃  ⚡ 𝐋𝐚𝐭𝐞𝐧𝐜𝐲 : ${speed}ms
 ┃  📦 𝐕𝐞𝐫𝐬𝐢𝐨𝐧 : 6.0.0
@@ -177,11 +186,14 @@ ${categoryList}
 > ✨ *𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 — 𝐒𝐌𝐀𝐑𝐓 & 𝐅𝐀𝐒𝐓*
 `;
 
-        // TEXT ONLY — NO LOGO / NO IMAGE / NO CHANNEL
+        // ── SEND MENU WITH BOT PHOTO ──
         const sentMsg = await conn.sendMessage(
             from,
             {
-                text: menu
+                image: {
+                    url: MENU_IMAGE
+                },
+                caption: menu
             },
             {
                 quoted: mek
@@ -190,38 +202,51 @@ ${categoryList}
 
         const messageID = sentMsg.key.id;
 
+        // ── REPLY LISTENER ──
         const listener = async ({ messages }) => {
 
-            const msg = messages[0];
+            try {
 
-            if (!msg.message) return;
+                const msg = messages[0];
 
-            const text =
-                msg.message.conversation ||
-                msg.message.extendedTextMessage?.text;
+                if (!msg || !msg.message) return;
 
-            const replyId =
-                msg.message.extendedTextMessage?.contextInfo?.stanzaId;
+                const text =
+                    msg.message.conversation ||
+                    msg.message.extendedTextMessage?.text ||
+                    msg.message.imageMessage?.caption ||
+                    "";
 
-            if (replyId !== messageID) return;
+                const replyId =
+                    msg.message.extendedTextMessage
+                        ?.contextInfo?.stanzaId;
 
-            const txt = buildCategoryText((text || "").trim());
+                // Only respond to replies to THIS menu
+                if (replyId !== messageID) return;
 
-            await conn.sendMessage(
-                from,
-                {
-                    text: txt
-                },
-                {
-                    quoted: msg
-                }
-            );
+                const txt = buildCategoryText(
+                    text.trim()
+                );
+
+                await conn.sendMessage(
+                    from,
+                    {
+                        text: txt
+                    },
+                    {
+                        quoted: msg
+                    }
+                );
+
+            } catch (err) {
+                console.log("Menu Listener Error:", err);
+            }
         };
 
         conn.ev.on("messages.upsert", listener);
 
     } catch (e) {
-        console.log(e);
+        console.log("Menu Error:", e);
     }
 
 });
