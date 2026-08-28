@@ -1,12 +1,8 @@
 const { cmd } = require("../command");
-const axios = require("axios");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
-const { execFile } = require("child_process");
 
 // ── LOGO IMAGE ──
 const LOGO_URL = "https://i.ibb.co/8gyxrC1r/logo.jpg";
+const VOICE_URL = "https://files.catbox.moe/nzua9j.mp3";
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
@@ -118,35 +114,6 @@ const categories = {
     }
 };
 
-// ── CONVERT MP3 -> OGG/OPUS SO IT PLAYS AS A REAL WHATSAPP VOICE NOTE ──
-// WhatsApp only shows a proper playable voice-note bubble (with waveform)
-// when the audio is ogg/opus. Sending raw mp3 with ptt:true is why the
-// clip doesn't play right — this downloads it and transcodes it first.
-const VOICE_URL = "https://files.catbox.moe/nzua9j.mp3";
-
-async function getMenuVoiceBuffer() {
-    const tmpMp3 = path.join(os.tmpdir(), `menu_voice_${Date.now()}.mp3`);
-    const tmpOgg = path.join(os.tmpdir(), `menu_voice_${Date.now()}.ogg`);
-
-    try {
-        const res = await axios.get(VOICE_URL, { responseType: "arraybuffer" });
-        fs.writeFileSync(tmpMp3, res.data);
-
-        await new Promise((resolve, reject) => {
-            execFile(
-                "ffmpeg",
-                ["-y", "-i", tmpMp3, "-c:a", "libopus", "-ar", "48000", "-ac", "1", "-b:a", "64k", "-vbr", "on", "-application", "voip", tmpOgg],
-                (err) => (err ? reject(err) : resolve())
-            );
-        });
-
-        return fs.readFileSync(tmpOgg);
-    } finally {
-        fs.existsSync(tmpMp3) && fs.unlinkSync(tmpMp3);
-        fs.existsSync(tmpOgg) && fs.unlinkSync(tmpOgg);
-    }
-}
-
 function buildCategoryText(key) {
     const cat = categories[key];
 
@@ -243,15 +210,14 @@ ${categoryList}
 
         const messageID = sentMsg.key.id;
 
-        // SEND VOICE CLIP (PTT) RIGHT AFTER THE MENU
+        // SEND VOICE CLIP RIGHT AFTER THE MENU (no ffmpeg needed)
         try {
-            const voiceBuffer = await getMenuVoiceBuffer();
             await conn.sendMessage(
                 from,
                 {
-                    audio: voiceBuffer,
-                    mimetype: "audio/ogg; codecs=opus",
-                    ptt: true
+                    audio: { url: VOICE_URL },
+                    mimetype: "audio/mpeg",
+                    ptt: false
                 },
                 {
                     quoted: mek
