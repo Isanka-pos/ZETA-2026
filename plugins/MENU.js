@@ -1,8 +1,7 @@
 const { cmd } = require("../command");
 
 // ── LOGO IMAGE ──
-const LOGO_URL =
-    "https://ibb.co/k2LD47N4";
+const LOGO_URL = "https://i.ibb.co/8gyxrC1r/logo.jpg";
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
@@ -172,9 +171,9 @@ ${categoryList}
 
 ╭━━〔 📌 𝐇𝐎𝐖 𝐓𝐎 𝐔𝐒𝐄 〕━━╮
 ┃
-┃  Reply with *1 - 8*
-┃  Select a category
-┃  View all commands
+┃  > Reply with *1 - 8*
+┃  > Select a category
+┃  > View all commands
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
