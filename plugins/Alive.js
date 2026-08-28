@@ -76,12 +76,12 @@ async (conn, mek, m, { from, reply }) => {
 ┃
 ┃        🟢 *I'M ALIVE*
 ┃
-┃  🤖 *BOT*     : ZETA MINI
+┃  🤖 *BOT*     : 𝒁*𝑬𝑻𝑨 𝑴𝑰𝑵𝑰*
 ┃  ⚡ *PREFIX*  : ${prefix}
 ┃  🌐 *MODE*    : ${mode}
 ┃  ⏱️ *UPTIME*  : ${uptime}
 ┃  💾 *RAM*     : ${ram} MB
-┃  🚀 *STATUS*  : ONLINE
+┃  🚀 *STATUS*  : *𝑶𝒏𝒍𝒊𝒏𝒆 තමා බන් 🤌*
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
@@ -95,10 +95,24 @@ async (conn, mek, m, { from, reply }) => {
 `.trim();
         }
 
+        // 🖼️ PICTURE URL (මෙතන ඔබගේ පින්තූර URL එක දාන්න)
+        const imageUrl = 'https://ibb.co/k2LD47N4';
+
+        // 📤 පින්තූරය + පණිවිඩය එකට යවන්න
         await conn.sendMessage(
             from,
             {
-                text: aliveMessage
+                image: { url: imageUrl },
+                caption: aliveMessage,
+                contextInfo: {
+                    forwardingScore: 999,
+                    isForwarded: true,
+                    forwardedNewsletterMessageInfo: {
+                        newsletterJid: '120363184478475541@newsletter',
+                        newsletterName: 'ZETA MINI',
+                        serverMessageId: -1
+                    }
+                }
             },
             { quoted: mek }
         );
