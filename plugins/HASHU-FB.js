@@ -118,19 +118,41 @@ async (conn, mek, m, { from, q, reply }) => {
 
         const apiUrl = `${API_BASE}?apikey=${API_KEY}&url=${encodeURIComponent(url)}`;
 
-        const apiRes = await axios.get(apiUrl, {
-            timeout: 90000,
-            validateStatus: () => true,
-            headers: {
-                "User-Agent":
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            },
-        });
+        console.log("[FB] Requesting API:", apiUrl);
+
+        let apiRes;
+        try {
+            apiRes = await axios.get(apiUrl, {
+                timeout: 120000, // increased 90s -> 120s, some FB scrapes are slow
+                validateStatus: () => true,
+                headers: {
+                    "User-Agent":
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                },
+            });
+        } catch (reqErr) {
+            // This catches network-level failures (DNS, timeout, connection refused, etc.)
+            console.error("[FB] API request threw an error:", reqErr.code, reqErr.message);
+            if (reqErr.response) {
+                console.error("[FB] API error response status:", reqErr.response.status);
+                console.error("[FB] API error response data:", JSON.stringify(reqErr.response.data)?.slice(0, 800));
+            }
+            return reply(`❌ API server එකට connect වෙන්න බැරි වුණා.\n\n\`${reqErr.code || reqErr.message}\`\n\n💡 ටිකකින් නැවත try කරන්න.`);
+        }
 
         const data = apiRes.data;
 
+        // Always log status + raw payload so we can actually see what's wrong
+        console.log("[FB] API status:", apiRes.status);
+        console.log("[FB] API raw data:", JSON.stringify(data)?.slice(0, 1000));
+
         if (apiRes.status !== 200 || !data) {
-            return reply("❌ API එකෙන් response ආවේ නැහැ. ටිකකින් නැවත try කරන්න.");
+            return reply(
+                `❌ API එකෙන් valid response ආවේ නැහැ.\n\n` +
+                `*Status:* ${apiRes.status}\n` +
+                `*Body:* \`${JSON.stringify(data)?.slice(0, 200) || "empty"}\`\n\n` +
+                `💡 ටිකකින් නැවත try කරන්න.`
+            );
         }
 
         if (
@@ -144,33 +166,43 @@ async (conn, mek, m, { from, q, reply }) => {
 
         const videoUrl = pickVideoUrl(data);
         if (!videoUrl) {
-            console.error("FB API unexpected payload:", JSON.stringify(data).slice(0, 800));
+            console.error("[FB] Unexpected payload, could not find video URL:", JSON.stringify(data).slice(0, 1000));
             return reply("❌ Video link එක හොයාගන්න බැරි වුණා.\n💡 වෙන link එකක් try කරන්න හෝ public video එකක් දෙන්න.");
         }
 
         const title = pickTitle(data, "Facebook Video");
         const thumb = pickThumb(data);
 
-        const mediaRes = await axios.get(videoUrl, {
-            responseType: "arraybuffer",
-            timeout: 180000,
-            maxContentLength: MAX_WA_BYTES + 5 * 1024 * 1024,
-            maxBodyLength: MAX_WA_BYTES + 5 * 1024 * 1024,
-            headers: {
-                "User-Agent":
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                Referer: "https://www.facebook.com/",
-            },
-            validateStatus: () => true,
-        });
+        console.log("[FB] Downloading video from:", videoUrl);
+
+        let mediaRes;
+        try {
+            mediaRes = await axios.get(videoUrl, {
+                responseType: "arraybuffer",
+                timeout: 300000, // increased 180s -> 300s for large/slow video downloads
+                maxContentLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+                maxBodyLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+                headers: {
+                    "User-Agent":
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    Referer: "https://www.facebook.com/",
+                },
+                validateStatus: () => true,
+            });
+        } catch (dlErr) {
+            console.error("[FB] Video download threw an error:", dlErr.code, dlErr.message);
+            return reply(`❌ Video download කරන අතරතුර දෝෂයක්.\n\n\`${dlErr.code || dlErr.message}\`\n\n💡 ආයෙත් try කරන්න.`);
+        }
 
         const contentType = String(mediaRes.headers?.["content-type"] || "").toLowerCase();
+        console.log("[FB] Media response status:", mediaRes.status, "content-type:", contentType);
+
         if (
             mediaRes.status !== 200 ||
             contentType.includes("text/html") ||
             contentType.includes("application/json")
         ) {
-            return reply("❌ Video file එක ලබාගන්න බැරි වුණා (link expired / blocked).\n💡 ආයෙත් try කරන්න.");
+            return reply(`❌ Video file එක ලබාගන්න බැරි වුණා (link expired / blocked).\n\n*Status:* ${mediaRes.status}\n*Type:* ${contentType}\n\n💡 ආයෙත් try කරන්න.`);
         }
 
         const buffer = Buffer.from(mediaRes.data);
@@ -201,7 +233,7 @@ async (conn, mek, m, { from, q, reply }) => {
                 fileName: "facebook.mp4",
             }, { quoted: mek });
         } catch (sendErr) {
-            console.error("FB video send failed, document fallback:", sendErr.message);
+            console.error("[FB] Video send failed, falling back to document:", sendErr.message);
             await conn.sendMessage(from, {
                 document: buffer,
                 mimetype: "video/mp4",
@@ -211,7 +243,7 @@ async (conn, mek, m, { from, q, reply }) => {
         }
 
     } catch (err) {
-        console.error("FB Download Error:", err.message);
+        console.error("[FB] Unhandled Download Error:", err.stack || err.message);
         reply(`❌ දෝෂයක් ඇතිවිය.\n\n\`${err.message}\`\n\n💡 ආයෙත් \`.fb <link>\` කරලා try කරන්න.`);
     }
 });
