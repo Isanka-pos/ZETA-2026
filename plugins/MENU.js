@@ -154,7 +154,7 @@ async (conn, mek, m, {
             .join("\n");
 
         const menu = `
-╭━━━〔 🤖 𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 〕
+╭━━━〔 🤖 *𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈* 〕
 ┃
 ┃  👋 𝐇𝐞𝐥𝐥𝐨 : ${pushname}
 ┃  🟢 𝐒𝐭𝐚𝐭𝐮𝐬 : 𝐎𝐧𝐥𝐢𝐧𝐞
@@ -208,6 +208,23 @@ ${categoryList}
         }
 
         const messageID = sentMsg.key.id;
+
+        // SEND VOICE CLIP (PTT) RIGHT AFTER THE MENU
+        try {
+            await conn.sendMessage(
+                from,
+                {
+                    audio: { url: "https://files.catbox.moe/nzua9j.mp3" },
+                    mimetype: "audio/mp4",
+                    ptt: true
+                },
+                {
+                    quoted: mek
+                }
+            );
+        } catch (audioErr) {
+            console.log("MENU VOICE CLIP FAILED =>", audioErr.message);
+        }
 
         const listener = async ({ messages }) => {
 
