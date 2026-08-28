@@ -131,56 +131,78 @@ async (conn, mek, m, {
         url = await resolveShortUrl(url);
         const videoId = extractVideoId(url);
 
-        // Call API
-        const apiUrl = `${API_BASE}?apikey=${API_KEY}&q=${encodeURIComponent(url)}`;
+        // ===== API CALLS WITH AUTOMATIC FALLBACK =====
+        // Primary: sasa-dev-api.xyz | Fallback: whiteshadow-x-api (in case primary is down/maintenance)
 
-        const apiRes = await axios.get(apiUrl, {
-            timeout: 90000,
-            validateStatus: () => true,
-            headers: {
-                'User-Agent':
-                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            },
-        });
+        let dlUrl = null;
+        let title = 'TikTok Video';
+        let author = 'Unknown';
+        let duration = 'N/A';
 
-        const data = apiRes.data;
+        // --- Try Primary API (sasa-dev-api) ---
+        try {
+            const apiUrl = `${API_BASE}?apikey=${API_KEY}&q=${encodeURIComponent(url)}`;
 
-        console.log("TIKTOK API =>", JSON.stringify(data, null, 2));
+            const apiRes = await axios.get(apiUrl, {
+                timeout: 30000,
+                validateStatus: () => true,
+                headers: {
+                    'User-Agent':
+                        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                },
+            });
 
-        if (apiRes.status !== 200 || !data) {
-            return reply("❌ API එකෙන් response ආවේ නැහැ. ටිකකින් නැවත try කරන්න.");
+            const data = apiRes.data;
+            console.log("PRIMARY API (sasa-dev) =>", JSON.stringify(data, null, 2));
+
+            if (apiRes.status === 200 && data && data.status !== false && data.success !== false) {
+                const result = data.result || data.data || data;
+                const video = pickBestVideo(result, videoId);
+
+                if (video) {
+                    const link = pickDownloadLink(video);
+                    if (link) {
+                        dlUrl = link;
+                        title = video.title || video.desc || video.description || title;
+                        author = video.author?.nickname || video.author?.username || video.author || author;
+                        duration = video.duration ? `${video.duration}s` : duration;
+                    }
+                }
+            } else {
+                console.log("PRIMARY API unavailable/maintenance:", data?.error || data?.message);
+            }
+        } catch (e) {
+            console.log("PRIMARY API request failed:", e.code || e.message);
         }
 
-        if (data.status === false || data.success === false) {
-            const reason = data.error || data.msg || data.message || 'Video හමු නොවීය';
-            return reply(`❌ Download fail වුණා.\n\n\`${reason}\`\n\n💡 Public TikTok link එකක් දීලා try කරන්න.`);
+        // --- Fallback API (whiteshadow-x-api) if primary failed ---
+        if (!dlUrl) {
+            try {
+                const fallbackUrl = `https://whiteshadow-x-api.onrender.com/api/download/tiktok?url=${encodeURIComponent(url)}&apitoken=aWK0z4`;
+
+                const apiRes2 = await axios.get(fallbackUrl, {
+                    timeout: 30000,
+                    validateStatus: () => true,
+                });
+
+                const data2 = apiRes2.data;
+                console.log("FALLBACK API (whiteshadow) =>", JSON.stringify(data2, null, 2));
+
+                if (apiRes2.status === 200 && data2 && data2.success && data2.result?.data) {
+                    const info = data2.result.data;
+                    dlUrl = info.play || info.hdplay || info.wmplay || null;
+                    title = info.title || title;
+                    author = info.author?.nickname || author;
+                    duration = info.duration ? `${info.duration}s` : duration;
+                }
+            } catch (e) {
+                console.log("FALLBACK API request failed:", e.code || e.message);
+            }
         }
-
-        const result = data.result || data.data || data;
-        const video = pickBestVideo(result, videoId);
-
-        if (!video) {
-            return reply("❌ Video හමු නොවීය.\n💡 Link එක හරිද බලලා ආයෙත් try කරන්න.");
-        }
-
-        const dlUrl = pickDownloadLink(video);
 
         if (!dlUrl) {
-            console.error('TT API no download link:', JSON.stringify(video).slice(0, 600));
-            return reply("❌ Download link එක හොයාගන්න බැරි වුණා.");
+            return reply("❌ දැනට download services ටික maintenance/down වෙලා තියෙනවා. ටිකකින් නැවත try කරන්න. 🙏");
         }
-
-        const title =
-            video.title ||
-            video.desc ||
-            video.description ||
-            'TikTok Video';
-        const author =
-            video.author?.nickname ||
-            video.author?.username ||
-            video.author ||
-            'Unknown';
-        const duration = video.duration ? `${video.duration}s` : 'N/A';
 
         await reply("⬇️ *Video download වෙමින්...*");
 
