@@ -236,7 +236,7 @@ async (conn, mek, m, {
         }
 
         const caption = `
-╭───「 ⚡ *𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰* 」───╮
+╭───「 ⚡ *𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰* 」
 │
 │  📌 *Title*    ›  ${String(title).slice(0, 70)}
 │  👤 *Author*   ›  ${String(author).slice(0, 40)}
@@ -245,7 +245,7 @@ async (conn, mek, m, {
 │  🔗 *Source*   ›  *𝑻𝒊𝒌𝒕𝒐𝒌 𝑯𝒊𝒈𝒉 𝑺𝒑𝒆𝒆𝒅 ⚡*
 │  ✅ *Status*   ›  *𝑫𝒐𝒏𝒆*
 │
-╰──────────────────────╯`.trim();
+╰────────────`.trim();
 
         try {
             await conn.sendMessage(from, {
