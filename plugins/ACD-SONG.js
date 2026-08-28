@@ -12,6 +12,44 @@ const PENDING_TTL_MS = 2 * 60 * 1000;
 
 const pending = new Map();
 
+// ============ NEW: RETRY HELPER ============
+async function fetchWithRetry(url, options = {}, retries = 3, delayMs = 3000) {
+  let lastError;
+  for (let i = 0; i < retries; i++) {
+    try {
+      console.log(`[RETRY] Attempt ${i + 1}/${retries} for: ${url.substring(0, 50)}...`);
+      const response = await axios.get(url, {
+        timeout: 30000,
+        validateStatus: () => true,
+        ...options
+      });
+      
+      // Check if response is valid (status 200 and has data)
+      if (response.status === 200 && response.data) {
+        console.log(`[RETRY] Success on attempt ${i + 1}`);
+        return response;
+      }
+      
+      console.log(`[RETRY] Attempt ${i + 1} returned status: ${response.status}`);
+      lastError = new Error(`HTTP ${response.status}`);
+      
+      if (i < retries - 1) {
+        console.log(`[RETRY] Waiting ${delayMs}ms before retry...`);
+        await sleep(delayMs);
+      }
+    } catch (error) {
+      console.log(`[RETRY] Attempt ${i + 1} failed: ${error.message}`);
+      lastError = error;
+      if (i < retries - 1) {
+        console.log(`[RETRY] Waiting ${delayMs}ms before retry...`);
+        await sleep(delayMs);
+      }
+    }
+  }
+  throw lastError || new Error(`All ${retries} retry attempts failed`);
+}
+// ==========================================
+
 function sanitizeFileName(name) {
   return (name || 'song')
     .replace(/[\/\\:*?"<>|]/g, '')
@@ -89,11 +127,12 @@ function downloadBuffer(url, redirects = 0) {
 }
 
 async function getYtdlInfo(youtubeUrl) {
-  const res = await axios.get(YTDL_API, {
+  // MODIFIED: Using fetchWithRetry
+  const res = await fetchWithRetry(YTDL_API, {
     params: { apiKey: API_KEY, text: youtubeUrl },
     timeout: 90000,
-    validateStatus: () => true,
-  });
+  }, 3, 5000);
+  
   if (res.status !== 200 || !res.data || res.data.success === false) {
     throw new Error(res.data?.message || `ytdl HTTP ${res.status}`);
   }
@@ -388,11 +427,11 @@ module.exports = {
     );
 
     try {
-      const res = await axios.get(SEARCH_API, {
+      // MODIFIED: Using fetchWithRetry for search
+      const res = await fetchWithRetry(SEARCH_API, {
         params: { apiKey: API_KEY, text: query },
         timeout: 45000,
-        validateStatus: () => true,
-      });
+      }, 3, 3000);
 
       if (res.status !== 200 || !res.data || res.data.success === false) {
         return sock.sendMessage(from, {
@@ -465,4 +504,3 @@ module.exports = {
     }
   },
 };
-
