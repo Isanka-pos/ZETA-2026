@@ -83,7 +83,7 @@ const categories = {
         items: [
             "ai", "athal", "aiimg2", "translate", "img", "meta", "sticker",
             "toimg", "toaudio", "toptt", "anime0", "anime", "manga",
-            "waifupic","aigenarate"
+            "waifupic","aigenerate"
         ]
     },
 
