@@ -99,7 +99,7 @@ async (conn, mek, m, { from, reply }) => {
         await conn.sendMessage(
             from,
             {
-                image: { url: 'https://i.ibb.co/xpVWp9V/IMG-20260829-WA0037.jpg' },
+                image: { url: 'https://files.catbox.moe/rtv1a4.jpg' },
                 caption: aliveMessage,
                 contextInfo: {
                     forwardingScore: 999,
