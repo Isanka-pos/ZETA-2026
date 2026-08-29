@@ -26,7 +26,7 @@ module.exports = {
     // Danne nathnam empty widihata thiyanna puluwan, ethakota phone-number check eka
     // witharai wenne (agee ithin bot remove wage owner commands samahara welavata
     // fail wenna puluwan).
-    OWNER_LID: "125843229655065",
+    OWNER_LID: "71777963270259",
 
     NEWSLETTER_JID: "120363395674230271@newsletter",
     AUTO_TYPING: true,
