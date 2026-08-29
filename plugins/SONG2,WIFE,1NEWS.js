@@ -25,7 +25,7 @@ cmd({
 },
 async (conn, mek, m, { from, q, reply }) => {
     try {
-        if (!q) return reply("⚠️ *PLEASE PROVIDE A SONG TITLE OR YOUTUBE LINK!*\n\n*Example:* `.song Ma diha`");
+        if (!q) return reply("⚠️ *PLEASE PROVIDE A SONG TITLE OR YOUTUBE LINK!*\n\n*Example:* `.song2 Ma diha`");
 
         reply("🔍 *SEARCHING FOR YOUR SONG...*");
 
@@ -216,7 +216,7 @@ const SOURCES = [
 ];
 
 cmd({
-    pattern: "1news",
+    pattern: "news1",
     react: "📰",
     desc: "Interactive News Menu",
     category: "tools",
