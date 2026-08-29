@@ -1,7 +1,7 @@
 const { cmd } = require("../command");
 
 // ── LOGO IMAGE ──
-const LOGO_URL = "https://ibb.co/XfZM0ndN";
+const LOGO_URL = "https://i.ibb.co/xpVWp9V/IMG-20260829-WA0037.jpg";
 const VOICE_URL = "";
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
