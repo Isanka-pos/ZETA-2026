@@ -10,7 +10,7 @@ const categories = {
         title: "📥 𝐃𝐋 & 𝐒𝐄𝐀𝐑𝐂𝐇",
         items: [
             "tiktok", "fb", "song", "video", "ig", "yt", "ysprank", "sublk",
-            "twitter", "xnxx", "xndl", "apk", "cinesubz", "cinesubz2", "play",
+            "twitter", "xvsearch", "xndl", "apk", "cinesubz", "cinesubz2", "play",
             "paper", "pdl", "gitclone", "movie", "thenkiri", "cartoon",
             "cinetv", "lyrics", "ytchannel", "ttsearch", "pinterest",
             "sitecode", "getdp", "imgurl", "steal","ytshort"
