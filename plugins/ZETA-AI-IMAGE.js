@@ -5,12 +5,28 @@ const axios = require('axios');
 // Meka JSON response ekak denne na — direct image binary ekak (photo eka
 // tama) return karanawa. Ehema nisa axios eken 'arraybuffer' widihata
 // ganna ona, JSON.parse karanna epa.
-const AIIMAGE_API_KEY = 'hashu_33b70902c0489263d4eb64fe4e49dad5';
+//
+// ⚠️ API KEY EKA MATHAKA KARAGANNA: Meka rotate/expire wenna puluwan API ekak.
+// Wada nathnam wenama, methana apiKey eka ALUTHMA eka ekka replace karanna.
+const AIIMAGE_API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
 const AIIMAGE_API_URL = 'https://hashu-apis-production.up.railway.app/api/aiimage';
 
+// Content-Type header eka trust karanna epa — samahara API walata eka
+// hariyata set karanne na. Ehema nisa file eke "magic bytes" walin
+// meka photo ekaka kiyala confirm karagannawa.
+function detectImageMime(buffer) {
+    if (!buffer || buffer.length < 4) return null;
+    const hex = buffer.subarray(0, 12).toString('hex');
+    if (hex.startsWith('ffd8ff')) return 'image/jpeg';
+    if (hex.startsWith('89504e47')) return 'image/png';
+    if (hex.startsWith('47494638')) return 'image/gif';
+    if (hex.startsWith('52494646') && buffer.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+    return null;
+}
+
 cmd({
-    pattern: '.aigenarate',
-    alias: ['', '', ''],
+    pattern: '',
+    alias: ['', 'aigenerate', ''],
     desc: 'Generate an AI image from a text prompt',
     category: 'ai',
     filename: __filename
@@ -19,8 +35,8 @@ async (conn, mek, m, { q, reply }) => {
     if (!q || !q.trim()) {
         return reply(
             '🎨 *AI IMAGE GENERATOR*\n\n' +
-            '*Usage:*\n`.aigenarate [prompt]`\n\n' +
-            '*Example:*\n`.aigenarate a cat sitting on the moon, digital art`'
+            '*Usage:*\n`.aiimage [prompt]`\n\n' +
+            '*Example:*\n`.aiimage a cat sitting on the moon, digital art`'
         );
     }
 
@@ -30,6 +46,7 @@ async (conn, mek, m, { q, reply }) => {
         await reply('🎨 *Generating your image, please wait...*');
 
         const apiUrl = `${AIIMAGE_API_URL}?apiKey=${encodeURIComponent(AIIMAGE_API_KEY)}&text=${encodeURIComponent(prompt)}`;
+        console.log('[AIIMAGE] Requesting:', apiUrl);
 
         // API eka direct photo ekak return karana nisa arraybuffer widihata ganna ona
         const res = await axios.get(apiUrl, {
@@ -38,27 +55,27 @@ async (conn, mek, m, { q, reply }) => {
             validateStatus: () => true
         });
 
-        const contentType = res.headers['content-type'] || '';
+        const buffer = Buffer.from(res.data);
+        const mime = detectImageMime(buffer);
 
-        // Ekethuma error ekak awoth eka JSON widihata thiyenna puluwan (image widihata na)
-        if (res.status !== 200 || !contentType.startsWith('image/')) {
+        console.log(`[AIIMAGE] status=${res.status} content-type=${res.headers['content-type']} detected=${mime} bytes=${buffer.length}`);
+
+        if (res.status !== 200 || !mime) {
+            // Photo ekak nemei, error message ekak wenna puluwan (JSON/text)
             let errMsg = `HTTP ${res.status}`;
+            const asText = buffer.toString('utf8');
             try {
-                const asText = Buffer.from(res.data).toString('utf8');
                 const parsed = JSON.parse(asText);
-                errMsg = parsed.message || parsed.error || asText.slice(0, 200);
+                errMsg = parsed.message || parsed.error || JSON.stringify(parsed).slice(0, 300);
             } catch (_) {
-                // JSON widihata parse karanna bari unoth, raw text ekakma penvanawa
-                try { errMsg = Buffer.from(res.data).toString('utf8').slice(0, 200); } catch (_) {}
+                errMsg = asText.slice(0, 300) || errMsg;
             }
-            console.log('[AIIMAGE] API error:', errMsg);
-            return reply(`❌ *Image generation failed:*\n${errMsg}`);
+            console.log('[AIIMAGE] API did not return an image. Raw response:', errMsg);
+            return reply(`❌ *Image generation failed:*\n${errMsg}\n\n_Check console logs for the full raw response._`);
         }
 
-        const imageBuffer = Buffer.from(res.data);
-
         await conn.sendMessage(m.chat, {
-            image: imageBuffer,
+            image: buffer,
             caption: `🎨 *AI Generated Image*\n*Prompt:* ${prompt}`
         }, { quoted: mek });
 
