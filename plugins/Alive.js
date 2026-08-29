@@ -83,7 +83,7 @@ async (conn, mek, m, { from, reply }) => {
 ┃  💾 *RAM*     : ${ram} MB
 ┃  🚀 *STATUS*  : *𝑶𝒏𝒍𝒊𝒏𝒆 තමා බන් 🤌*
 ┃
-╰━━━━━━━━━━━━━━━━
+╰━━━━━━━━━━━━━━━━━━━━━━╯
 
 〔 🔥 *QUICK MENU* 〕
 1️⃣  🏓 *PING*
@@ -95,15 +95,11 @@ async (conn, mek, m, { from, reply }) => {
 `.trim();
         }
 
-        // 🖼️ PICTURE URL (මෙතන ඔබගේ පින්තූර URL එක දාන්න)
-        const imageUrl = '';
-
-        // 📤 පින්තූරය + පණිවිඩය එකට යවන්න
+        // 📤 මැසේජ් එක විතරක් යවන්න (ලෝගෝ නැතුව)
         await conn.sendMessage(
             from,
             {
-                image: { url: imageUrl },
-                caption: aliveMessage,
+                text: aliveMessage,
                 contextInfo: {
                     forwardingScore: 999,
                     isForwarded: true,
