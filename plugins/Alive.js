@@ -72,16 +72,16 @@ async (conn, mek, m, { from, reply }) => {
         } else {
 
             aliveMessage = `
-╭━━━〔 ⚡ *𝒁𝑬𝑻𝑨 𝑨𝑳𝑰𝑽𝑬* ⚡ 〕
+╭━━━〔 ⚡ *ZETA MINI* ⚡ 〕
 ┃
-┃        🟢 *𝑰 𝒂𝒎 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊*
+┃        🟢 *I'M ALIVE*
 ┃
-┃  🤖 *𝑩𝒐𝒕*     : *𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰*
-┃  ⚡ *𝑷𝒓𝒆𝒇𝒊𝒙*  : ${prefix}
-┃  🌐 *𝑴𝒐𝒅𝒆*    : ${mode}
-┃  ⏱️ *𝑼𝒑𝒕𝒊𝒎𝒆*  : ${uptime}
-┃  💾 *𝑹𝒂𝒎*     : ${ram} MB
-┃  🚀 *𝑺𝒕𝒂𝒕𝒖𝒔*  : *𝑶𝒏𝒍𝒊𝒏𝒆 තමා බන් 🤌*
+┃  🤖 *BOT*     : *𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰*
+┃  ⚡ *PREFIX*  : ${prefix}
+┃  🌐 *MODE*    : ${mode}
+┃  ⏱️ *UPTIME*  : ${uptime}
+┃  💾 *RAM*     : ${ram} MB
+┃  🚀 *STATUS*  : *𝑶𝒏𝒍𝒊𝒏𝒆 තමා බන් 🤌*
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
@@ -95,12 +95,12 @@ async (conn, mek, m, { from, reply }) => {
 `.trim();
         }
 
-        // 📤 පළමු පණිවිඩය - "𝑰 𝒂𝒎 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 ⚡" ඡායාරූපය සමඟ
-        const firstMsg = await conn.sendMessage(
+        // 📤 ඡායාරූපය සමඟ පණිවිඩය යවන්න
+        await conn.sendMessage(
             from,
             {
                 image: { url: 'https://i.ibb.co/xpVWp9V/IMG-20260829-WA0037.jpg' },
-                caption: '*𝑰 𝒂𝒎 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊* ⚡',
+                caption: aliveMessage,
                 contextInfo: {
                     forwardingScore: 999,
                     isForwarded: true,
@@ -112,27 +112,6 @@ async (conn, mek, m, { from, reply }) => {
                 }
             },
             { quoted: mek }
-        );
-
-        // ⏳ තත්පර 1ක් රැඳී සිටින්න
-        await new Promise(resolve => setTimeout(resolve, 1000));
-
-        // ✏️ පණිවිඩය එඩිට් කරන්න - සාමාන්‍ය alive caption එකට
-        await conn.sendMessage(
-            from,
-            {
-                text: aliveMessage,
-                edit: firstMsg.key,
-                contextInfo: {
-                    forwardingScore: 999,
-                    isForwarded: true,
-                    forwardedNewsletterMessageInfo: {
-                        newsletterJid: '120363184478475541@newsletter',
-                        newsletterName: 'ZETA MINI',
-                        serverMessageId: -1
-                    }
-                }
-            }
         );
 
         // Wait for 1 / 2
