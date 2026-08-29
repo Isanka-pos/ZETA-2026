@@ -1,8 +1,31 @@
+const mongoose = require("mongoose");
 const { cmd } = require("../command");
 
-// ── LOGO IMAGE ──
+// ── LOGO IMAGE (fallback, user ta MENU_LOGO ekak set karala nathnam meka use wenawa) ──
 const LOGO_URL = "https://files.catbox.moe/vp8gvf.jpg";
 const VOICE_URL = "https://files.catbox.moe/nzua9j.mp3";
+
+// UserSettings model eka pair.js eken dan register wela thiyenne — methanadi aluthin
+// schema define karanne na, mongoose model registry eken tamai reuse karanne.
+const UserSettings = mongoose.models.UserSettings;
+
+const normalizeJid = (id) => {
+    if (!id || typeof id !== "string") return "";
+    return id.split("@")[0].split(":")[0] + "@s.whatsapp.net";
+};
+
+// mypanel.html eken user tama MENU_LOGO eka venas karagaththoth eka gena enawa,
+// nathnam fallback LOGO_URL eka use wenawa.
+async function getMenuLogo(conn, from) {
+    try {
+        if (!UserSettings) return LOGO_URL;
+        const jid = normalizeJid(conn.user?.id || from);
+        const settings = await UserSettings.findOne({ jid }).lean();
+        return (settings && settings.MENU_LOGO) || LOGO_URL;
+    } catch (e) {
+        return LOGO_URL;
+    }
+}
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
@@ -182,12 +205,13 @@ ${categoryList}
 `;
 
         // SEND MENU WITH LOGO IMAGE + CAPTION
+        const menuLogo = await getMenuLogo(conn, from);
         let sentMsg;
         try {
             sentMsg = await conn.sendMessage(
                 from,
                 {
-                    image: { url: LOGO_URL },
+                    image: { url: menuLogo },
                     caption: menu
                 },
                 {
