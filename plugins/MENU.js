@@ -13,7 +13,7 @@ const categories = {
             "twitter", "xnxx", "xndl", "apk", "cinesubz", "cinesubz2", "play",
             "paper", "pdl", "gitclone", "movie", "thenkiri", "cartoon",
             "cinetv", "lyrics", "ytchannel", "ttsearch", "pinterest",
-            "sitecode", "getdp", "imgurl", "steal"
+            "sitecode", "getdp", "imgurl", "steal","ytshort"
         ]
     },
 
