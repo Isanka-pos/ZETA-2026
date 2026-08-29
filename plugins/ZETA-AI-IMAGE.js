@@ -25,8 +25,8 @@ function detectImageMime(buffer) {
 }
 
 cmd({
-    pattern: '',
-    alias: ['', 'aigenerate', ''],
+    pattern: 'aigenerate',
+    alias: ['', '', ''],
     desc: 'Generate an AI image from a text prompt',
     category: 'ai',
     filename: __filename
@@ -35,8 +35,8 @@ async (conn, mek, m, { q, reply }) => {
     if (!q || !q.trim()) {
         return reply(
             '🎨 *AI IMAGE GENERATOR*\n\n' +
-            '*Usage:*\n`.aiimage [prompt]`\n\n' +
-            '*Example:*\n`.aiimage a cat sitting on the moon, digital art`'
+            '*Usage:*\n`.aigenerate [prompt]`\n\n' +
+            '*Example:*\n`.aigenerate a cat sitting on the moon, digital art`'
         );
     }
 
