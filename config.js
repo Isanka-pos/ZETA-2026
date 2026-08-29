@@ -28,7 +28,7 @@ module.exports = {
     // fail wenna puluwan).
     OWNER_LID: "71777963270259",
 
-    NEWSLETTER_JID: "120363395674230271@newsletter",
+    NEWSLETTER_JID: "120363410770961681@newsletter",
     AUTO_TYPING: true,
     REACT_EMOJIS: ['❤','💕','😻','🧡','💛','💚','💙','💜','🎉','👋'],
     // Owner ge message ekakට react karanna use wena emoji eka (👨‍💻 = "owner" badge widihata)
