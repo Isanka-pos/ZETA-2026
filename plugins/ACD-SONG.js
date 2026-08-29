@@ -232,7 +232,7 @@ async function downloadAndSend({ conn, mek, from, item }) {
     if (!audio) {
       await conn
         .sendMessage(from, {
-          text: '🔄 *CDN fail — alternate source...*',
+          text: '🔄 *සින්දුව සොයාගැනීමට පොඩි කාලයක් යන අතර සින්දුව එන තුරු කිසිදු Command එකක් බාවිතා නොකරන්න ...*',
           edit: loading.key,
         })
         .catch(() => {});
