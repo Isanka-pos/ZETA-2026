@@ -112,7 +112,7 @@ ${qLines}
             clearTimeout(state.timeout);
             pending.delete(replyId);
 
-            await conn.sendMessage(from, { text: "⏬ Downloading, please wait..." }, { quoted: msg });
+            await conn.sendMessage(from, { text: "*⚡ Downloading, please wait...*" }, { quoted: msg });
 
             const safeTitle = state.title.replace(/[\/\\:*?"<>|]/g, "").slice(0, 60);
             const fileName = `${safeTitle} [${picked.size}].mp4`;
@@ -137,7 +137,7 @@ ${qLines}
 
 cmd({
     pattern: "movie",
-    alias: ["film"],
+    alias: [""],
     desc: "Search & download Sinhala-subtitled movies",
     category: "download",
     react: "🎬",
