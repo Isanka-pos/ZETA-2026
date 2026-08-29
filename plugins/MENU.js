@@ -13,7 +13,7 @@ const categories = {
             "twitter", "xvsearch", "xndl", "apk", "cinesubz", "cinesubz2", "play",
             "paper", "pdl", "gitclone", "movie", "thenkiri", "cartoon",
             "cinetv", "lyrics", "ytchannel", "ttsearch", "pinterest",
-            "sitecode", "getdp", "imgurl", "steal","ytshort"
+            "sitecode", "getdp", "imgurl", "steal","ytshort","song2"
         ]
     },
 
@@ -57,7 +57,7 @@ const categories = {
             "kebabcase", "removeemoji", "removenum", "removespace",
             "dupline", "sortline", "revline", "swapcase", "strikethru",
             "underline", "wide", "smallcaps", "bubble", "square", "mirror",
-            "zigzag", "usee", "qr", "short", "password"
+            "zigzag", "usee", "qr", "short", "password","news1"
         ]
     },
 
@@ -83,7 +83,7 @@ const categories = {
         items: [
             "ai", "athal", "aiimg2", "translate", "img", "meta", "sticker",
             "toimg", "toaudio", "toptt", "anime0", "anime", "manga",
-            "waifupic","aigenerate"
+            "waifupic","aigenerate","wife"
         ]
     },
 
