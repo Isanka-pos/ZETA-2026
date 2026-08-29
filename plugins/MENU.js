@@ -20,9 +20,12 @@ async function getMenuLogo(conn, from) {
     try {
         if (!UserSettings) return LOGO_URL;
         const jid = normalizeJid(conn.user?.id || from);
-        const settings = await UserSettings.findOne({ jid }).lean();
-        return (settings && settings.MENU_LOGO) || LOGO_URL;
+        const settings = await UserSettings.findOne({ jid });
+        const logo = (settings && settings.MENU_LOGO) || LOGO_URL;
+        console.log(`[MENU] jid=${jid} MENU_LOGO=${settings ? settings.MENU_LOGO : '(no doc)'} -> using ${logo}`);
+        return logo;
     } catch (e) {
+        console.log('[MENU] getMenuLogo failed, using fallback:', e.message);
         return LOGO_URL;
     }
 }
@@ -220,7 +223,7 @@ ${categoryList}
             );
         } catch (imgErr) {
             // Fallback to text-only if the image fails to load
-            console.log("MENU LOGO LOAD FAILED, sending text only =>", imgErr.message);
+            console.log(`MENU LOGO LOAD FAILED (url: ${menuLogo}) =>`, imgErr.message);
             sentMsg = await conn.sendMessage(
                 from,
                 {

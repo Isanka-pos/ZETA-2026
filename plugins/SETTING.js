@@ -93,6 +93,8 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, prefix, isOwner,
 ├🛡️ *CURRENT STATE*
 │ 🔹 *Prefix:* [ ${s.PREFIX} ]
 │ 🔹 *Bot Name:* ${s.BOT_NAME}
+│ 🔹 *Menu Photo:* ${s.MENU_LOGO || '(default)'}
+│ 🔹 *Alive Photo:* ${s.ALIVE_LOGO || '(default)'}
 │ 🔹 *Work Mode:* ${s.WORK_MODE.toUpperCase()}
 │ 🔹 *Auto React:* ${s.AUTO_REACT ? '🟢 ON' : '🔴 OFF'}
 │ 🔹 *Auto Status Read:* ${s.AUTO_READ_STATUS ? '🟢 ON' : '🔴 OFF'}
@@ -124,7 +126,7 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, prefix, isOwner,
 ├✍️ *TEXT SETTINGS*
 │ ${prefix}setprefix [key]
 │ ${prefix}setname [text]
-│ ${prefix}setlogo [URL]
+│ ${prefix}setlogo [URL] (menu + alive photo)
 │ ${prefix}setalivemsg [text]
 │ ${prefix}setwelcomemsg [text]
 │ ${prefix}setgoodbyemsg [text]
@@ -277,7 +279,7 @@ cmd({
     pattern: 'setlogo',
     react: '🖼️',
     category: 'owner',
-    desc: 'Change alive logo URL',
+    desc: 'Change menu + alive photo URL (both at once)',
     filename: __filename
 },
 async (sock, mek, m, { from, args, sender, senderNumber, reply, isOwner, botNumber2 }) => {
@@ -293,9 +295,10 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, isOwner, botNumb
         let s = await UserSettings.findOne({ jid });
         if (!s) s = await UserSettings.create({ jid });
         s.ALIVE_LOGO = val;
+        s.MENU_LOGO = val; // ekama URL ekma .menu ekatath .alive ekatath dennema set wenawa
         await s.save();
         if (global.settingsCache) global.settingsCache.del(jid); // pair.js cache eka ithamama invalidate karanawa
-        return reply(`✅ *Alive Logo updated!*`);
+        return reply(`✅ *Menu + Alive Photo updated!*\n\nBoth .menu and .alive will now use this photo:\n${val}`);
     } catch (e) { reply(`❌ Error: ${e.message}`); }
 });
 
