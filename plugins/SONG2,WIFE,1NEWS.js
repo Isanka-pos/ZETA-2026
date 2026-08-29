@@ -59,7 +59,7 @@ async (conn, mek, m, { from, q, reply }) => {
 ╰───────────────⊷
 
 > 📌 *REPLY TO THIS MESSAGE WITH 1 OR 2*
-> ✦ *POWERED BY DCT-MD WA BOT*
+> ✦ *POWERED BY ZETA-MD WA BOT*
 `;
 
         let sentMsg;
@@ -308,10 +308,3 @@ async (conn, mek, m, { from, reply }) => {
 // =============================================
 // EXPORT ALL COMMANDS
 // =============================================
-module.exports = { 
-    commands: [
-        { pattern: "song" },
-        { pattern: "wife" },
-        { pattern: "news" }
-    ]
-};
