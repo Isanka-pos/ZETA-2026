@@ -96,7 +96,7 @@ async (conn, mek, m, { from, reply }) => {
         }
 
         // 🖼️ PICTURE URL (මෙතන ඔබගේ පින්තූර URL එක දාන්න)
-        const imageUrl = 'https://files.catbox.moe/vp8gvf.jpg';
+        const imageUrl = '';
 
         // 📤 පින්තූරය + පණිවිඩය එකට යවන්න
         await conn.sendMessage(
