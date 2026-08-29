@@ -1,34 +1,8 @@
-const mongoose = require("mongoose");
 const { cmd } = require("../command");
 
-// ── LOGO IMAGE (fallback, user ta MENU_LOGO ekak set karala nathnam meka use wenawa) ──
+// ── LOGO IMAGE ──
 const LOGO_URL = "https://files.catbox.moe/vp8gvf.jpg";
 const VOICE_URL = "https://files.catbox.moe/nzua9j.mp3";
-
-// UserSettings model eka pair.js eken dan register wela thiyenne — methanadi aluthin
-// schema define karanne na, mongoose model registry eken tamai reuse karanne.
-const UserSettings = mongoose.models.UserSettings;
-
-const normalizeJid = (id) => {
-    if (!id || typeof id !== "string") return "";
-    return id.split("@")[0].split(":")[0] + "@s.whatsapp.net";
-};
-
-// mypanel.html eken user tama MENU_LOGO eka venas karagaththoth eka gena enawa,
-// nathnam fallback LOGO_URL eka use wenawa.
-async function getMenuLogo(conn, from) {
-    try {
-        if (!UserSettings) return LOGO_URL;
-        const jid = normalizeJid(conn.user?.id || from);
-        const settings = await UserSettings.findOne({ jid });
-        const logo = (settings && settings.MENU_LOGO) || LOGO_URL;
-        console.log(`[MENU] jid=${jid} MENU_LOGO=${settings ? settings.MENU_LOGO : '(no doc)'} -> using ${logo}`);
-        return logo;
-    } catch (e) {
-        console.log('[MENU] getMenuLogo failed, using fallback:', e.message);
-        return LOGO_URL;
-    }
-}
 
 // ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
 const categories = {
@@ -208,13 +182,12 @@ ${categoryList}
 `;
 
         // SEND MENU WITH LOGO IMAGE + CAPTION
-        const menuLogo = await getMenuLogo(conn, from);
         let sentMsg;
         try {
             sentMsg = await conn.sendMessage(
                 from,
                 {
-                    image: { url: menuLogo },
+                    image: { url: LOGO_URL },
                     caption: menu
                 },
                 {
@@ -223,7 +196,7 @@ ${categoryList}
             );
         } catch (imgErr) {
             // Fallback to text-only if the image fails to load
-            console.log(`MENU LOGO LOAD FAILED (url: ${menuLogo}) =>`, imgErr.message);
+            console.log("MENU LOGO LOAD FAILED, sending text only =>", imgErr.message);
             sentMsg = await conn.sendMessage(
                 from,
                 {

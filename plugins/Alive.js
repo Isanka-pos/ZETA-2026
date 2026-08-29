@@ -10,7 +10,6 @@ const SettingsSchema = new mongoose.Schema({
     PREFIX: { type: String, default: config.PREFIX || '.' },
     BOT_NAME: { type: String, default: 'ZETA MINI' },
     WORK_MODE: { type: String, default: 'public' },
-    ALIVE_LOGO: { type: String, default: 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg' },
     ALIVE_MSG: { type: String, default: '' }
 });
 
@@ -96,9 +95,8 @@ async (conn, mek, m, { from, reply }) => {
 `.trim();
         }
 
-        // 🖼️ PICTURE URL — user ta mypanel.html eken thamange ALIVE_LOGO eka
-        // venas karaganna puluwan (settings walin witharai load karanne).
-        const imageUrl = settings.ALIVE_LOGO || 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg';
+        // 🖼️ PICTURE URL (මෙතන ඔබගේ පින්තූර URL එක දාන්න)
+        const imageUrl = 'https://files.catbox.moe/vp8gvf.jpg';
 
         // 📤 පින්තූරය + පණිවිඩය එකට යවන්න
         await conn.sendMessage(

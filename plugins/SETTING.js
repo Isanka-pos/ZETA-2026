@@ -15,7 +15,6 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_READ_STATUS: { type: Boolean, default: config.AUTO_READ_STATUS || false },
     AUTO_TYPING: { type: Boolean, default: config.AUTO_TYPING || false },
     ALIVE_LOGO: { type: String, default: 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg' },
-    MENU_LOGO: { type: String, default: 'https://files.catbox.moe/vp8gvf.jpg' },
     ALIVE_MSG: { type: String, default: '' },
     ANTILINK: { type: Boolean, default: false },
     ANTIDELETE: { type: Boolean, default: false },
@@ -93,8 +92,6 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, prefix, isOwner,
 ├🛡️ *CURRENT STATE*
 │ 🔹 *Prefix:* [ ${s.PREFIX} ]
 │ 🔹 *Bot Name:* ${s.BOT_NAME}
-│ 🔹 *Menu Photo:* ${s.MENU_LOGO || '(default)'}
-│ 🔹 *Alive Photo:* ${s.ALIVE_LOGO || '(default)'}
 │ 🔹 *Work Mode:* ${s.WORK_MODE.toUpperCase()}
 │ 🔹 *Auto React:* ${s.AUTO_REACT ? '🟢 ON' : '🔴 OFF'}
 │ 🔹 *Auto Status Read:* ${s.AUTO_READ_STATUS ? '🟢 ON' : '🔴 OFF'}
@@ -126,7 +123,7 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, prefix, isOwner,
 ├✍️ *TEXT SETTINGS*
 │ ${prefix}setprefix [key]
 │ ${prefix}setname [text]
-│ ${prefix}setlogo [URL] (menu + alive photo)
+│ ${prefix}setlogo [URL]
 │ ${prefix}setalivemsg [text]
 │ ${prefix}setwelcomemsg [text]
 │ ${prefix}setgoodbyemsg [text]
@@ -279,7 +276,7 @@ cmd({
     pattern: 'setlogo',
     react: '🖼️',
     category: 'owner',
-    desc: 'Change menu + alive photo URL (both at once)',
+    desc: 'Change alive logo URL',
     filename: __filename
 },
 async (sock, mek, m, { from, args, sender, senderNumber, reply, isOwner, botNumber2 }) => {
@@ -295,10 +292,9 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, isOwner, botNumb
         let s = await UserSettings.findOne({ jid });
         if (!s) s = await UserSettings.create({ jid });
         s.ALIVE_LOGO = val;
-        s.MENU_LOGO = val; // ekama URL ekma .menu ekatath .alive ekatath dennema set wenawa
         await s.save();
         if (global.settingsCache) global.settingsCache.del(jid); // pair.js cache eka ithamama invalidate karanawa
-        return reply(`✅ *Menu + Alive Photo updated!*\n\nBoth .menu and .alive will now use this photo:\n${val}`);
+        return reply(`✅ *Alive Logo updated!*`);
     } catch (e) { reply(`❌ Error: ${e.message}`); }
 });
 
