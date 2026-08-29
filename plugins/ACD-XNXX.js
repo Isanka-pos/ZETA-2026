@@ -1,61 +1,121 @@
-const { cmd } = require('../command');
-const axios = require('axios');
+const { cmd } = require("../command");
+const axios = require("axios");
 
-const API_KEY = "zanta_5RBAHnr9IK0tLrCCUqKuhQZu";
+const API_KEY = "MR_HASHUU_SECRET_123";
+const BASE_URL = "https://hashuu-apis-official.vercel.app";
 
-// 1. Search Command
 cmd({
-    pattern: "xnxx",
-    desc: "Search XNXX videos",
+    pattern: "xvsearch",
+    alias: ["xvs", "xvlist"],
+    react: "🔞",
+    desc: "Search and download XVideos via interactive reply",
     category: "download",
+    filename: __filename
 },
-async (conn, mek, m, { q, reply }) => {
-    if (!q) return reply("❌ හොයන්න ඕනේ නම දෙන්න (උදා: .xnxx sri lanka)");
-    
+async (conn, mek, m, { from, q, reply }) => {
     try {
-        reply("⏳ සොයමින් පවතී...");
-        
-        const res = await axios.get(`https://api.zanta-mini.store/api/xnxx/search?apiKey=${API_KEY}&url=${encodeURIComponent(q)}`);
-        const data = res.data.results; 
-
-        if (!data || data.length === 0) return reply("❌ කිසිවක් හමු නොවීය.");
-
-        let msg = "🔎 *DCT BOT - XNXX SEARCH*\n\n";
-        
-        // results 10ක් දක්වා පෙන්නනවා
-        data.slice(0, 10).map((v, i) => {
-            msg += `*${i + 1}. ${v.title}*\n🔗 ${v.url}\n\n`;
-        });
-        
-        reply(msg + "📥 ඩවුන්ලෝඩ් කිරීමට: .xndl [url]");
-    } catch (e) {
-        reply("❌ දෝෂයක්: " + e.message);
-    }
-});
-
-// 2. Download Command
-cmd({
-    pattern: "xndl",
-    desc: "Download XNXX video",
-    category: "download",
-},
-async (conn, mek, m, { q, reply }) => {
-    if (!q) return reply("❌ කරුණාකර වීඩියෝ ලින්ක් එක දෙන්න.");
-
-    try {
-        reply("⏳ වීඩියෝව බාගත වෙමින්...");
-        
-        const res = await axios.get(`https://api.zanta-mini.store/api/xnxx/dl?apiKey=${API_KEY}&url=${encodeURIComponent(q)}`);
-        
-        if (res.data && res.data.status === true) {
-            const dlData = res.data.data;
-            const caption = `✅ *XNXX Download Success*\n\n🎬 *Title:* ${dlData.title}\n⏱ *Duration:* ${dlData.duration}\n\n📥 *Download Link:* ${dlData.download_link}`;
-            
-            await conn.sendMessage(m.chat, { text: caption }, { quoted: mek });
-        } else {
-            reply("❌ වීඩියෝව බාගත කළ නොහැක. ලින්ක් එක පරීක්ෂා කරන්න.");
+        if (!q) {
+            return reply("❌ *Query required!* Usage: `.xvsearch <search term>`");
         }
+
+        const searchEndpoint = `${BASE_URL}/xvsearch?query=${encodeURIComponent(q)}&apikey=${API_KEY}`;
+        const { data } = await axios.get(searchEndpoint);
+        const results = data?.result || data?.results || data?.data || [];
+
+        if (!data || !results.length) {
+            return reply("⚠️ No results found for your search term.");
+        }
+
+        let responseMsg = `🔞 *XVIDEOS SEARCH ENGINE*\n\n📌 *Query:* _${q}_\n\n`;
+        const listItems = [];
+
+        results.slice(0, 10).forEach((item, index) => {
+            const num = index + 1;
+            responseMsg += `*${num}.* ${item.title || "Untitled Video"}\n`;
+            if (item.duration) responseMsg += `   ⏱️ _Duration: ${item.duration}_\n`;
+            responseMsg += `\n`;
+
+            listItems.push({
+                title: item.title,
+                url: item.url || item.link
+            });
+        });
+
+        responseMsg += `───\n👉 *Reply to this message with a number (1-${listItems.length}) to download.*`;
+
+        const sentMsg = await conn.sendMessage(from, { text: responseMsg }, { quoted: mek });
+        const targetMessageId = sentMsg?.key?.id;
+
+        if (!targetMessageId) return;
+
+        const replyHandler = async ({ messages }) => {
+            try {
+                const incomingMsg = messages[0];
+                if (!incomingMsg?.message) return;
+
+                const text = (
+                    incomingMsg.message.conversation ||
+                    incomingMsg.message.extendedTextMessage?.text ||
+                    ""
+                ).trim();
+
+                const quotedId = incomingMsg.message.extendedTextMessage?.contextInfo?.stanzaId;
+
+                if (quotedId !== targetMessageId) return;
+
+                const selectedIndex = parseInt(text) - 1;
+
+                if (isNaN(selectedIndex) || selectedIndex < 0 || selectedIndex >= listItems.length) {
+                    return await conn.sendMessage(from, { 
+                        text: `⚠️ Invalid selection! Reply with a number between 1 and ${listItems.length}.` 
+                    }, { quoted: incomingMsg });
+                }
+
+                conn.ev.off("messages.upsert", replyHandler);
+                clearTimeout(sessionTimeout);
+
+                const selectedVideo = listItems[selectedIndex];
+
+                await conn.sendMessage(from, { 
+                    text: `⏳ Processing: *${selectedVideo.title}*\nPlease wait...` 
+                }, { quoted: incomingMsg });
+
+                const downloadEndpoint = `${BASE_URL}/xvideo?url=${encodeURIComponent(selectedVideo.url)}&apikey=${API_KEY}`;
+                const dlResponse = await axios.get(downloadEndpoint);
+                const dlData = dlResponse?.data;
+
+                if (!dlData || !dlData.download_url) {
+                    return await conn.sendMessage(from, { 
+                        text: "❌ Unable to retrieve media stream for this video." 
+                    }, { quoted: incomingMsg });
+                }
+
+                if (dlData.thumbnail) {
+                    await conn.sendMessage(from, {
+                        image: { url: dlData.thumbnail },
+                        caption: `🔞 *${dlData.title || selectedVideo.title}*\n\n⬇️ *Uploading video...*`
+                    }, { quoted: incomingMsg });
+                }
+
+                await conn.sendMessage(from, {
+                    video: { url: dlData.download_url },
+                    mimetype: "video/mp4",
+                    caption: `✅ *Download Complete*`
+                }, { quoted: incomingMsg });
+
+            } catch (err) {
+                console.error("[XV-Download Error]:", err.message);
+            }
+        };
+
+        conn.ev.on("messages.upsert", replyHandler);
+
+        const sessionTimeout = setTimeout(() => {
+            conn.ev.off("messages.upsert", replyHandler);
+        }, 180000);
+
     } catch (e) {
-        reply("❌ දෝෂයක්: " + e.message);
+        console.error("[XV-Search Plugin Error]:", e.message);
+        reply(`❌ Error processing request: ${e.message}`);
     }
 });
