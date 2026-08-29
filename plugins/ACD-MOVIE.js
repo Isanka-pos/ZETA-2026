@@ -114,23 +114,14 @@ ${qLines}
 
             await conn.sendMessage(from, { text: "⏬ Downloading, please wait..." }, { quoted: msg });
 
+            const safeTitle = state.title.replace(/[\/\\:*?"<>|]/g, "").slice(0, 60);
+            const fileName = `${safeTitle} [${picked.size}].mp4`;
+
             try {
-                const fileRes = await axios({
-                    url: picked.direct_link,
-                    method: "GET",
-                    responseType: "arraybuffer",
-                    headers: {
-                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                        "Accept": "*/*"
-                    },
-                    timeout: 0 // no timeout — movies can be large
-                });
-
-                const safeTitle = state.title.replace(/[\/\\:*?"<>|]/g, "").slice(0, 60);
-                const fileName = `${safeTitle} [${picked.size}].mp4`;
-
+                // STREAM DIRECTLY FROM SOURCE -> WHATSAPP (no full-file buffering,
+                // which was crashing/timing out on large movies and blocking the send)
                 await conn.sendMessage(from, {
-                    document: Buffer.from(fileRes.data),
+                    document: { url: picked.direct_link },
                     mimetype: "video/mp4",
                     fileName,
                     caption: `🎬 *${state.title}*\n📦 ${picked.size}`
@@ -138,19 +129,7 @@ ${qLines}
 
             } catch (downloadErr) {
                 console.error("Movie Download Error:", downloadErr);
-                // Fallback: send directly via URL if buffering fails
-                try {
-                    const safeTitle = state.title.replace(/[\/\\:*?"<>|]/g, "").slice(0, 60);
-                    await conn.sendMessage(from, {
-                        document: { url: picked.direct_link },
-                        mimetype: "video/mp4",
-                        fileName: `${safeTitle} [${picked.size}].mp4`,
-                        caption: `🎬 *${state.title}*\n📦 ${picked.size}`
-                    }, { quoted: msg });
-                } catch (fallbackErr) {
-                    console.error("Movie Fallback Send Error:", fallbackErr);
-                    conn.sendMessage(from, { text: "❌ Failed to download the movie file." }, { quoted: msg }).catch(() => {});
-                }
+                conn.sendMessage(from, { text: "❌ Failed to download the movie file." }, { quoted: msg }).catch(() => {});
             }
         }
     });
