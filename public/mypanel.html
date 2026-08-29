@@ -197,7 +197,10 @@ let currentConfig = {};
 let replyList = [];
 
 const BOOL_FIELDS = ['AUTO_REACT','AUTO_READ_STATUS','AUTO_TYPING','ANTILINK','ANTIDELETE','WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_BLOCK'];
-const TEXT_FIELDS = ['PREFIX','BOT_NAME','WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'];
+const TEXT_FIELDS = ['PREFIX','BOT_NAME','MENU_LOGO','ALIVE_LOGO','WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'];
+// mypanel eke penena nam ekak witharai, data yawana field key eka wenas wenne na
+const FIELD_LABELS = { MENU_LOGO: '.menu Photo URL', ALIVE_LOGO: '.alive Photo URL' };
+const IMAGE_FIELDS = ['MENU_LOGO', 'ALIVE_LOGO'];
 
 async function api(path, opts = {}) {
   opts.headers = Object.assign({ 'Content-Type': 'application/json', 'x-user-token': token }, opts.headers || {});
@@ -326,10 +329,25 @@ function renderForm() {
 
   TEXT_FIELDS.forEach(key => {
     const val = currentConfig[key] || '';
+    const label = FIELD_LABELS[key] || key;
+    const isImage = IMAGE_FIELDS.includes(key);
     const wrap = document.createElement('div');
-    wrap.innerHTML = `<label class="block text-white/40 mb-1">${key}</label>
-      <input data-key="${key}" value="${String(val).replace(/"/g,'&quot;')}">`;
+    wrap.innerHTML = `<label class="block text-white/40 mb-1">${label}</label>
+      <input data-key="${key}" placeholder="${isImage ? 'https://...jpg' : ''}" value="${String(val).replace(/"/g,'&quot;')}">
+      ${isImage ? `<div class="flex items-center gap-2 mt-2">
+          <img data-preview-for="${key}" src="${String(val).replace(/"/g,'&quot;')}" class="w-12 h-12 rounded-lg object-cover border border-white/10" style="${val ? '' : 'display:none;'}" onerror="this.style.display='none'">
+          <span class="text-[10px] text-white/30">Photo preview</span>
+        </div>` : ''}`;
     form.appendChild(wrap);
+    if (isImage) {
+      const input = wrap.querySelector('input[data-key]');
+      const preview = wrap.querySelector(`img[data-preview-for="${key}"]`);
+      input.addEventListener('input', () => {
+        const v = input.value.trim();
+        if (v) { preview.src = v; preview.style.display = ''; }
+        else { preview.style.display = 'none'; }
+      });
+    }
   });
   const boolWrap = document.createElement('div');
   boolWrap.className = 'grid grid-cols-2 gap-2 pt-2';
