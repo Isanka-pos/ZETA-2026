@@ -40,6 +40,12 @@ module.exports = {
     // aye leak wenna puluwan. process.env eken denna nam eka override wela wada karai.
     MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://ranamalith79_db_user:vSVsjJu8lqBgUPjt@cluster0.qua6lsv.mongodb.net/?appName=Cluster0",
 
+    // ⚠️ Wenama Mongo Atlas cluster ekක් — number ekak ekwara pair unahama methanata
+    // save wela, ayeth e number ekama pair karanna giyoth block karanna use wenne.
+    // Atlas eke aluth cluster ekk hadala, e connection string eka methanata danna
+    // (nathnam Railway/Heroku Variables walata SECOND_MONGODB_URI widihata danna).
+    SECOND_MONGODB_URI: process.env.SECOND_MONGODB_URI || "mongodb+srv://wrongpage50_db_user:2Lew7VimPMpE3c4e@cluster0.qs2cveh.mongodb.net/?appName=Cluster0",
+
     // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
     // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
     // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
