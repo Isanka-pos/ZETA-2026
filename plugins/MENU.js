@@ -38,7 +38,7 @@ const categories = {
             "mode", "autoreact", "autostatus", "autotyping", "antidelete",
             "welcome", "goodbye", "autoblock", "statusreply", "setprefix",
             "setlogo", "setalivemsg", "setwelcomemsg", "setgoodbyemsg",
-            "setstatusreply", "blacklist", "areply"
+            "setstatusreply", "blacklist", "areply","forward","fileinfo","getjid"
         ]
     },
 
