@@ -38,12 +38,12 @@ module.exports = {
     // widiyata). Meka danna one: aye methana thibba eka mokuth GitHub ekata push
     // unoth, wena kenekuta zip eka evva unoth — meka wisin database password eka
     // aye leak wenna puluwan. process.env eken denna nam eka override wela wada karai.
-    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://dilanikarunasena0_db_user:us0vmFXCnAYQ995Z@cluster0.ew8kxfc.mongodb.net/?appName=Cluster0",
+    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://ranamalith79_db_user:vSVsjJu8lqBgUPjt@cluster0.qua6lsv.mongodb.net/?appName=Cluster0",
 
     // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
     // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
     // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
-    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeroofc-c79b4715b76c.herokuapp.com/",
+    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-mod-9b8e39455dab.herokuapp.com/mypanel.html",
 
     // /dashboard access karanna one password eka.
     ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000"
