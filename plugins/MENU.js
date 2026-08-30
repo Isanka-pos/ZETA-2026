@@ -14,7 +14,7 @@ const categories = {
             "paper", "pdl", "gitclone", "movie", "thenkiri", "cartoon",
             "cinetv", "lyrics", "ytchannel", "ttsearch", "pinterest",
             "sitecode", "getdp", "imgurl", "steal","ytshort","song2","ssub",
-            "webss"
+            "webss","cargame","busgame"
         ]
     },
 
