@@ -1,4 +1,4 @@
-// plugins/fakef_sinhalasub.js
+// plugins/fakef_sinhalasub_llama.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -83,6 +83,12 @@ const SSUB_SEARCH_API = 'https://api.zanta-mini.store/api/sinhalasub/search';
 const SSUB_DL_API = 'https://api.zanta-mini.store/api/sinhalasub/dl';
 const PENDING_TTL_MS = 3 * 60 * 1000;
 const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
+
+// ============================================
+// ===== LLAMA 4 CONFIGURATION =====
+// ============================================
+const LLAMA_API_URL = 'https://whiteshadow-x-api.onrender.com/api/ai/llama4';
+const LLAMA_API_TOKEN = 'CkExxE';
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -678,5 +684,117 @@ ${fancy.bold(prefix + 'ssub 2')}
     } catch (error) {
         console.error('❌ SSUB ERROR:', error);
         return reply(`❌ ${fancy.bold('Error:')} ${error.message}`);
+    }
+});
+
+// ============================================
+// ===== COMMAND 3: .LLAMA (Llama 4 AI) =====
+// ============================================
+cmd({
+    pattern: 'llama',
+    desc: 'Chat with Llama 4 AI',
+    category: 'ai',
+    react: '🦙',
+    filename: __filename
+},
+async (conn, mek, m, { from, reply, args }) => {
+
+    try {
+        const prefix = config.PREFIX || '.';
+        const query = args.join(' ').trim();
+
+        // ===== No query =====
+        if (!query) {
+            return reply(`🦙 ${fancy.bold('LLAMA 4')}
+
+${fancy.bold('Usage:')}
+${fancy.bold(prefix + 'llama <your question>')}
+
+${fancy.bold('Example:')}
+${fancy.italic(prefix + 'llama hi who are you')}
+${fancy.italic(prefix + 'llama write a poem')}
+${fancy.italic(prefix + 'llama explain AI')}
+
+⚡ ${fancy.italic('Powered by ZETA MD')}`);
+        }
+
+        // ===== React and loading =====
+        await conn.sendMessage(from, { react: { text: '🦙', key: mek.key } }).catch(() => {});
+        
+        const loading = await reply(`🦙 ${fancy.italic('Llama 4 thinking...')}
+📝 ${fancy.bold(query)}`);
+
+        // ===== Call API =====
+        const res = await axios.get(LLAMA_API_URL, {
+            params: {
+                q: query,
+                apitoken: LLAMA_API_TOKEN,
+            },
+            timeout: 60000,
+            validateStatus: () => true,
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            },
+        });
+
+        // ===== Check response =====
+        if (res.status !== 200 || !res.data) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
+        const data = res.data;
+        if (data.success === false || data.status === false) {
+            throw new Error(data.message || data.error || 'API error');
+        }
+
+        const result = data.result || data.data || data;
+        const answer = (typeof result === 'object'
+            ? result.response || result.reply || result.text || result.message
+            : null) ||
+            data.response ||
+            data.reply ||
+            (typeof data.result === 'string' ? data.result : null);
+
+        if (!answer || !String(answer).trim()) {
+            throw new Error('Empty response from Llama 4');
+        }
+
+        const model = (typeof result === 'object' && result.model) || 'Llama 4 Scout 17B';
+
+        // ===== Format response =====
+        let responseText = `🦙 ${fancy.bold('LLAMA 4')}
+
+${fancy.bold(answer.trim())}
+
+🤖 ${fancy.bold('Model')} › ${fancy.doubleStruck(model)}
+⚡ ${fancy.italic('Powered by ZETA MD')}`;
+
+        // ===== Send response =====
+        try {
+            await conn.sendMessage(from, { text: responseText, edit: loading.key });
+        } catch (_) {
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            await reply(responseText);
+        }
+
+        await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
+
+    } catch (error) {
+        console.error('❌ LLAMA ERROR:', error);
+        
+        const errText = `❌ ${fancy.bold('Llama 4 failed')}
+
+\`${error.message}\`
+
+💡 ${fancy.italic('Try again later')}
+⚡ ${fancy.italic('Powered by ZETA MD')}`;
+
+        try {
+            await conn.sendMessage(from, { text: errText, edit: loading?.key });
+        } catch (_) {
+            await reply(errText);
+        }
+        
+        await conn.sendMessage(from, { react: { text: '❌', key: mek.key } }).catch(() => {});
     }
 });
