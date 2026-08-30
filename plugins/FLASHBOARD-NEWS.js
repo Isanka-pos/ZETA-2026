@@ -1,4 +1,4 @@
-// plugins/news.js
+// plugins/fnews.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -50,35 +50,12 @@ const bold = {
 // ===== API Configuration =====
 const BASE_URL = 'https://news.furo.lk/api/news';
 
-// ===== Helper Functions =====
-function formatDate(dateStr) {
-    if (!dateStr) return 'N/A';
-    try {
-        const date = new Date(dateStr);
-        return date.toLocaleString('si-LK', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit'
-        });
-    } catch (_) {
-        return dateStr;
-    }
-}
-
-function truncateText(text, maxLen = 150) {
-    if (!text) return '';
-    if (text.length <= maxLen) return text;
-    return text.substring(0, maxLen) + '...';
-}
-
 // ============================================
-// 📝 COMMAND: .NEWS
+// 📝 COMMAND: .FNEWS
 // ============================================
 cmd({
     pattern: 'fnews',
-    desc: 'Get latest Sri Lankan news',
+    desc: 'Get latest Sri Lankan news from Flashboard',
     category: 'utility',
     react: '📰',
     filename: __filename
@@ -94,15 +71,14 @@ async (conn, mek, m, { from, reply, args }) => {
             return reply(`📰 ${bold.text('FLASHBOARD NEWS')}
 
 ${bold.text('Usage:')}
-${bold.text(prefix + 'news local')}    - ${bold.italic('Local news')}
-${bold.text(prefix + 'news foreign')}  - ${bold.italic('Foreign news')}
-${bold.text(prefix + 'news all')}      - ${bold.italic('All news')}
-${bold.text(prefix + 'news')}          - ${bold.italic('All news (default)')}
+${bold.text(prefix + 'fnews local')}    - ${bold.italic('Local news')}
+${bold.text(prefix + 'fnews foreign')}  - ${bold.italic('Foreign news')}
+${bold.text(prefix + 'fnews all')}      - ${bold.italic('All news')}
+${bold.text(prefix + 'fnews')}          - ${bold.italic('All news (default)')}
 
 ${bold.text('Example:')}
-${bold.italic(prefix + 'news local')}
-${bold.italic(prefix + 'news foreign')}
-${bold.italic(prefix + 'news all 5')}  - ${bold.italic('Limit 5 news')}
+${bold.italic(prefix + 'fnews local')}
+${bold.italic(prefix + 'fnews foreign 5')}
 
 ⚡ ${bold.italic('Powered by ZETA MD')}`);
         }
@@ -112,7 +88,6 @@ ${bold.italic(prefix + 'news all 5')}  - ${bold.italic('Limit 5 news')}
         let limit = 10;
         const parts = query.split(' ');
         
-        // Check for category
         if (['local', 'foreign', 'all'].includes(parts[0])) {
             category = parts[0];
             if (parts.length > 1 && !isNaN(parts[1])) {
@@ -120,9 +95,6 @@ ${bold.italic(prefix + 'news all 5')}  - ${bold.italic('Limit 5 news')}
             }
         } else if (!isNaN(parts[0])) {
             limit = Math.min(parseInt(parts[0]), 20);
-        } else {
-            // If not recognized, treat as custom search
-            category = 'all';
         }
 
         // ===== Show loading =====
@@ -151,8 +123,17 @@ ${bold.italic(prefix + 'news all 5')}  - ${bold.italic('Limit 5 news')}
             throw new Error(`HTTP ${res.status}`);
         }
 
-        const data = res.data;
-        const newsList = data.data || data.articles || data.news || [];
+        // ===== Get news list =====
+        let newsList = [];
+        if (res.data.data && Array.isArray(res.data.data)) {
+            newsList = res.data.data;
+        } else if (res.data.articles && Array.isArray(res.data.articles)) {
+            newsList = res.data.articles;
+        } else if (res.data.news && Array.isArray(res.data.news)) {
+            newsList = res.data.news;
+        } else if (Array.isArray(res.data)) {
+            newsList = res.data;
+        }
 
         if (!newsList.length) {
             return reply(`📰 ${bold.text('No news found')}
@@ -162,28 +143,21 @@ ${bold.italic(prefix + 'news all 5')}  - ${bold.italic('Limit 5 news')}
         // ===== Delete loading =====
         await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-        // ===== Send news with image =====
+        // ===== Send first news with image =====
         const news = newsList[0];
         const title = news.title || 'No Title';
-        const content = truncateText(news.content || news.description || '', 200);
+        const content = (news.content || news.description || '').substring(0, 200);
         const image = news.image || news.thumbnail || news.image_url || null;
         const categoryLabel = news.category || category;
-        const views = news.views || news.read_count || 0;
-        const likes = news.likes || news.reactions || 0;
-        const date = formatDate(news.created_at || news.published_at || news.date);
 
-        // ===== Build caption =====
+        // ===== Build caption (without date & likes) =====
         const caption = `📰 ${bold.text('FLASHBOARD NEWS')}
 
 ${bold.text('📌')} ${bold.text(title)}
 
-${bold.italic(content)}
+${bold.italic(content)}${content.length >= 200 ? '...' : ''}
 
 🏷️ ${bold.text('Category')} › ${bold.double(categoryLabel)}
-👀 ${bold.text('Views')}   › ${bold.double(String(views))}
-❤️ ${bold.text('Likes')}   › ${bold.double(String(likes))}
-🕐 ${bold.text('Date')}    › ${bold.italic(date)}
-
 📦 ${bold.double(String(newsList.length))} ${bold.text('news found')}
 
 ⚡ ${bold.italic('Powered by ZETA MD')}`;
@@ -215,18 +189,16 @@ ${bold.italic(content)}
 
             if (newsList.length > 6) {
                 list += `📦 ${bold.double(String(newsList.length - 6))} ${bold.text('more news available')}\n`;
-                list += `💡 ${bold.italic('Use .news ' + category + ' ' + Math.min(limit + 10, 20))}`;
             }
 
-            list += `\n\n⚡ ${bold.italic('Powered by ZETA MD')}`;
+            list += `\n⚡ ${bold.italic('Powered by ZETA MD')}`;
             await reply(list);
         }
 
-        // ===== React =====
         await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
 
     } catch (error) {
-        console.error('❌ NEWS ERROR:', error);
+        console.error('❌ FNEWS ERROR:', error);
         
         const errText = `❌ ${bold.text('News fetch failed')}
 
