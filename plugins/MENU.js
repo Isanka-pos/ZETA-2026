@@ -75,7 +75,7 @@ const categories = {
             "hangman", "rps", "slots", "boom", "zombie", "lie", "slime",
             "scary", "secret", "egg", "friend", "day", "shuffle", "bodytemp",
             "myanimal", "myjob", "wealth", "coffee", "color", "smoke", "lines",
-            "time","zone","date"
+            "time","date"
         ]
     },
 
