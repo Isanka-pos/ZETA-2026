@@ -176,7 +176,6 @@ ${isGroup ? `┊  🏢 ${fancyText.boldItalic('Group Chat')}` : `┊  💬 ${fan
 ┊  ${fancyText.boldItalic('『 ⚡ 』𝑸𝒖𝒊𝒄𝒌 𝑪𝒐𝒎𝒎𝒂𝒏𝒅𝒔')}
 ┊
 ┊  📅 ${fancyText.boldItalic('.date')}    - ${fancyText.boldItalic('Show only date')}
-┊  🌍 ${fancyText.boldItalic('.timezone')} - ${fancyText.boldItalic('Show timezone info')}
 ┊
 ┊  ✧･ﾟ: *✧･ﾟ:* *✧･ﾟ:✧･ﾟ:* ✧･ﾟ: *✧･ﾟ:* ✧･ﾟ:✧･ﾟ:*
 ┊
@@ -243,72 +242,3 @@ async (conn, mek, m, { from, reply }) => {
 });
 
 // ===== 🌍 𝗖𝗢𝗠𝗠𝗔𝗡𝗗 𝟯: .𝗧𝗜𝗠𝗘𝗭𝗢𝗡𝗘 =====
-cmd({
-    pattern: 'zone',
-    alias: ['', '', ''],
-    desc: 'Show timezone information',
-    category: 'utility',
-    react: '🌍',
-    filename: __filename
-},
-async (conn, mek, m, { from, reply }) => {
-
-    try {
-        await conn.sendPresenceUpdate('composing', from);
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        const now = new Date();
-        const timezoneOffset = now.getTimezoneOffset();
-        const timezoneString = timezoneOffset === 0 ? 'UTC' : 
-            `UTC${timezoneOffset < 0 ? '+' : '-'}${Math.abs(Math.floor(timezoneOffset / 60)).toString().padStart(2, '0')}:${Math.abs(timezoneOffset % 60).toString().padStart(2, '0')}`;
-
-        // Sri Lanka timezone names
-        const timezones = {
-            'UTC': 'සාමාන්‍ය කාලය',
-            'UTC+05:30': 'ශ්‍රී ලංකා කාලය',
-            'UTC+05:45': 'නේපාල කාලය',
-            'UTC+06:00': 'බංග්ලාදේශ කාලය',
-            'UTC+07:00': 'තායිලන්ත කාලය',
-            'UTC+08:00': 'චීන කාලය',
-            'UTC+09:00': 'ජපන් කාලය',
-            'UTC+10:00': 'ඕස්ට්‍රේලියානු කාලය',
-            'UTC-05:00': 'ඇමරිකානු කාලය',
-            'UTC-08:00': 'පැසිපික් කාලය'
-        };
-
-        const localName = timezones[timezoneString] || 'නොදන්නා කාල කලාපය';
-
-        await reply(`╔══════✧• ${fancyText.boldItalic('🌍 𝑻𝑰𝑴𝑬𝒁𝑶𝑵𝑬')} •✧══════╗
-┊
-┊  🕒 ${fancyText.boldItalic('Current Timezone')} : ${fancyText.doubleStruck(timezoneString)}
-┊  📍 ${fancyText.boldItalic('Local Name')}   : ${fancyText.boldItalic(localName)}
-┊  ⏰ ${fancyText.boldItalic('Offset')}        : ${fancyText.doubleStruck(timezoneOffset + ' minutes')}
-┊
-┊  ✧･ﾟ: *✧･ﾟ:* *✧･ﾟ:✧･ﾟ:* ✧･ﾟ: *✧･ﾟ:* ✧･ﾟ:✧･ﾟ:*
-┊
-┊  📊 ${fancyText.boldItalic('Time Difference')}
-┊  • ${fancyText.boldItalic('UTC')} : ${timezoneOffset === 0 ? 'Same' : timezoneOffset < 0 ? `+${Math.abs(timezoneOffset/60)} hours` : `-${timezoneOffset/60} hours`}
-┊
-┊  ✧･ﾟ: *✧･ﾟ:* *✧･ﾟ:✧･ﾟ:* ✧･ﾟ: *✧･ﾟ:* ✧･ﾟ:✧･ﾟ:*
-┊
-┊  🌐 ${fancyText.boldItalic('Common Timezones')}
-┊  • ${fancyText.boldItalic('Sri Lanka')}  : UTC+05:30
-┊  • ${fancyText.boldItalic('India')}     : UTC+05:30
-┊  • ${fancyText.boldItalic('Nepal')}     : UTC+05:45
-┊  • ${fancyText.boldItalic('Bangladesh')}: UTC+06:00
-┊  • ${fancyText.boldItalic('Thailand')}  : UTC+07:00
-┊  • ${fancyText.boldItalic('China')}     : UTC+08:00
-┊  • ${fancyText.boldItalic('Japan')}     : UTC+09:00
-┊  • ${fancyText.boldItalic('USA (EST)')} : UTC-05:00
-┊  • ${fancyText.boldItalic('USA (PST)')} : UTC-08:00
-┊
-┊  ✧･ﾟ: *✧･ﾟ:* *✧･ﾟ:✧･ﾟ:* ✧･ﾟ: *✧･ﾟ:* ✧･ﾟ:✧･ﾟ:*
-┊
-┊  ⚡ ${fancyText.boldItalic('Powered by')} ${fancyText.doubleStruck('𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰')}
-╚══════════════════════════╝`);
-
-    } catch (error) {
-        console.error('❌ TIMEZONE ERROR:', error);
-        return reply(`❌ *Error:* ${error.message}`);
-    }
-});
