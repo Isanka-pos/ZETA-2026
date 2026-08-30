@@ -74,7 +74,8 @@ const categories = {
             "waifu", "neko", "process", "adarey", "sticker1", "tictactoe",
             "hangman", "rps", "slots", "boom", "zombie", "lie", "slime",
             "scary", "secret", "egg", "friend", "day", "shuffle", "bodytemp",
-            "myanimal", "myjob", "wealth", "coffee", "color", "smoke", "lines"
+            "myanimal", "myjob", "wealth", "coffee", "color", "smoke", "lines",
+            "time","zone","date"
         ]
     },
 
