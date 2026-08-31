@@ -399,6 +399,18 @@ fs.readdirSync("./plugins/").forEach((plugin) => {
 });
 console.log('𝐀ʟʟ 𝐏ʟ𝐔𝐆𝐈𝐍𝐒 𝐈𝐍𝐒𝐓𝐀ʟʟ𝐄𝐃 ⚡');
 
+// ── SECOND PLUGIN FOLDER (plugins2) ──
+// Anything dropped into ./plugins2/ gets loaded exactly like ./plugins/.
+// Folder is auto-created if it doesn't exist yet, so it never crashes on
+// a fresh clone.
+fs.ensureDirSync("./plugins2/");
+fs.readdirSync("./plugins2/").forEach((plugin) => {
+    if (path.extname(plugin).toLowerCase() == ".js") {
+        require("./plugins2/" + plugin);
+    }
+});
+console.log('𝐀ʟʟ 𝐏ʟ𝐔𝐆𝐈𝐍𝐒𝟐 𝐈𝐍𝐒𝐓𝐀ʟʟ𝐄𝐃 ⚡');
+
 const events = require('./command');
 
 const commandMap = new Map();
