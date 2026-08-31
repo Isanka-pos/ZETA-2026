@@ -1,122 +1,65 @@
-const { cmd } = require("../command");
+const { cmd, commands } = require("../command");
 
 // ── LOGO IMAGE ──
 const LOGO_URL = "https://files.catbox.moe/rtv1a4.jpg";
 const VOICE_URL = "";
 
-// ── ALL COMMANDS, GROUPED INTO 8 CATEGORIES ──
-const categories = {
-    "1": {
-        title: "📥 𝐃𝐋 & 𝐒𝐄𝐀𝐑𝐂𝐇",
-        items: [
-            "tiktok", "fb", "song", "video", "ig", "yt", "ysprank", "sublk",
-            "twitter", "xvsearch", "xndl", "apk", "cinesubz", "cinesubz2", "play",
-            "paper", "pdl", "gitclone", "movie", "thenkiri", "cartoon",
-            "cinetv", "lyrics", "ytchannel", "ttsearch", "pinterest",
-            "sitecode", "getdp", "imgurl", "steal","ytshort","song2","ssub",
-            "webss","cargame","busgame"
-        ]
-    },
+// ── AUTO CATEGORY SYSTEM ──
+// This menu no longer keeps a hand-typed list of command names. Instead it
+// reads the live `commands` list (every plugin that called cmd({...})) and
+// sorts each command into a section below using the `category` field the
+// plugin itself set. So: to make a new plugin land in the right menu
+// section, just give it a sensible `category` in its own cmd({...}) call —
+// nothing needs to be edited in this file. New plugins in BOTH ./plugins/
+// and ./plugins2/ are picked up automatically since they all register into
+// the same `commands` list.
+const SECTIONS = [
+    { key: "1", title: "📥 𝐃𝐋 & 𝐒𝐄𝐀𝐑𝐂𝐇",     match: ["download", "search"] },
+    { key: "2", title: "👥 𝐆𝐑𝐎𝐔𝐏 & 𝐀𝐃𝐌𝐈𝐍",    match: ["group", "admin", "whatsapp"] },
+    { key: "3", title: "👑 𝐎𝐖𝐍𝐄𝐑 & 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒", match: ["owner", "settings"] },
+    { key: "4", title: "🛠️ 𝐓𝐎𝐎𝐋𝐒 & 𝐓𝐄𝐗𝐓",     match: ["tools", "hash", "text"] },
+    { key: "5", title: "🎮 𝐅𝐔𝐍 & 𝐆𝐀𝐌𝐄𝐒",      match: ["fun", "game", "anime"] },
+    { key: "6", title: "🤖 𝐀𝐈 & 𝐌𝐄𝐃𝐈𝐀",        match: ["ai", "media"] },
+    { key: "7", title: "⚙️ 𝐒𝐘𝐒𝐓𝐄𝐌 & 𝐈𝐍𝐅𝐎",    match: ["system", "info", "main", "misc", "other", "public"] },
+    { key: "8", title: "📐 𝐔𝐓𝐈𝐋𝐈𝐓𝐘 & 𝐌𝐀𝐓𝐇",    match: ["utility", "math", "time"] }
+];
 
-    "2": {
-        title: "👥 𝐆𝐑𝐎𝐔𝐏 & 𝐀𝐃𝐌𝐈𝐍",
-        items: [
-            "kick", "kick2", "add", "del", "invite", "warn", "jid", "forward",
-            "tagall", "setpp", "admins", "promote", "demote", "unmute",
-            "open", "close", "mute", "revoke", "link", "grouplink",
-            "setsubject", "setdesc", "groupinfo", "ginfo", "gstatus",
-            "online", "poll", "vote", "presults", "pclose", "antilink"
-        ]
-    },
+// raw `category` string used inside a plugin's cmd({...}) -> menu section key
+const CATEGORY_MAP = {};
+for (const section of SECTIONS) {
+    for (const rawCat of section.match) CATEGORY_MAP[rawCat] = section.key;
+}
 
-    "3": {
-        title: "👑 𝐎𝐖𝐍𝐄𝐑 & 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒",
-        items: [
-            "save", "listsave", "broadcast", "block", "unblock", "blockall",
-            "pp", "restart", "shutdown", "eval", "setvar", "getvar",
-            "grouplist", "leave", "setname", "setbio", "botinfo",
-            "clearchat", "getcontact", "anticall", "kickall", "settings",
-            "mode", "autoreact", "autostatus", "autotyping", "antidelete",
-            "welcome", "goodbye", "autoblock", "statusreply", "setprefix",
-            "setlogo", "setalivemsg", "setwelcomemsg", "setgoodbyemsg",
-            "setstatusreply", "blacklist", "areply","forward","fileinfo","getjid","fnews"
-        ]
-    },
+// A brand-new/unknown category word doesn't get lost — it lands here
+// instead of silently disappearing from the menu.
+const DEFAULT_SECTION_KEY = "7";
 
-    "4": {
-        title: "🛠️ 𝐓𝐎𝐎𝐋𝐒 & 𝐓𝐄𝐗𝐓",
-        items: [
-            "say", "repeat", "upper", "lower", "reverse", "length", "count",
-            "b64enc", "b64dec", "binary", "hex", "md5", "sha1", "sha256",
-            "sha384", "sha512", "md4", "ripemd", "hmac", "crc32", "urlenc",
-            "urldec", "escape", "unescape", "jsonparse", "jsonstring",
-            "base64url", "hexdump", "binarydump", "ascii", "charcode",
-            "unicode", "random", "mock", "clap", "vowel", "leet", "fliptext",
-            "space", "zalgo", "fancy", "lenny", "shrug", "removebg",
-            "enhance", "colour", "timer", "remind", "note", "getnote",
-            "delnote", "afk", "titlecase", "camelcase", "snakecase",
-            "kebabcase", "removeemoji", "removenum", "removespace",
-            "dupline", "sortline", "revline", "swapcase", "strikethru",
-            "underline", "wide", "smallcaps", "bubble", "square", "mirror",
-            "zigzag", "usee", "qr", "short", "password","news1"
-        ]
-    },
+// Commands that shouldn't appear as a menu item themselves.
+const HIDDEN_PATTERNS = new Set(["menu"]);
 
-    "5": {
-        title: "🎮 𝐅𝐔𝐍 & 𝐆𝐀𝐌𝐄𝐒",
-        items: [
-            "animegirl1", "animegirl2", "animegirl3", "animegirl4",
-            "animegirl5", "animegirl6", "joke", "veryjoke", "quote", "fact",
-            "8ball", "truth", "dare", "ship", "hug", "kiss", "slap", "roast",
-            "compliment", "roll", "flip", "pick", "rate", "meme", "laugh",
-            "cry", "angry", "love", "sleep", "happy", "magic", "loli", "dog",
-            "dog2", "cat", "fox", "hack", "y3prank", "yprank", "tik",
-            "igprank", "fbprank", "avatar", "dick", "gayrate", "simp",
-            "waifu", "neko", "process", "adarey", "sticker1", "tictactoe",
-            "hangman", "rps", "slots", "boom", "zombie", "lie", "slime",
-            "scary", "secret", "egg", "friend", "day", "shuffle", "bodytemp",
-            "myanimal", "myjob", "wealth", "coffee", "color", "smoke", "lines",
-            "time","date"
-        ]
-    },
-
-    "6": {
-        title: "🤖 𝐀𝐈 & 𝐌𝐄𝐃𝐈𝐀",
-        items: [
-            "ai", "athal", "aiimg2", "translate", "img", "meta", "sticker",
-            "toimg", "toaudio", "toptt", "anime0", "anime", "manga",
-            "waifupic","aigenerate","wife","compliment","fakeff","llama"
-        ]
-    },
-
-    "7": {
-        title: "⚙️ 𝐒𝐘𝐒𝐓𝐄𝐌 & 𝐈𝐍𝐅𝐎",
-        items: [
-            "alive", "ping", "ping7", "uptime", "repo", "status", "owner",
-            "react", "autoreply", "system", "hashan", "hashiya", "antibad",
-            "menu2", "menu3", "menu4", "menu5", "othermenu2", "pair",
-            "hostname", "platform", "arch", "freem", "totalmem", "cpus",
-            "uptimeos", "nodever", "env", "pid", "cwd", "argv", "execpath",
-            "tempdir", "homedir", "user", "loadavg", "network", "release",
-            "type", "developer", "post", "whois", "srepo", "news", "news2",
-            "calc", "report", "pingip", "whoare"
-        ]
-    },
-
-    "8": {
-        title: "📐 𝐔𝐓𝐈𝐋𝐈𝐓𝐘 & 𝐌𝐀𝐓𝐇",
-        items: [
-            "weather", "quran", "bible", "sqrt", "pow", "sin", "cos", "tan",
-            "log", "ln", "abs", "ceil", "floor", "round", "gcd", "lcm",
-            "prime", "fib", "avg", "sum", "min", "max", "epoch", "isotime",
-            "utc", "timezone", "timezoneconv", "weekday", "month", "year",
-            "leap", "daynum", "weeknum", "addday", "subday", "diffday",
-            "timestamp", "countdown", "age", "daylight", "millis", "seconds"
-        ]
+function buildCategories() {
+    const categories = {};
+    for (const section of SECTIONS) {
+        categories[section.key] = { title: section.title, items: [] };
     }
-};
+
+    const seen = new Set();
+    for (const c of commands) {
+        if (!c.pattern) continue;
+        if (HIDDEN_PATTERNS.has(c.pattern)) continue;
+        if (seen.has(c.pattern)) continue;
+        seen.add(c.pattern);
+
+        const rawCat = String(c.category || "").toLowerCase().trim();
+        const sectionKey = CATEGORY_MAP[rawCat] || DEFAULT_SECTION_KEY;
+        categories[sectionKey].items.push(c.pattern);
+    }
+
+    return categories;
+}
 
 function buildCategoryText(key) {
+    const categories = buildCategories();
     const cat = categories[key];
 
     if (!cat) return "❌ *Invalid Number*\n\nPlease reply with a number between *1 - 8*.";
@@ -128,7 +71,7 @@ function buildCategoryText(key) {
     return `
 ╭━━〔 ${cat.title} 〕━━╮
 ┃
-${lines}
+${lines || "┃  (no commands here yet)"}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -152,7 +95,7 @@ async (conn, mek, m, {
 
         const speed = Math.floor(Math.random() * 100);
 
-        const categoryList = Object.entries(categories)
+        const categoryList = Object.entries(buildCategories())
             .map(([num, cat]) => `┃  ${num}  ➜  ${cat.title}`)
             .join("\n");
 
