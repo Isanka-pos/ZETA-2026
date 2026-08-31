@@ -16,7 +16,6 @@ cmd({
 async (conn, mek, m, { from, reply }) => {
 
     try {
-        // Simple fallback message
         const gameMessage = `🧟 *ZOMBIE SURVIVAL*
 
 Survive endless zombie waves, unlock powerful weapons, defeat bosses and become the ultimate survivor! 🔥
@@ -35,65 +34,9 @@ Survive endless zombie waves, unlock powerful weapons, defeat bosses and become 
 
 ⚡ *Engineered by Udhanika*
 
-⚠️ Your WhatsApp version may not support the interactive game.`;
+⚠️ This game is a full HTML/JS mini-app — WhatsApp chat itself can't render it inline. Host it as a webpage (e.g. on GitHub Pages / Vercel) and share the link, or wire it into your bot's dashboard, so it opens in a browser.`;
 
-        try {
-            const htmlContent = buildZombieSurvivalHTML();
-
-            await conn.relayMessage(
-                from,
-                {
-                    messageContextInfo: {
-                        deviceListMetadata: {},
-                        deviceListMetadataVersion: 2,
-                        botMetadata: {
-                            messageDisclaimerText: "",
-                            botResponseId: "zombiesurvival_" + Date.now()
-                        }
-                    },
-                    botForwardedMessage: {
-                        message: {
-                            richResponseMessage: {
-                                messageType: 1,
-                                submessages: [
-                                    {
-                                        messageType: 2,
-                                        messageText: "Zombie Survival 🧟"
-                                    }
-                                ],
-                                unifiedResponse: {
-                                    data: Buffer.from(JSON.stringify({
-                                        "response_id": "zombiesurvival_" + Date.now(),
-                                        "sections": [
-                                            {
-                                                "view_model": {
-                                                    "primitive": {
-                                                        "__typename": "GenAIaeacdsnwHtmlPrimitive",
-                                                        "payload": htmlContent,
-                                                        "trusted_sources": ["zetsu.tech"]
-                                                    },
-                                                    "__typename": "GenAISingleLayoutViewModel"
-                                                }
-                                            }
-                                        ]
-                                    })).toString('base64')
-                                },
-                                contextInfo: {
-                                    forwardingScore: 1,
-                                    isForwarded: true,
-                                    forwardOrigin: 4
-                                }
-                            }
-                        }
-                    }
-                },
-                {}
-            );
-
-        } catch (error) {
-            console.log('⚠️ Interactive game failed, sending fallback:', error.message);
-            await reply(gameMessage);
-        }
+        await reply(gameMessage);
 
     } catch (error) {
         console.error('❌ ZOMBIE SURVIVAL ERROR:', error);
