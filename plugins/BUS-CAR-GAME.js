@@ -1,860 +1,519 @@
-// plugins/games-simple.js
+// plugins/game.js
 
 const { cmd } = require('../command');
+const config = require('../config');
 
 // ============================================
-// 🏎️ COMMAND: .GAME
+// 📝 COMMAND: .GAME
 // ============================================
 cmd({
-    pattern: 'game',
+    pattern: 'cargame',
     desc: 'Play Highway Rush game',
     category: 'fun',
     react: '🏎️',
     filename: __filename
 },
 async (conn, mek, m, { from, reply }) => {
+
     try {
-        const gameHTML = getHighwayRushHTML();
-        // Send as text message with HTML
-        await conn.sendMessage(from, {
-            text: `🏎️ *Highway Rush Game*\n\nPlay here: https://htmlpreview.github.io/?html=${encodeURIComponent(gameHTML)}`
-        });
+        // Simple game message first (fallback)
+        const gameMessage = `🏎️ *HIGHWAY RUSH GAME*
+
+🎮 *How to Play:*
+• Use LEFT/RIGHT buttons
+• Collect coins 🪙
+• Avoid traffic 🚗
+• Get high score! 🏆
+
+📊 *Features:*
+• Real-time scoring
+• Combo system
+• Speed increases
+• Best score saved
+
+⚡ *Engineered by Udhanika*
+
+💡 *Note:* Game requires WhatsApp web or latest version`;
+
+        // Try to send interactive game
+        try {
+            const htmlContent = `<style>
+* { -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; box-sizing: border-box; margin: 0; padding: 0; }
+body { margin: 0; background: transparent; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; touch-action: none; overflow: hidden; }
+.wrapper { width: 100%; max-width: 480px; margin: auto; padding: 12px; }
+.card { background: linear-gradient(180deg, rgba(15,18,26,0.97), rgba(10,12,18,0.97)); backdrop-filter: blur(16px); border: 2px solid #f59e0b; border-radius: 20px; overflow: hidden; box-shadow: 0 14px 44px rgba(0,0,0,0.75); padding: 14px; }
+.title { font-size: 10px; letter-spacing: 1.5px; color: #f59e0b; font-weight: 800; text-transform: uppercase; display:flex; align-items:center; gap:6px; }
+.title .dot{ width:6px; height:6px; border-radius:50%; background:#10b981; animation: pulse 1.4s infinite; }
+@keyframes pulse{ 0%,100%{opacity:1} 50%{opacity:.3} }
+.score-badge { font-size: 20px; font-weight: 900; color: #10b981; text-shadow: 0 0 12px rgba(16,185,129,0.5); }
+.best-badge { font-size: 10px; color: #94a3b8; }
+.stat-row { display:flex; gap:8px; margin-bottom:8px; }
+.stat-pill { flex:1; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:5px 8px; text-align:center; }
+.stat-pill .lbl{ font-size:8px; letter-spacing:1px; color:#64748b; text-transform:uppercase; font-weight:700; }
+.stat-pill .val{ font-size:13px; font-weight:900; color:#fff; }
+#game-container { position: relative; width: 100%; height: 350px; border-radius: 14px; overflow: hidden; border: 2px solid #1e293b; }
+canvas { width: 100%; height: 100%; display: block; background: #1a2332; }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.btn { padding: 14px; font-size: 15px; font-weight: 800; border: none; border-radius: 12px; cursor: pointer; color: #fff; text-align: center; }
+.btn-left { background: linear-gradient(135deg, #3b82f6, #2563eb); }
+.btn-right { background: linear-gradient(135deg, #ec4899, #db2777); }
+.btn:active { transform: scale(0.95); }
+.credit-bar { margin-top: 10px; text-align: center; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; color: #94a3b8; border-top: 1px dashed rgba(255,255,255,0.12); padding-top: 8px; }
+.credit-bar span { color: #f59e0b; }
+</style>
+<body>
+<div class="wrapper">
+  <div class="card">
+    <div class="header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <div>
+        <div class="title"><span class="dot"></span>ZETA MD</div>
+        <h2 style="font-size:17px; font-weight:900; color:#fff; margin-top:2px;">Highway Rush 🏎️</h2>
+      </div>
+      <div style="text-align:right;">
+        <div class="score-badge" id="score">0000</div>
+        <div class="best-badge" id="best">BEST 0000</div>
+      </div>
+    </div>
+
+    <div class="stat-row">
+      <div class="stat-pill"><div class="lbl">Speed</div><div class="val" id="speedStat">60</div></div>
+      <div class="stat-pill"><div class="lbl">Combo</div><div class="val" id="comboStat">x1</div></div>
+      <div class="stat-pill"><div class="lbl">Dodged</div><div class="val" id="dodgeStat">0</div></div>
+    </div>
+
+    <div id="game-container">
+      <canvas id="c"></canvas>
+    </div>
+
+    <div class="controls">
+      <button class="btn btn-left" id="leftBtn">⬅️ LEFT</button>
+      <button class="btn btn-right" id="rightBtn">RIGHT ➡️</button>
+    </div>
+
+    <div class="credit-bar">
+      Engineered by <span>Udhanika</span> ⚡
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  var cvs = document.getElementById('c');
+  var ctx = cvs.getContext('2d');
+  var scoreEl = document.getElementById('score');
+  var bestEl = document.getElementById('best');
+  var speedStatEl = document.getElementById('speedStat');
+  var comboStatEl = document.getElementById('comboStat');
+  var dodgeStatEl = document.getElementById('dodgeStat');
+
+  var W = 360;
+  var H = 350;
+  cvs.width = W;
+  cvs.height = H;
+
+  var ROAD_L = 26, ROAD_R = W - 26;
+  var laneCount = 4;
+  var laneW = (ROAD_R - ROAD_L) / laneCount;
+  var lanes = [];
+  for (var li = 0; li < laneCount; li++) lanes.push(ROAD_L + laneW * (li + 0.5));
+
+  var currentLane = 1;
+  var targetX = lanes[currentLane];
+  var playerX = lanes[currentLane];
+  var playerY = H - 72;
+  var playerTilt = 0;
+
+  var baseSpeed = 5.2;
+  var speed = baseSpeed;
+  var roadOffset = 0;
+  var score = 0;
+  var best = 0;
+  var dodged = 0;
+  var combo = 1;
+  var comboTimer = 0;
+  var shake = 0;
+  var flashAlpha = 0;
+
+  try { best = parseInt(localStorage.getItem('car_best_v2') || '0', 10) || 0; } catch(e){}
+  bestEl.textContent = 'BEST ' + String(best).padStart(4, '0');
+
+  var traffic = [];
+  var coins = [];
+  var particles = [];
+  var trees = [];
+  var gameOver = false;
+  var frame = 0;
+
+  var CAR_PALETTES = [
+    { body: '#ef4444', dark: '#991b1b', light: '#fca5a5' },
+    { body: '#3b82f6', dark: '#1e3a8a', light: '#93c5fd' },
+    { body: '#10b981', dark: '#065f46', light: '#6ee7b7' },
+    { body: '#f59e0b', dark: '#92400e', light: '#fcd34d' },
+    { body: '#8b5cf6', dark: '#4c1d95', light: '#c4b5fd' },
+    { body: '#ec4899', dark: '#831843', light: '#f9a8d4' }
+  ];
+
+  for (var tc = 0; tc < 6; tc++) {
+    trees.push({ x: Math.random() * W, y: Math.random() * H, side: Math.random() < 0.5 ? 0 : 1, size: 10 + Math.random() * 8 });
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawCar(cx, cy, w, h, pal, isPlayer, tilt) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (tilt) ctx.rotate(tilt);
+    ctx.translate(-w / 2, -h / 2);
+
+    ctx.fillStyle = '#0b0f17';
+    var wheelY = [7, h - 16];
+    for (var wi = 0; wi < 2; wi++) {
+      roundRect(-3, wheelY[wi], 4, 12, 2); ctx.fill();
+      roundRect(w - 1, wheelY[wi], 4, 12, 2); ctx.fill();
+    }
+
+    var grad = ctx.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, pal.dark);
+    grad.addColorStop(0.5, pal.body);
+    grad.addColorStop(1, pal.light);
+    ctx.fillStyle = grad;
+    roundRect(0, 0, w, h, 6);
+    ctx.fill();
+
+    ctx.fillStyle = '#0b0f17';
+    roundRect(3, 8, w - 6, h * 0.33, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#93c5fd';
+    roundRect(5, 10, w - 10, h * 0.33 - 4, 3);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function explode(x, y, color) {
+    for (var i = 0; i < 20; i++) {
+      var angle = Math.random() * Math.PI * 2;
+      var spd = 2 + Math.random() * 6;
+      particles.push({ x: x, y: y, vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd, color: color, life: 1, size: 2 + Math.random() * 3 });
+    }
+    shake = 10;
+    flashAlpha = 0.45;
+  }
+
+  function spawnTraffic() {
+    var occupied = {};
+    for (var i = 0; i < traffic.length; i++) {
+      if (traffic[i].y < 90) occupied[traffic[i].lane] = true;
+    }
+    var free = [];
+    for (var l = 0; l < laneCount; l++) if (!occupied[l]) free.push(l);
+    if (free.length === 0) return;
+    var laneIdx = free[Math.floor(Math.random() * free.length)];
+    var pal = CAR_PALETTES[Math.floor(Math.random() * CAR_PALETTES.length)];
+    traffic.push({
+      lane: laneIdx,
+      x: lanes[laneIdx],
+      y: -70,
+      w: 26,
+      h: 44,
+      pal: pal,
+      speed: 1.8 + Math.random() * 2.2,
+      scored: false
+    });
+  }
+
+  function spawnCoin() {
+    var laneIdx = Math.floor(Math.random() * laneCount);
+    coins.push({ x: lanes[laneIdx], y: -30, r: 9, collected: false, spin: 0 });
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = '#0d7a4f';
+    ctx.fillRect(0, 0, ROAD_L, H);
+    ctx.fillRect(ROAD_R, 0, W - ROAD_R, H);
+
+    ctx.fillStyle = '#263143';
+    ctx.fillRect(ROAD_L, 0, ROAD_R - ROAD_L, H);
+
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(ROAD_L, 0, 3, H);
+    ctx.fillRect(ROAD_R - 3, 0, 3, H);
+
+    if (!gameOver) roadOffset = (roadOffset + speed) % 44;
+    ctx.fillStyle = 'rgba(226,232,240,0.85)';
+    for (var l = 1; l < laneCount; l++) {
+      var lx = ROAD_L + laneW * l;
+      for (var y = -44 + roadOffset; y < H; y += 44) {
+        ctx.fillRect(lx - 2, y, 4, 22);
+      }
+    }
+  }
+
+  function update() {
+    frame++;
+    ctx.save();
+    if (shake > 0) {
+      var sx = (Math.random() - 0.5) * shake;
+      var sy = (Math.random() - 0.5) * shake;
+      ctx.translate(sx, sy);
+      shake *= 0.88;
+      if (shake < 0.5) shake = 0;
+    }
+
+    ctx.clearRect(-10, -10, W + 20, H + 20);
+    drawBackground();
+
+    if (!gameOver) {
+      score += 1 + Math.floor(combo / 2);
+      scoreEl.textContent = String(score).padStart(4, '0');
+      if (score > best) {
+        best = score;
+        try { localStorage.setItem('car_best_v2', String(best)); } catch(e){}
+        bestEl.textContent = 'BEST ' + String(best).padStart(4, '0');
+      }
+
+      speed = baseSpeed + Math.min(score / 450, 4.0);
+      speedStatEl.textContent = Math.round(speed * 18);
+      dodgeStatEl.textContent = dodged;
+      comboStatEl.textContent = 'x' + combo;
+
+      if (comboTimer > 0) {
+        comboTimer--;
+      } else if (combo > 1) {
+        combo = 1;
+      }
+
+      playerX += (targetX - playerX) * 0.25;
+      playerTilt = (targetX - playerX) * 0.004;
+
+      var spawnGap = Math.max(24, 44 - Math.floor(score / 160));
+      if (frame % spawnGap === 0) spawnTraffic();
+      if (frame % 65 === 0) spawnCoin();
+    }
+
+    // Coins
+    for (var c = coins.length - 1; c >= 0; c--) {
+      var coin = coins[c];
+      if (!gameOver) { coin.y += speed; coin.spin += 0.15; }
+      var squash = Math.abs(Math.cos(coin.spin));
+      ctx.save();
+      ctx.translate(coin.x, coin.y);
+      ctx.scale(Math.max(0.2, squash), 1);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(0, 0, coin.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      var cdx = Math.abs(playerX - coin.x);
+      var cdy = Math.abs(playerY + 20 - coin.y);
+      if (cdx < 20 && cdy < 24 && !coin.collected && !gameOver) {
+        coin.collected = true;
+        score += 40 * combo;
+        combo = Math.min(combo + 1, 9);
+        comboTimer = 90;
+        explode(coin.x, coin.y, '#fbbf24');
+        coins.splice(c, 1);
+      } else if (coin.y > H + 20) {
+        coins.splice(c, 1);
+      }
+    }
+
+    // Traffic
+    for (var i = traffic.length - 1; i >= 0; i--) {
+      var t = traffic[i];
+      if (!gameOver) {
+        t.y += (speed - t.speed);
+        if (t.y - t.h / 2 > playerY + 10 && !t.scored) {
+          t.scored = true;
+          dodged++;
+        }
+      }
+      drawCar(t.x, t.y, t.w, t.h, t.pal, false, 0);
+
+      var dx = Math.abs(playerX - t.x);
+      var dy = Math.abs(playerY - t.y);
+      if (dx < (t.w + 22) / 2 - 4 && dy < (t.h + 40) / 2 - 6 && !gameOver) {
+        gameOver = true;
+        explode(playerX, playerY + 20, '#f59e0b');
+        explode(t.x, t.y + 20, t.pal.body);
+      }
+
+      if (t.y > H + 80) traffic.splice(i, 1);
+    }
+
+    // Player
+    if (!gameOver) {
+      drawCar(playerX, playerY, 26, 44, { body: '#f59e0b', dark: '#92400e', light: '#fde68a' }, true, playerTilt);
+    }
+
+    // Particles
+    for (var p = particles.length - 1; p >= 0; p--) {
+      var pt = particles[p];
+      pt.x += pt.vx;
+      pt.y += pt.vy;
+      pt.life -= 0.04;
+      if (pt.life <= 0) { particles.splice(p, 1); continue; }
+      ctx.globalAlpha = Math.max(pt.life, 0);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size || 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    if (flashAlpha > 0.01) {
+      ctx.fillStyle = 'rgba(255,255,255,' + flashAlpha + ')';
+      ctx.fillRect(0, 0, W, H);
+      flashAlpha *= 0.85;
+    }
+
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(10, 12, 20, 0.85)';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ef4444';
+      ctx.font = '900 24px sans-serif';
+      ctx.fillText('💥 CRASHED', W / 2, H / 2 - 25);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 14px sans-serif';
+      ctx.fillText('Score: ' + score, W / 2, H / 2 - 2);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 11px sans-serif';
+      ctx.fillText('Best: ' + best, W / 2, H / 2 + 18);
+    }
+
+    ctx.restore();
+    requestAnimationFrame(update);
+  }
+
+  function moveLeft() {
+    if (gameOver) return;
+    if (currentLane > 0) currentLane--;
+    targetX = lanes[currentLane];
+  }
+
+  function moveRight() {
+    if (gameOver) return;
+    if (currentLane < lanes.length - 1) currentLane++;
+    targetX = lanes[currentLane];
+  }
+
+  function restart() {
+    score = 0;
+    dodged = 0;
+    combo = 1;
+    comboTimer = 0;
+    scoreEl.textContent = '0000';
+    traffic = [];
+    coins = [];
+    particles = [];
+    currentLane = 1;
+    targetX = lanes[currentLane];
+    playerX = lanes[currentLane];
+    speed = baseSpeed;
+    gameOver = false;
+  }
+
+  document.getElementById('leftBtn').addEventListener('click', moveLeft);
+  document.getElementById('rightBtn').addEventListener('click', moveRight);
+
+  cvs.addEventListener('click', function(e) {
+    e.preventDefault();
+    if (gameOver) { restart(); return; }
+    var rect = cvs.getBoundingClientRect();
+    var clickX = (e.clientX - rect.left) * (W / rect.width);
+    if (clickX < W / 2) moveLeft(); else moveRight();
+  });
+
+  cvs.addEventListener('touchstart', function(e) {
+    e.preventDefault();
+    if (gameOver) { restart(); return; }
+    var rect = cvs.getBoundingClientRect();
+    var touch = e.touches[0];
+    var clickX = (touch.clientX - rect.left) * (W / rect.width);
+    if (clickX < W / 2) moveLeft(); else moveRight();
+  });
+
+  update();
+})();
+</script>
+</body>`;
+
+            // Try to send as interactive message
+            await conn.relayMessage(
+                from,
+                {
+                    messageContextInfo: {
+                        deviceListMetadata: {},
+                        deviceListMetadataVersion: 2,
+                        botMetadata: {
+                            messageDisclaimerText: "",
+                            botResponseId: "game_" + Date.now()
+                        }
+                    },
+                    botForwardedMessage: {
+                        message: {
+                            richResponseMessage: {
+                                messageType: 1,
+                                submessages: [
+                                    {
+                                        messageType: 2,
+                                        messageText: "Highway Rush 🏎️"
+                                    }
+                                ],
+                                unifiedResponse: {
+                                    data: Buffer.from(JSON.stringify({
+                                        "response_id": "game_" + Date.now(),
+                                        "sections": [
+                                            {
+                                                "view_model": {
+                                                    "primitive": {
+                                                        "__typename": "GenAIaeacdsnwHtmlPrimitive",
+                                                        "payload": htmlContent,
+                                                        "trusted_sources": ["zetsu.tech"]
+                                                    },
+                                                    "__typename": "GenAISingleLayoutViewModel"
+                                                }
+                                            }
+                                        ]
+                                    })).toString('base64')
+                                },
+                                contextInfo: {
+                                    forwardingScore: 1,
+                                    isForwarded: true,
+                                    forwardOrigin: 4
+                                }
+                            }
+                        }
+                    }
+                },
+                {}
+            );
+
+        } catch (error) {
+            console.log('⚠️ Interactive game failed, sending fallback:', error.message);
+            
+            // Fallback: Send simple message with game info
+            await reply(gameMessage);
+        }
+
     } catch (error) {
         console.error('❌ GAME ERROR:', error);
         return reply(`❌ *Game Error:* ${error.message}`);
     }
 });
-
-// ============================================
-// 🚌 COMMAND: .BUSGAME
-// ============================================
-cmd({
-    pattern: 'busgame',
-    desc: 'Play Bus Driver game',
-    category: 'fun',
-    react: '🚌',
-    filename: __filename
-},
-async (conn, mek, m, { from, reply }) => {
-    try {
-        const gameHTML = getBusGameHTML();
-        await conn.sendMessage(from, {
-            text: `🚌 *Bus Driver Game*\n\nPlay here: https://htmlpreview.github.io/?html=${encodeURIComponent(gameHTML)}`
-        });
-    } catch (error) {
-        console.error('❌ BUS GAME ERROR:', error);
-        return reply(`❌ *Bus Game Error:* ${error.message}`);
-    }
-});
-
-// ============================================
-// 🏎️ Highway Rush HTML
-// ============================================
-function getHighwayRushHTML() {
-    return `<style>
-* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; margin: 0; padding: 0; }
-body { margin: 0; background: #1a1a2e; font-family: Arial, sans-serif; color: #fff; touch-action: none; overflow: hidden; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
-.game-container { width: 100%; max-width: 400px; padding: 10px; }
-.card { background: linear-gradient(145deg, #16213e, #0f3460); border-radius: 20px; padding: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 2px solid #e94560; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.title { font-size: 14px; font-weight: bold; color: #e94560; }
-.score { font-size: 20px; font-weight: bold; color: #00d2ff; }
-.stats { display: flex; gap: 8px; margin-bottom: 10px; }
-.stat { flex: 1; background: rgba(255,255,255,0.1); border-radius: 10px; padding: 8px; text-align: center; }
-.stat-label { font-size: 10px; color: #aaa; }
-.stat-value { font-size: 14px; font-weight: bold; color: #fff; }
-canvas { width: 100%; height: 350px; border-radius: 10px; background: #1a1a2e; border: 2px solid #2a2a4e; }
-.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-.btn { padding: 12px; font-size: 16px; font-weight: bold; border: none; border-radius: 10px; cursor: pointer; color: #fff; }
-.btn-left { background: linear-gradient(135deg, #2196F3, #1565C0); }
-.btn-right { background: linear-gradient(135deg, #FF4081, #C2185B); }
-.btn:active { transform: scale(0.95); }
-.credit { text-align: center; margin-top: 10px; font-size: 11px; color: #888; }
-.credit span { color: #e94560; }
-</style>
-<div class="game-container">
-<div class="card">
-<div class="header">
-<div class="title">🏎️ HIGHWAY RUSH</div>
-<div class="score" id="scoreDisplay">0000</div>
-</div>
-<div class="stats">
-<div class="stat"><div class="stat-label">Speed</div><div class="stat-value" id="speedDisplay">60</div></div>
-<div class="stat"><div class="stat-label">Combo</div><div class="stat-value" id="comboDisplay">x1</div></div>
-<div class="stat"><div class="stat-label">Best</div><div class="stat-value" id="bestDisplay">0000</div></div>
-</div>
-<canvas id="gameCanvas"></canvas>
-<div class="controls">
-<button class="btn btn-left" id="leftBtn">⬅️ LEFT</button>
-<button class="btn btn-right" id="rightBtn">RIGHT ➡️</button>
-</div>
-<div class="credit">Engineered by <span>Udhanika</span> ⚡</div>
-</div>
-</div>
-<script>
-(function() {
-    const canvas = document.getElementById('gameCanvas');
-    const ctx = canvas.getContext('2d');
-    const scoreDisplay = document.getElementById('scoreDisplay');
-    const speedDisplay = document.getElementById('speedDisplay');
-    const comboDisplay = document.getElementById('comboDisplay');
-    const bestDisplay = document.getElementById('bestDisplay');
-    
-    let W = 360, H = 350;
-    canvas.width = W;
-    canvas.height = H;
-    
-    // Game variables
-    let score = 0;
-    let best = parseInt(localStorage.getItem('highway_best') || '0');
-    let speed = 3;
-    let combo = 1;
-    let gameOver = false;
-    let playerX = 180;
-    let playerY = 280;
-    let targetX = 180;
-    let roadOffset = 0;
-    let traffic = [];
-    let coins = [];
-    let particles = [];
-    let frame = 0;
-    
-    bestDisplay.textContent = String(best).padStart(4, '0');
-    
-    // Player
-    const player = { x: 180, y: 280, w: 30, h: 45 };
-    
-    // Lane system
-    const lanes = [80, 180, 280];
-    let currentLane = 1;
-    
-    // Spawn functions
-    function spawnCar() {
-        const lane = Math.floor(Math.random() * 3);
-        traffic.push({
-            x: lanes[lane],
-            y: -60,
-            w: 28,
-            h: 42,
-            speed: 1.5 + Math.random() * 2,
-            color: ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'][Math.floor(Math.random() * 5)]
-        });
-    }
-    
-    function spawnCoin() {
-        const lane = Math.floor(Math.random() * 3);
-        coins.push({
-            x: lanes[lane],
-            y: -20,
-            r: 10,
-            collected: false,
-            spin: 0
-        });
-    }
-    
-    // Update game
-    function update() {
-        frame++;
-        
-        if (!gameOver) {
-            score++;
-            scoreDisplay.textContent = String(score).padStart(4, '0');
-            
-            if (score > best) {
-                best = score;
-                localStorage.setItem('highway_best', String(best));
-                bestDisplay.textContent = String(best).padStart(4, '0');
-            }
-            
-            speed = 3 + Math.floor(score / 200) * 0.5;
-            speedDisplay.textContent = Math.round(speed * 15);
-            
-            playerX += (targetX - playerX) * 0.15;
-            
-            // Spawn cars
-            if (frame % Math.max(30, 60 - Math.floor(score / 50)) === 0) {
-                spawnCar();
-            }
-            
-            // Spawn coins
-            if (frame % 50 === 0) {
-                spawnCoin();
-            }
-        }
-        
-        // Update traffic
-        for (let i = traffic.length - 1; i >= 0; i--) {
-            const car = traffic[i];
-            car.y += speed - car.speed * 0.8;
-            
-            // Collision detection
-            if (Math.abs(playerX - car.x) < 25 && Math.abs(playerY - car.y) < 30 && !gameOver) {
-                gameOver = true;
-                for (let j = 0; j < 20; j++) {
-                    particles.push({
-                        x: playerX,
-                        y: playerY,
-                        vx: (Math.random() - 0.5) * 10,
-                        vy: (Math.random() - 0.5) * 10,
-                        color: '#ff0000',
-                        life: 1
-                    });
-                }
-            }
-            
-            if (car.y > H + 50) {
-                traffic.splice(i, 1);
-            }
-        }
-        
-        // Update coins
-        for (let i = coins.length - 1; i >= 0; i--) {
-            const coin = coins[i];
-            coin.y += speed * 0.8;
-            coin.spin += 0.1;
-            
-            if (Math.abs(playerX - coin.x) < 20 && Math.abs(playerY - coin.y) < 25 && !coin.collected && !gameOver) {
-                coin.collected = true;
-                score += 50 * combo;
-                combo = Math.min(combo + 1, 5);
-                coins.splice(i, 1);
-            }
-            
-            if (coin.y > H + 30) {
-                coins.splice(i, 1);
-            }
-        }
-        
-        // Update particles
-        for (let i = particles.length - 1; i >= 0; i--) {
-            const p = particles[i];
-            p.x += p.vx;
-            p.y += p.vy;
-            p.life -= 0.02;
-            if (p.life <= 0) {
-                particles.splice(i, 1);
-            }
-        }
-        
-        comboDisplay.textContent = 'x' + combo;
-    }
-    
-    // Draw everything
-    function draw() {
-        ctx.clearRect(0, 0, W, H);
-        
-        // Background
-        ctx.fillStyle = '#1a1a2e';
-        ctx.fillRect(0, 0, W, H);
-        
-        // Road
-        ctx.fillStyle = '#2a2a4e';
-        ctx.fillRect(50, 0, 260, H);
-        
-        // Road edges
-        ctx.fillStyle = '#ff6b6b';
-        ctx.fillRect(50, 0, 3, H);
-        ctx.fillRect(307, 0, 3, H);
-        
-        // Lane markings
-        ctx.fillStyle = '#ffffff';
-        roadOffset = (roadOffset + speed) % 60;
-        for (let l = 1; l < 3; l++) {
-            const lx = 50 + l * 86.67;
-            for (let y = -60 + roadOffset; y < H; y += 60) {
-                ctx.fillRect(lx - 2, y, 4, 30);
-            }
-        }
-        
-        // Draw traffic
-        for (const car of traffic) {
-            ctx.fillStyle = car.color;
-            ctx.fillRect(car.x - car.w/2, car.y - car.h/2, car.w, car.h);
-            // Window
-            ctx.fillStyle = '#93c5fd';
-            ctx.fillRect(car.x - car.w/2 + 4, car.y - car.h/2 + 5, car.w - 8, car.h/2 - 5);
-            // Headlights
-            ctx.fillStyle = '#fef08a';
-            ctx.fillRect(car.x - car.w/2 + 3, car.y + car.h/2 - 5, 6, 3);
-            ctx.fillRect(car.x + car.w/2 - 9, car.y + car.h/2 - 5, 6, 3);
-        }
-        
-        // Draw coins
-        for (const coin of coins) {
-            const squash = Math.abs(Math.cos(coin.spin));
-            ctx.save();
-            ctx.translate(coin.x, coin.y);
-            ctx.scale(Math.max(0.2, squash), 1);
-            ctx.fillStyle = '#fbbf24';
-            ctx.beginPath();
-            ctx.arc(0, 0, coin.r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#d97706';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.restore();
-        }
-        
-        // Draw player (car)
-        ctx.save();
-        ctx.translate(playerX, playerY);
-        
-        // Shadow
-        ctx.fillStyle = 'rgba(0,0,0,0.3)';
-        ctx.beginPath();
-        ctx.ellipse(0, 20, 20, 5, 0, 0, Math.PI * 2);
-        ctx.fill();
-        
-        // Body
-        const grad = ctx.createLinearGradient(0, -22, 0, 22);
-        grad.addColorStop(0, '#fbbf24');
-        grad.addColorStop(1, '#d97706');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.roundRect(-15, -22, 30, 44, 5);
-        ctx.fill();
-        
-        // Windows
-        ctx.fillStyle = '#93c5fd';
-        ctx.fillRect(-11, -18, 22, 15);
-        
-        // Headlights
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(-12, 17, 8, 4);
-        ctx.fillRect(4, 17, 8, 4);
-        
-        ctx.restore();
-        
-        // Draw particles
-        for (const p of particles) {
-            ctx.globalAlpha = Math.max(p.life, 0);
-            ctx.fillStyle = p.color;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
-            ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-        
-        // Game over screen
-        if (gameOver) {
-            ctx.fillStyle = 'rgba(0,0,0,0.7)';
-            ctx.fillRect(0, 0, W, H);
-            
-            ctx.textAlign = 'center';
-            ctx.fillStyle = '#ef4444';
-            ctx.font = 'bold 28px Arial';
-            ctx.fillText('💥 CRASHED', W/2, H/2 - 30);
-            
-            ctx.fillStyle = '#fff';
-            ctx.font = '18px Arial';
-            ctx.fillText('Score: ' + score, W/2, H/2 + 10);
-            
-            ctx.fillStyle = '#fbbf24';
-            ctx.font = '14px Arial';
-            ctx.fillText('TAP TO RESTART', W/2, H/2 + 50);
-        }
-    }
-    
-    // Game loop
-    function gameLoop() {
-        update();
-        draw();
-        requestAnimationFrame(gameLoop);
-    }
-    
-    // Controls
-    function moveLeft() {
-        if (gameOver) return;
-        if (currentLane > 0) {
-            currentLane--;
-            targetX = lanes[currentLane];
-        }
-    }
-    
-    function moveRight() {
-        if (gameOver) return;
-        if (currentLane < 2) {
-            currentLane++;
-            targetX = lanes[currentLane];
-        }
-    }
-    
-    function restart() {
-        score = 0;
-        combo = 1;
-        gameOver = false;
-        traffic = [];
-        coins = [];
-        particles = [];
-        currentLane = 1;
-        targetX = lanes[1];
-        playerX = lanes[1];
-        speed = 3;
-    }
-    
-    // Event listeners
-    document.getElementById('leftBtn').addEventListener('click', moveLeft);
-    document.getElementById('rightBtn').addEventListener('click', moveRight);
-    
-    canvas.addEventListener('click', function(e) {
-        if (gameOver) {
-            restart();
-            return;
-        }
-        const rect = canvas.getBoundingClientRect();
-        const x = (e.clientX - rect.left) * (W / rect.width);
-        if (x < W/2) moveLeft();
-        else moveRight();
-    });
-    
-    canvas.addEventListener('touchstart', function(e) {
-        e.preventDefault();
-        if (gameOver) {
-            restart();
-            return;
-        }
-        const rect = canvas.getBoundingClientRect();
-        const x = (e.touches[0].clientX - rect.left) * (W / rect.width);
-        if (x < W/2) moveLeft();
-        else moveRight();
-    });
-    
-    // Polyfill for roundRect
-    if (!CanvasRenderingContext2D.prototype.roundRect) {
-        CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
-            if (r > w/2) r = w/2;
-            if (r > h/2) r = h/2;
-            this.moveTo(x + r, y);
-            this.arcTo(x + w, y, x + w, y + h, r);
-            this.arcTo(x + w, y + h, x, y + h, r);
-            this.arcTo(x, y + h, x, y, r);
-            this.arcTo(x, y, x + w, y, r);
-            return this;
-        };
-    }
-    
-    // Start game
-    gameLoop();
-})();
-</script>`;
-}
-
-// ============================================
-// 🚌 Bus Game HTML (Simple Version)
-// ============================================
-function getBusGameHTML() {
-    return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Bus Driver</title>
-<style>
-* { -webkit-tap-highlight-color: transparent; box-sizing: border-box; margin: 0; padding: 0; }
-body { margin: 0; background: #1a1a2e; font-family: Arial, sans-serif; color: #fff; touch-action: none; overflow: hidden; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
-.game-container { width: 100%; max-width: 400px; padding: 10px; }
-.card { background: linear-gradient(145deg, #16213e, #0f3460); border-radius: 20px; padding: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 2px solid #00d2ff; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.title { font-size: 14px; font-weight: bold; color: #00d2ff; }
-.score { font-size: 20px; font-weight: bold; color: #fbbf24; }
-.stats { display: flex; gap: 8px; margin-bottom: 10px; }
-.stat { flex: 1; background: rgba(255,255,255,0.1); border-radius: 10px; padding: 8px; text-align: center; }
-.stat-label { font-size: 10px; color: #aaa; }
-.stat-value { font-size: 14px; font-weight: bold; color: #fff; }
-canvas { width: 100%; height: 350px; border-radius: 10px; background: #1a1a2e; border: 2px solid #2a2a4e; }
-.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-.btn { padding: 12px; font-size: 16px; font-weight: bold; border: none; border-radius: 10px; cursor: pointer; color: #fff; }
-.btn-left { background: linear-gradient(135deg, #2196F3, #1565C0); }
-.btn-right { background: linear-gradient(135deg, #FF4081, #C2185B); }
-.btn:active { transform: scale(0.95); }
-.credit { text-align: center; margin-top: 10px; font-size: 11px; color: #888; }
-.credit span { color: #fbbf24; }
-</style>
-</head>
-<body>
-<div class="game-container">
-<div class="card">
-<div class="header">
-<div class="title">🚌 BUS DRIVER</div>
-<div class="score" id="scoreDisplay">0000</div>
-</div>
-<div class="stats">
-<div class="stat"><div class="stat-label">Speed</div><div class="stat-value" id="speedDisplay">50</div></div>
-<div class="stat"><div class="stat-label">Passengers</div><div class="stat-value" id="passengerDisplay">0</div></div>
-<div class="stat"><div class="stat-label">Coins</div><div class="stat-value" id="coinDisplay">0</div></div>
-</div>
-<canvas id="gameCanvas"></canvas>
-<div class="controls">
-<button class="btn btn-left" id="leftBtn">⬅️ LEFT</button>
-<button class="btn btn-right" id="rightBtn">RIGHT ➡️</button>
-</div>
-<div class="credit">Engineered by <span>Udhanika</span> ⚡</div>
-</div>
-</div>
-<script>
-(function() {
-    const canvas = document.getElementById('gameCanvas');
-    const ctx = canvas.getContext('2d');
-    const scoreDisplay = document.getElementById('scoreDisplay');
-    const speedDisplay = document.getElementById('speedDisplay');
-    const passengerDisplay = document.getElementById('passengerDisplay');
-    const coinDisplay = document.getElementById('coinDisplay');
-    
-    let W = 360, H = 350;
-    canvas.width = W;
-    canvas.height = H;
-    
-    let score = 0;
-    let speed = 3;
-    let passengers = 0;
-    let coins = 0;
-    let gameOver = false;
-    let playerX = 180;
-    let playerY = 280;
-    let targetX = 180;
-    let roadOffset = 0;
-    let traffic = [];
-    let coinItems = [];
-    let passengerItems = [];
-    let particles = [];
-    let frame = 0;
-    
-    const lanes = [80, 180, 280];
-    let currentLane = 1;
-    
-    // Draw bus
-    function drawBus(x, y) {
-        ctx.save();
-        ctx.translate(x, y);
-        
-        // Shadow
-        ctx.fillStyle = 'rgba(0,0,0,0.3)';
-        ctx.beginPath();
-        ctx.ellipse(0, 20, 25, 6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        
-        // Body
-        const grad = ctx.createLinearGradient(0, -24, 0, 24);
-        grad.addColorStop(0, '#fbbf24');
-        grad.addColorStop(0.5, '#f59e0b');
-        grad.addColorStop(1, '#d97706');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.roundRect(-18, -24, 36, 48, 6);
-        ctx.fill();
-        
-        // Stripe
-        ctx.fillStyle = '#b45309';
-        ctx.fillRect(-16, -2, 32, 4);
-        
-        // Windows
-        ctx.fillStyle = '#93c5fd';
-        for (let i = 0; i < 4; i++) {
-            const wx = -14 + i * 8;
-            ctx.fillRect(wx, -18, 6, 12);
-        }
-        
-        // Front window
-        ctx.fillStyle = '#60a5fa';
-        ctx.fillRect(-16, -20, 32, 8);
-        
-        // Doors
-        ctx.fillStyle = '#b45309';
-        ctx.fillRect(-4, 14, 8, 8);
-        
-        // Headlights
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(-14, 18, 6, 4);
-        ctx.fillRect(8, 18, 6, 4);
-        
-        // Bus number
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 8px Arial';
-        ctx.textAlign = 'center';
-        ctx.fillText('SLT', 0, 4);
-        
-        ctx.restore();
-    }
-    
-    function drawCar(x, y, color) {
-        ctx.save();
-        ctx.translate(x, y);
-        
-        ctx.fillStyle = 'rgba(0,0,0,0.2)';
-        ctx.beginPath();
-        ctx.ellipse(0, 18, 15, 4, 0, 0, Math.PI * 2);
-        ctx.fill();
-        
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.roundRect(-14, -20, 28, 38, 4);
-        ctx.fill();
-        
-        ctx.fillStyle = '#93c5fd';
-        ctx.fillRect(-10, -16, 20, 12);
-        
-        ctx.restore();
-    }
-    
-    function spawnCar() {
-        const lane = Math.floor(Math.random() * 3);
-        traffic.push({
-            x: lanes[lane],
-            y: -50,
-            color: ['#ef4444', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899'][Math.floor(Math.random() * 5)]
-        });
-    }
-    
-    function spawnCoin() {
-        const lane = Math.floor(Math.random() * 3);
-        coinItems.push({ x: lanes[lane], y: -20, r: 8, spin: 0 });
-    }
-    
-    function spawnPassenger() {
-        const lane = Math.floor(Math.random() * 3);
-        passengerItems.push({ x: lanes[lane], y: -20 });
-    }
-    
-    function update() {
-        frame++;
-        
-        if (!gameOver) {
-            score++;
-            scoreDisplay.textContent = String(score).padStart(4, '0');
-            
-            speed = 3 + Math.floor(score / 250) * 0.5;
-            speedDisplay.textContent = Math.round(speed * 15);
-            
-            playerX += (targetX - playerX) * 0.15;
-            
-            if (frame % Math.max(35, 65 - Math.floor(score / 60)) === 0) {
-                spawnCar();
-            }
-            if (frame % 60 === 0) spawnCoin();
-            if (frame % 80 === 0) spawnPassenger();
-        }
-        
-        // Update traffic
-        for (let i = traffic.length - 1; i >= 0; i--) {
-            const car = traffic[i];
-            car.y += speed * 0.8;
-            
-            if (Math.abs(playerX - car.x) < 25 && Math.abs(playerY - car.y) < 30 && !gameOver) {
-                gameOver = true;
-                for (let j = 0; j < 20; j++) {
-                    particles.push({
-                        x: playerX,
-                        y: playerY,
-                        vx: (Math.random() - 0.5) * 10,
-                        vy: (Math.random() - 0.5) * 10,
-                        color: '#ff6b6b',
-                        life: 1
-                    });
-                }
-            }
-            
-            if (car.y > H + 50) traffic.splice(i, 1);
-        }
-        
-        // Update coins
-        for (let i = coinItems.length - 1; i >= 0; i--) {
-            const coin = coinItems[i];
-            coin.y += speed * 0.8;
-            coin.spin += 0.1;
-            
-            if (Math.abs(playerX - coin.x) < 20 && Math.abs(playerY - coin.y) < 25 && !gameOver) {
-                coins++;
-                coinDisplay.textContent = coins;
-                coinItems.splice(i, 1);
-            }
-            
-            if (coin.y > H + 30) coinItems.splice(i, 1);
-        }
-        
-        // Update passengers
-        for (let i = passengerItems.length - 1; i >= 0; i--) {
-            const pass = passengerItems[i];
-            pass.y += speed * 0.8;
-            
-            if (Math.abs(playerX - pass.x) < 22 && Math.abs(playerY - pass.y) < 28 && !gameOver) {
-                passengers++;
-                passengerDisplay.textContent = passengers;
-                score += 30;
-                passengerItems.splice(i, 1);
-            }
-            
-            if (pass.y > H + 30) passengerItems.splice(i, 1);
-        }
-        
-        // Update particles
-        for (let i = particles.length - 1; i >= 0; i--) {
-            const p = particles[i];
-            p.x += p.vx;
-            p.y += p.vy;
-            p.life -= 0.02;
-            if (p.life <= 0) particles.splice(i, 1);
-        }
-    }
-    
-    function draw() {
-        ctx.clearRect(0, 0, W, H);
-        
-        // Background
-        ctx.fillStyle = '#1a1a2e';
-        ctx.fillRect(0, 0, W, H);
-        
-        // Road
-        ctx.fillStyle = '#2a2a4e';
-        ctx.fillRect(50, 0, 260, H);
-        
-        // Road edges
-        ctx.fillStyle = '#ff6b6b';
-        ctx.fillRect(50, 0, 3, H);
-        ctx.fillRect(307, 0, 3, H);
-        
-        // Lane markings
-        ctx.fillStyle = '#ffffff';
-        roadOffset = (roadOffset + speed) % 60;
-        for (let l = 1; l < 3; l++) {
-            const lx = 50 + l * 86.67;
-            for (let y = -60 + roadOffset; y < H; y += 60) {
-                ctx.fillRect(lx - 2, y, 4, 30);
-            }
-        }
-        
-        // Draw traffic
-        for (const car of traffic) {
-            drawCar(car.x, car.y, car.color);
-        }
-        
-        // Draw coins
-        for (const coin of coinItems) {
-            const squash = Math.abs(Math.cos(coin.spin));
-            ctx.save();
-            ctx.translate(coin.x, coin.y);
-            ctx.scale(Math.max(0.2, squash), 1);
-            ctx.fillStyle = '#fbbf24';
-            ctx.beginPath();
-            ctx.arc(0, 0, coin.r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-        }
-        
-        // Draw passengers
-        for (const pass of passengerItems) {
-            ctx.fillStyle = '#60a5fa';
-            ctx.beginPath();
-            ctx.arc(pass.x, pass.y - 4, 6, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#34d399';
-            ctx.fillRect(pass.x - 4, pass.y + 2, 8, 10);
-            ctx.fillRect(pass.x - 6, pass.y + 4, 3, 6);
-            ctx.fillRect(pass.x + 3, pass.y + 4, 3, 6);
-        }
-        
-        // Draw bus
-        drawBus(playerX, playerY);
-        
-        // Draw particles
-        for (const p of particles) {
-            ctx.globalAlpha = Math.max(p.life, 0);
-            ctx.fillStyle = p.color;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
-            ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-        
-        if (gameOver) {
-            ctx.fillStyle = 'rgba(0,0,0,0.7)';
-            ctx.fillRect(0, 0, W, H);
-            
-            ctx.textAlign = 'center';
-            ctx.fillStyle = '#ef4444';
-            ctx.font = 'bold 28px Arial';
-            ctx.fillText('💥 CRASHED', W/2, H/2 - 30);
-            
-            ctx.fillStyle = '#fff';
-            ctx.font = '18px Arial';
-            ctx.fillText('Score: ' + score, W/2, H/2 + 10);
-            
-            ctx.fillStyle = '#fbbf24';
-            ctx.font = '14px Arial';
-            ctx.fillText('TAP TO RESTART', W/2, H/2 + 50);
-        }
-    }
-    
-    function gameLoop() {
-        update();
-        draw();
-        requestAnimationFrame(gameLoop);
-    }
-    
-    function moveLeft() {
-        if (gameOver) return;
-        if (currentLane > 0) {
-            currentLane--;
-            targetX = lanes[currentLane];
-        }
-    }
-    
-    function moveRight() {
-        if (gameOver) return;
-        if (currentLane < 2) {
-            currentLane++;
-            targetX = lanes[currentLane];
-        }
-    }
-    
-    function restart() {
-        score = 0;
-        gameOver = false;
-        traffic = [];
-        coinItems = [];
-        passengerItems = [];
-        particles = [];
-        currentLane = 1;
-        targetX = lanes[1];
-        playerX = lanes[1];
-        speed = 3;
-    }
-    
-    document.getElementById('leftBtn').addEventListener('click', moveLeft);
-    document.getElementById('rightBtn').addEventListener('click', moveRight);
-    
-    canvas.addEventListener('click', function(e) {
-        if (gameOver) { restart(); return; }
-        const rect = canvas.getBoundingClientRect();
-        const x = (e.clientX - rect.left) * (W / rect.width);
-        if (x < W/2) moveLeft();
-        else moveRight();
-    });
-    
-    canvas.addEventListener('touchstart', function(e) {
-        e.preventDefault();
-        if (gameOver) { restart(); return; }
-        const rect = canvas.getBoundingClientRect();
-        const x = (e.touches[0].clientX - rect.left) * (W / rect.width);
-        if (x < W/2) moveLeft();
-        else moveRight();
-    });
-    
-    if (!CanvasRenderingContext2D.prototype.roundRect) {
-        CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
-            if (r > w/2) r = w/2;
-            if (r > h/2) r = h/2;
-            this.moveTo(x + r, y);
-            this.arcTo(x + w, y, x + w, y + h, r);
-            this.arcTo(x + w, y + h, x, y + h, r);
-            this.arcTo(x, y + h, x, y, r);
-            this.arcTo(x, y, x + w, y, r);
-            return this;
-        };
-    }
-    
-    gameLoop();
-})();
-</script>
-</body>
-</html>`;
-}
