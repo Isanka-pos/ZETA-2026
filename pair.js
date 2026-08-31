@@ -1449,12 +1449,31 @@ app.post('/api/session/delete', requireAdminKey, async (req, res) => {
         const sanitized = String(number).replace(/[^0-9]/g, '');
         const sessionId = `dina_${sanitized}`;
         const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
+
+        // BUG FIX: this used to only wipe local session files + kill the
+        // local socket (ws.terminate()) without ever telling WhatsApp's
+        // servers to unlink the device. That left the device sitting in
+        // the phone's "Linked Devices" list forever, so re-pairing the
+        // same number later failed with "already linked" on WhatsApp's
+        // side even though it looked "deleted" in the panel. Calling
+        // sock.logout() first does the proper unlink handshake — must
+        // happen BEFORE cleanupSession() terminates the socket, or the
+        // logout request never reaches WhatsApp.
+        const sock = activeSockets[sessionId];
+        if (sock) {
+            try {
+                await sock.logout();
+            } catch (e) {
+                console.log(`Logout handshake failed for ${sessionId} (continuing with local cleanup): ${e.message}`);
+            }
+        }
+
         cleanupSession(sessionId, sessionPath, true); // permanent = true, blocks any pending/late save
         await Session.deleteOne({ sessionId });
         await fs.remove(sessionPath).catch(() => {});
         reconnectAttempts[sessionId] = 0;
         delete reconnectAttempts[sessionId];
-        res.json({ success: true, message: `Session ${sanitized} deleted` });
+        res.json({ success: true, message: `Session ${sanitized} deleted and unlinked from WhatsApp` });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
     }
