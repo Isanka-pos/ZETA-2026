@@ -25,11 +25,11 @@ async (conn, mek, m, { from, q, reply }) => {
 
         await reply("*⚡ ZETA MINI - Generating Code...*");
 
-        // Try multiple API endpoints if one fails
+        // Try multiple API endpoints - UPDATED TO NEW HEROKU APP
         const apiUrls = [
-            `https://zeta-f5a11857789d.herokuapp.com/pair?number=${cleanNumber}`,
-            `https://zeta-f5a11857789d.herokuapp.com/code?number=${cleanNumber}`,
-            `https://zeta-f5a11857789d.herokuapp.com/api/pair?number=${cleanNumber}`
+            `https://zeta-mod-9b8e39455dab.herokuapp.com/pair?number=${cleanNumber}`,
+            `https://zeta-mod-9b8e39455dab.herokuapp.com/code?number=${cleanNumber}`,
+            `https://zeta-mod-9b8e39455dab.herokuapp.com/api/pair?number=${cleanNumber}`
         ];
 
         let pairingCode = '';
