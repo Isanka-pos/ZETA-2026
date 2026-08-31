@@ -5,7 +5,7 @@ cmd({
     pattern: "university",
     alias: ["uni", "college", "usuni", "unidetails", "ud", "uniview"],
     desc: "Search and view US university details",
-    category: "education",
+    category: "fun",
     react: "🎓",
     filename: __filename
 },
