@@ -5,7 +5,7 @@ cmd({
     pattern: "db",
     alias: ["dragonball", "dbz"],
     desc: "Search Dragon Ball characters and planets",
-    category: "anime",
+    category: "fun",
     react: "🐉",
     filename: __filename
 },
