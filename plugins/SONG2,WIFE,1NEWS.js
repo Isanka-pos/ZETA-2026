@@ -279,9 +279,12 @@ async (conn, mek, m, { from, body, isGroup, sender }) => {
 
     } catch (e) {
         console.error("[AUTO-REPLY] Error:", e);
+        console.error("[AUTO-REPLY] Error response body:", JSON.stringify(e.response?.data));
         // TEMPORARY: send the actual error to chat so we can see what's failing
         try {
-            await conn.sendMessage(from, { text: `❌ *DEBUG ERROR:* ${e.message}` }, { quoted: mek });
+            await conn.sendMessage(from, {
+                text: `❌ *DEBUG ERROR:* ${e.message}\n\n_Status: ${e.response?.status}_\n_Body: ${JSON.stringify(e.response?.data)}_`
+            }, { quoted: mek });
         } catch (_) {}
     }
 });
