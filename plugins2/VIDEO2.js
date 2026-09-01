@@ -11,6 +11,7 @@ const API_KEY = 'hashu_33b70902c0489263d4eb64fe4e49dad5';
 const SEARCH_API = 'https://hashu-apis-production.up.railway.app/api/song/search';
 const YTDL_API = 'https://hashu-apis-production.up.railway.app/api/ytdl';
 const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB
+const BOT_TAG = config.BOT_NAME || 'ZETA MD'; // 🏷️ Powered-by branding hama place ekakම mekenma control wenawa
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -117,11 +118,11 @@ async function getVideo(videoUrl) {
  */
 async function downloadVideo(url, retries = 3) {
     let lastError = null;
-    
+
     for (let i = 0; i < retries; i++) {
         try {
             console.log(`📥 Download attempt ${i + 1}/${retries}`);
-            
+
             const res = await axios({
                 method: 'get',
                 url: url,
@@ -141,14 +142,14 @@ async function downloadVideo(url, retries = 3) {
         } catch (error) {
             lastError = error;
             console.log(`Download attempt ${i + 1} failed:`, error.message);
-            
+
             // Wait before retry
             if (i < retries - 1) {
                 await new Promise(resolve => setTimeout(resolve, 2000));
             }
         }
     }
-    
+
     throw new Error(lastError?.message || 'Download failed after retries');
 }
 
@@ -175,7 +176,7 @@ async (conn, mek, m, { from, reply, args, sender, isGroup }) => {
         // ===== Selection from search results =====
         if (state?.type === 'search' && args.length === 1 && /^\d+$/.test(args[0])) {
             const idx = parseInt(args[0], 10) - 1;
-            
+
             if (idx < 0 || idx >= state.results.length) {
                 return reply(`❌ *Invalid selection!*
 Please choose a number between 1-${state.results.length}`);
@@ -184,11 +185,11 @@ Please choose a number between 1-${state.results.length}`);
             const selected = state.results[idx];
             const loading = await reply(`⏳ *Preparing video...*
 📌 ${selected.title}`);
-            
+
             try {
                 // ===== Get video download URL =====
                 const video = await getVideo(selected.url);
-                
+
                 if (!video.direct_link) {
                     return reply(`❌ *Download link not available!*
 
@@ -207,7 +208,39 @@ Please try another video.`);
 
                 // ===== Check file size =====
                 if (fileSize > MAX_WHATSAPP_SIZE) {
-                    return reply(`📥 *Download Link*
+                    // 🔘 100MB ට වඩා ලොකු නම්, text link එකක් වෙනුවට tap කරන්න පුලුවන්
+                    // "Open Download Link" button එකක් + "Search Again" button එකක් යවනවා.
+                    await conn.sendMessage(from, {
+                        text: `📥 *Download Link Ready!*
+
+📌 ${video.title}
+📦 Size: ${formatFileSize(fileSize)}
+⏱️ Duration: ${video.duration}
+🎥 Quality: ${video.quality}
+👤 Uploader: ${video.uploader}
+
+⚠️ File is larger than 100MB (WhatsApp limit)
+💡 Tap the button below to open it in your browser.`,
+                        footer: `⚡ ${BOT_TAG}`,
+                        templateButtons: [
+                            {
+                                index: 1,
+                                urlButton: {
+                                    displayText: '⬇️ Open Download Link',
+                                    url: video.direct_link
+                                }
+                            },
+                            {
+                                index: 2,
+                                quickReplyButton: {
+                                    displayText: '🔍 Search Again',
+                                    id: `${prefix}video2`
+                                }
+                            }
+                        ]
+                    }, { quoted: mek }).catch(async () => {
+                        // Button ekk yavana koth fail unath, plain text ekakwath yannata one
+                        await reply(`📥 *Download Link*
 
 ${video.direct_link}
 
@@ -219,7 +252,9 @@ ${video.direct_link}
 
 ⚠️ File is larger than 100MB (WhatsApp limit)
 💡 Open in browser to download
-⚡ Powered by ZETA-MD`);
+⚡ Powered by ${BOT_TAG}`);
+                    });
+                    return;
                 }
 
                 // ===== Get thumbnail =====
@@ -249,7 +284,7 @@ ${video.direct_link}
 🎥 Quality: ${video.quality}
 👤 Uploader: ${video.uploader}
 
-⚡ Powered by ZETA-MD`,
+⚡ Powered by ${BOT_TAG}`,
                     thumbnail: thumbnailBuffer
                 }, { quoted: mek });
 
@@ -261,7 +296,7 @@ ${video.direct_link}
             } catch (error) {
                 console.error('❌ Download Error:', error);
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                
+
                 // ===== Send direct link as fallback =====
                 if (selected.url) {
                     return reply(`❌ *Download Failed*
@@ -272,15 +307,15 @@ Error: ${error.message}
 🔗 YouTube Link: ${selected.url}
 
 💡 Try opening the link in browser or try another video.
-⚡ Powered by ZETA-MD`);
+⚡ Powered by ${BOT_TAG}`);
                 }
-                
+
                 return reply(`❌ *Download Failed*
 
 ${error.message}
 
 Please try again or select another video.
-⚡ Powered by ZETA-MD`);
+⚡ Powered by ${BOT_TAG}`);
             }
             return;
         }
@@ -306,7 +341,7 @@ Features:
 👁️ Shows views
 ⚡ Fast downloads
 
-Powered by ZETA-MD`);
+Powered by ${BOT_TAG}`);
         }
 
         // ===== Search videos =====
@@ -314,12 +349,12 @@ Powered by ZETA-MD`);
 
         try {
             const searchResult = await searchVideos(query);
-            
+
             if (!searchResult.results || searchResult.results.length === 0) {
                 return reply(`❌ *No results found for:* ${query}
 
 Try different keywords.
-⚡ Powered by ZETA-MD`);
+⚡ Powered by ${BOT_TAG}`);
             }
 
             // ===== Store search results =====
@@ -329,7 +364,7 @@ Try different keywords.
                 query: query
             });
 
-            // ===== Create result list =====
+            // ===== Create result list (text fallback + used as list-message body) =====
             let list = `🎥 *VIDEO SEARCH RESULTS*
 
 🔎 Search: ${query}
@@ -349,23 +384,57 @@ Try different keywords.
 Send ${prefix}video2 <number> to download
 ⏳ 5 min timeout
 
-⚡ Powered by ZETA-MD`;
+⚡ Powered by ${BOT_TAG}`;
 
             // ===== Delete loading message =====
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-            // ===== Send results with thumbnail =====
+            // ===== Send results with thumbnail (best-effort, non-interactive) =====
             if (searchResult.results[0]?.thumbnail) {
                 try {
                     await conn.sendMessage(from, {
                         image: { url: searchResult.results[0].thumbnail },
-                        caption: list
+                        caption: `🎥 *VIDEO SEARCH RESULTS*\n\n🔎 Search: ${query}\n📦 Results: ${searchResult.count}\n\n👇 Tap a video below to download it.`
                     }, { quoted: mek });
-                    return;
                 } catch (_) {}
             }
 
-            await reply(list);
+            // ===== 🔘 Interactive tap-to-select list (replaces "type a number") =====
+            // WhatsApp list eke section ekakට max ~10 rows witharai support karanne,
+            // ehema nisa first 10 results witharak buttons widihata pennanawa
+            // (rest ta typing eken select karanna one, list eke text ekma balaganna).
+            const rows = searchResult.results.slice(0, 10).map((item, i) => {
+                const title = item.title || 'Unknown';
+                const shortTitle = title.length > 24 ? title.slice(0, 24) + '...' : title;
+                const duration = item.duration || 'Unknown';
+                const views = formatViews(item.views);
+                return {
+                    title: `${i + 1}. ${shortTitle}`,
+                    rowId: `${prefix}video2 ${i + 1}`,
+                    description: `⏱️ ${duration} | 👁️ ${views}`
+                };
+            });
+
+            const listMessage = {
+                text: list,
+                footer: `⚡ ${BOT_TAG}`,
+                buttonText: '📥 Select a video',
+                sections: [
+                    {
+                        title: `🔎 "${query}" — results`,
+                        rows: rows
+                    }
+                ]
+            };
+
+            try {
+                await conn.sendMessage(from, listMessage, { quoted: mek });
+            } catch (e) {
+                // List message eka fail unoth (client support නෑ / baileys version issue),
+                // plain text list ekම fallback widihata යවනවා — user ට manually type කරන්නත් පුලුවන්.
+                console.log('List message failed, falling back to text:', e.message);
+                await reply(list);
+            }
 
         } catch (error) {
             console.error('❌ Search Error:', error);
@@ -375,7 +444,7 @@ Send ${prefix}video2 <number> to download
 ${error.message}
 
 Please try again with different keywords.
-⚡ Powered by ZETA-MD`);
+⚡ Powered by ${BOT_TAG}`);
         }
 
     } catch (error) {
@@ -403,4 +472,4 @@ function formatViews(views) {
         return (views / 1000).toFixed(1) + 'K';
     }
     return views.toString();
-                    }
+    }
