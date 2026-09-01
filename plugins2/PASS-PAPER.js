@@ -24,6 +24,10 @@ function setPending(from, state) {
     pending.set(from, state);
 }
 
+function getPending(from) {
+    return pending.get(from);
+}
+
 // ============================================
 // ===== API FUNCTIONS =====
 // ============================================
@@ -60,7 +64,9 @@ async function searchPapers(query) {
 
 async function getPaperDetails(url) {
     try {
-        const encodedUrl = encodeURIComponent(url);
+        // Clean the URL - remove any trailing slashes or spaces
+        const cleanUrl = url.trim();
+        const encodedUrl = encodeURIComponent(cleanUrl);
         const apiUrl = `${API_BASE}/dl?apiKey=${API_KEY}&url=${encodedUrl}`;
         console.log('Download URL:', apiUrl);
         
@@ -142,6 +148,89 @@ function getFileName(title) {
 }
 
 // ============================================
+// ===== DOWNLOAD FUNCTION =====
+// ============================================
+
+async function downloadPaper(from, idx, state, conn, mek, reply) {
+    if (idx < 0 || idx >= state.results.length) {
+        return reply(`❌ Invalid selection. Choose 1-${state.results.length}`);
+    }
+
+    const selected = state.results[idx];
+    const loading = await reply(`⏳ Preparing: ${selected.title}`);
+    
+    try {
+        const details = await getPaperDetails(selected.url);
+        
+        if (!details.download_url) {
+            return reply(`❌ Download link not available.\n\nTry another paper.`);
+        }
+
+        const title = details.title || selected.title || 'Paper';
+        const downloadUrl = details.download_url;
+        
+        try {
+            await conn.sendMessage(from, {
+                text: `📥 Downloading PDF...\n📌 ${cleanTitle(title)}`,
+                edit: loading.key
+            }).catch(() => {});
+
+            const fileBuffer = await downloadFile(downloadUrl);
+            const fileSize = fileBuffer.length;
+            
+            if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
+                const fileName = getFileName(title);
+                
+                await conn.sendMessage(from, {
+                    document: fileBuffer,
+                    mimetype: 'application/pdf',
+                    fileName: fileName,
+                    caption: `✅ Paper Downloaded!
+
+📌 ${cleanTitle(title)}
+📦 Size: ${formatFileSize(fileSize)}
+📄 Format: PDF
+
+💡 Use with PDF reader
+⚡ Powered by ZETA MD`
+                }, { quoted: mek });
+
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                
+            } else {
+                await reply(`📥 Download Link:
+
+${downloadUrl}
+
+📌 ${cleanTitle(title)}
+📦 Size: ${formatFileSize(fileSize)}
+📄 Format: PDF
+
+⚠️ File is larger than 100MB
+💡 Open in browser to download`);
+            }
+
+        } catch (downloadError) {
+            console.error('Download error:', downloadError);
+            await reply(`📥 Download Link:
+
+${downloadUrl}
+
+📌 ${cleanTitle(title)}
+
+💡 Direct download failed. Open in browser to download.`);
+        }
+
+        if (state.timeout) clearTimeout(state.timeout);
+        pending.delete(from);
+
+    } catch (error) {
+        console.error('Paper error:', error);
+        await reply(`❌ Error: ${error.message}`);
+    }
+}
+
+// ============================================
 // ===== MAIN COMMAND: .paper =====
 // ============================================
 
@@ -161,192 +250,26 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
         console.log('📚 PAPER DEBUG:');
         console.log('Query:', query);
         console.log('isReply:', isReply);
-        console.log('Reply Message:', replyMessage ? 'Yes' : 'No');
+        console.log('From:', from);
 
         // ============================================
-        // ===== HANDLE REPLY WITH NUMBER =====
+        // ===== CHECK IF THIS IS A SELECTION =====
         // ============================================
-        // Check if this is a reply and the content is a number
-        if (isReply && query && /^\d+$/.test(query)) {
-            console.log('📚 Reply number detected:', query);
-            
+        // Check if query is a number (either as reply or direct)
+        if (query && /^\d+$/.test(query)) {
             const idx = parseInt(query, 10) - 1;
+            const state = getPending(from);
             
-            // Get state from pending
-            const state = pending.get(from);
-            console.log('📚 State:', state ? 'Found' : 'Not found');
-            
-            if (!state || state.type !== 'search') {
-                return reply(`❌ No active search found.\n\nPlease search first:\n${prefix}paper <subject>`);
-            }
-
-            if (idx < 0 || idx >= state.results.length) {
-                return reply(`❌ Invalid selection. Choose 1-${state.results.length}`);
-            }
-
-            const selected = state.results[idx];
-            console.log('📚 Selected:', selected.title);
-            
-            const loading = await reply(`⏳ Preparing: ${selected.title}`);
-            
-            try {
-                const details = await getPaperDetails(selected.url);
-                
-                if (!details.download_url) {
-                    return reply(`❌ Download link not available.\n\nTry another paper.`);
-                }
-
-                const title = details.title || selected.title || 'Paper';
-                const downloadUrl = details.download_url;
-                
-                try {
-                    await conn.sendMessage(from, {
-                        text: `📥 Downloading PDF...\n📌 ${cleanTitle(title)}`,
-                        edit: loading.key
-                    }).catch(() => {});
-
-                    const fileBuffer = await downloadFile(downloadUrl);
-                    const fileSize = fileBuffer.length;
-                    
-                    if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
-                        const fileName = getFileName(title);
-                        
-                        await conn.sendMessage(from, {
-                            document: fileBuffer,
-                            mimetype: 'application/pdf',
-                            fileName: fileName,
-                            caption: `✅ Paper Downloaded!
-
-📌 ${cleanTitle(title)}
-📦 Size: ${formatFileSize(fileSize)}
-📄 Format: PDF
-
-💡 Use with PDF reader
-⚡ Powered by ZETA MD`
-                        }, { quoted: mek });
-
-                        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                        
-                    } else {
-                        await reply(`📥 Download Link:
-
-${downloadUrl}
-
-📌 ${cleanTitle(title)}
-📦 Size: ${formatFileSize(fileSize)}
-📄 Format: PDF
-
-⚠️ File is larger than 100MB
-💡 Open in browser to download`);
-                    }
-
-                } catch (downloadError) {
-                    console.error('Download error:', downloadError);
-                    await reply(`📥 Download Link:
-
-${downloadUrl}
-
-📌 ${cleanTitle(title)}
-
-💡 Direct download failed. Open in browser to download.`);
-                }
-
-                if (state.timeout) clearTimeout(state.timeout);
-                pending.delete(from);
-
-            } catch (error) {
-                console.error('Paper error:', error);
-                await reply(`❌ Error: ${error.message}`);
-            }
-            return;
-        }
-
-        // ============================================
-        // ===== ALSO CHECK NORMAL MESSAGE WITH NUMBER =====
-        // ============================================
-        // If user types just a number (not as reply), check if it's a selection
-        if (query && /^\d+$/.test(query) && !isReply) {
-            console.log('📚 Number typed directly:', query);
-            
-            const idx = parseInt(query, 10) - 1;
-            const state = pending.get(from);
+            console.log('📚 Number detected:', query);
+            console.log('📚 State exists:', !!state);
             
             if (state && state.type === 'search') {
-                if (idx >= 0 && idx < state.results.length) {
-                    const selected = state.results[idx];
-                    const loading = await reply(`⏳ Preparing: ${selected.title}`);
-                    
-                    try {
-                        const details = await getPaperDetails(selected.url);
-                        
-                        if (!details.download_url) {
-                            return reply(`❌ Download link not available.\n\nTry another paper.`);
-                        }
-
-                        const title = details.title || selected.title || 'Paper';
-                        const downloadUrl = details.download_url;
-                        
-                        try {
-                            await conn.sendMessage(from, {
-                                text: `📥 Downloading PDF...\n📌 ${cleanTitle(title)}`,
-                                edit: loading.key
-                            }).catch(() => {});
-
-                            const fileBuffer = await downloadFile(downloadUrl);
-                            const fileSize = fileBuffer.length;
-                            
-                            if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
-                                const fileName = getFileName(title);
-                                
-                                await conn.sendMessage(from, {
-                                    document: fileBuffer,
-                                    mimetype: 'application/pdf',
-                                    fileName: fileName,
-                                    caption: `✅ Paper Downloaded!
-
-📌 ${cleanTitle(title)}
-📦 Size: ${formatFileSize(fileSize)}
-📄 Format: PDF
-
-💡 Use with PDF reader
-⚡ Powered by ZETA MD`
-                                }, { quoted: mek });
-
-                                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                                
-                            } else {
-                                await reply(`📥 Download Link:
-
-${downloadUrl}
-
-📌 ${cleanTitle(title)}
-📦 Size: ${formatFileSize(fileSize)}
-📄 Format: PDF
-
-⚠️ File is larger than 100MB
-💡 Open in browser to download`);
-                            }
-
-                        } catch (downloadError) {
-                            console.error('Download error:', downloadError);
-                            await reply(`📥 Download Link:
-
-${downloadUrl}
-
-📌 ${cleanTitle(title)}
-
-💡 Direct download failed. Open in browser to download.`);
-                        }
-
-                        if (state.timeout) clearTimeout(state.timeout);
-                        pending.delete(from);
-
-                    } catch (error) {
-                        console.error('Paper error:', error);
-                        await reply(`❌ Error: ${error.message}`);
-                    }
-                    return;
-                }
+                console.log('📚 State results:', state.results.length);
+                await downloadPaper(from, idx, state, conn, mek, reply);
+                return;
+            } else {
+                // If no active search, show error
+                return reply(`❌ No active search found.\n\nPlease search first:\n${prefix}paper <subject>`);
             }
         }
 
@@ -367,7 +290,7 @@ ${prefix}paper english medium
 How to Download:
 1️⃣ Send: ${prefix}paper <subject>
 2️⃣ Results will appear with numbers
-3️⃣ Reply to that message with the number OR just type the number
+3️⃣ Type the number OR reply with the number
 
 Features:
 🔍 Search past papers
@@ -394,7 +317,8 @@ Powered by ZETA MD`);
             const state = {
                 type: 'search',
                 results: searchResult.results,
-                query: query
+                query: query,
+                chatId: from
             };
             setPending(from, state);
 
@@ -417,8 +341,10 @@ Powered by ZETA MD`);
 
             list += `
 
-📌 Reply to this message with the number OR just type the number
+📌 Type the number OR reply with the number to download
 ⏳ 5 min timeout
+
+Example: ${prefix}paper 4
 
 Powered by ZETA MD`;
 
