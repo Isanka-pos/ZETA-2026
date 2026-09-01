@@ -26,6 +26,7 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_STATUS_REPLY_TEXT: { type: String, default: 'Thanks for viewing my status! 🙏' },
     AUTO_REPLY: { type: Boolean, default: false },
     AUTO_REPLY_LIST: { type: Array, default: [] },
+    AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false }
@@ -183,6 +184,7 @@ const toggleCmds = [
     { pattern: 'goodbye',      field: 'GOODBYE',           label: 'Goodbye' },
     { pattern: 'autoblock',    field: 'AUTO_BLOCK',        label: 'Auto Block' },
     { pattern: 'statusreply',  field: 'AUTO_STATUS_REPLY', label: 'Auto Status Reply' },
+    { pattern: 'voicereply',   field: 'AUTO_REPLY_VOICE',  label: 'Auto Reply Voice' },
     { pattern: 'alwaysonline', field: 'ALWAYS_ONLINE',     label: 'Always Online' },
 ];
 

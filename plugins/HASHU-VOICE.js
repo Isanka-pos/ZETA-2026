@@ -20,14 +20,19 @@ const _VOICE_REPLIES = {
     // තව ඒවා ඕන නම් මෙතනට එකතු කරන්න
 };
 
-// Auto-Reply Logic - 100% Always ON
+// Auto-Reply Logic - now controlled by the "Auto Reply Voice" toggle
+// (mypanel.html "🔊 Voice: ON/OFF" button, or `.voicereply on/off` command).
+// Default is OFF until the bot owner turns it on.
 cmd({
     on: "body"
 },
-async(conn, mek, m, { from, body, isCmd }) => {
-    // isCmd නම් මේක වැඩ කරන්නේ නැහැ (Command එකට බාධාවක් වෙන්නේ නැහැ)
-    // m.key.fromMe නම් බොට්ගේ මැසේජ් වලට රිප්ලයි කරන්නේ නැහැ
+async(conn, mek, m, { from, body, isCmd, settings }) => {
+    // isCmd නම් මේක වැඩ කරන්නේ නැහැ (කමාන්ඩ් එකට බාධාවක් වෙන්නේ නැහැ)
+    // m.key.fromMe නම් බොට්ගේම මැසේජ් වලට රිප්ලයි කරන්නේ නැහැ
     if (isCmd || m.key.fromMe) return;
+
+    // 🔊 "Auto Reply Voice" toggle එක OFF නම් මේ voice clip reply එකම වැඩ කරන්නේ නැහැ
+    if (!settings || !settings.AUTO_REPLY_VOICE) return;
 
     const msg = body.toLowerCase().trim();
     
