@@ -223,6 +223,8 @@ cmd({
 },
 async (conn, mek, m, { from, body, isGroup, sender }) => {
     try {
+        console.log("[AUTO-REPLY] handler fired. body:", body, "isGroup:", isGroup, "fromMe:", mek?.key?.fromMe);
+
         if (!body) return;
 
         const msgId = mek?.key?.id;
@@ -251,23 +253,36 @@ async (conn, mek, m, { from, body, isGroup, sender }) => {
 
         await conn.sendMessage(from, { react: { text: "💞", key: mek.key } });
 
+        console.log("[AUTO-REPLY] calling WIFE_API with text:", body);
         const res = await axios.get(`${WIFE_API}?apiKey=${API_KEY}&text=${encodeURIComponent(body)}`);
+        console.log("[AUTO-REPLY] API response:", JSON.stringify(res.data));
 
-        if (!res.data.success) {
+        if (!res.data || !res.data.success) {
             await conn.sendMessage(from, {
-                text: `*තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*${FOOTER}`
+                text: `*තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*${FOOTER}\n\n_DEBUG: ${JSON.stringify(res.data)}_`
             }, { quoted: mek });
             return;
         }
 
-        const aiReply = res.data.results.reply;
+        const aiReply = res.data.results?.reply;
+
+        if (!aiReply) {
+            await conn.sendMessage(from, {
+                text: `*Reply එකක් හම්බුනේ නෑ*${FOOTER}\n\n_DEBUG: ${JSON.stringify(res.data)}_`
+            }, { quoted: mek });
+            return;
+        }
 
         await conn.sendMessage(from, {
             text: `*${aiReply}*${FOOTER}`
         }, { quoted: mek });
 
     } catch (e) {
-        console.error("Auto Reply Error:", e.message);
+        console.error("[AUTO-REPLY] Error:", e);
+        // TEMPORARY: send the actual error to chat so we can see what's failing
+        try {
+            await conn.sendMessage(from, { text: `❌ *DEBUG ERROR:* ${e.message}` }, { quoted: mek });
+        } catch (_) {}
     }
 });
 
