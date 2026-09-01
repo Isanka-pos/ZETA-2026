@@ -64,37 +64,48 @@ async function searchVideos(query) {
 }
 
 /**
- * Get video download URL
+ * Get video download URL with multiple attempts
  */
 async function getVideo(videoUrl) {
     try {
-        const url = `${YTDL_API}?apiKey=${API_KEY}&text=${encodeURIComponent(videoUrl)}&type=mp4`;
-        console.log('📥 Video Request:', url);
+        // Try different formats
+        const formats = ['mp4', 'mp4'];
+        let lastError = null;
 
-        const res = await axios.get(url, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'application/json'
-            },
-            timeout: 30000
-        });
+        for (const format of formats) {
+            try {
+                const url = `${YTDL_API}?apiKey=${API_KEY}&text=${encodeURIComponent(videoUrl)}&type=${format}`;
+                console.log('📥 Video Request:', url);
 
-        console.log('📥 Video Response:', JSON.stringify(res.data, null, 2));
+                const res = await axios.get(url, {
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                        'Accept': 'application/json'
+                    },
+                    timeout: 30000
+                });
 
-        if (!res.data || !res.data.success) {
-            throw new Error(res.data?.message || 'Failed to get video');
+                console.log('📥 Video Response:', JSON.stringify(res.data, null, 2));
+
+                if (res.data && res.data.success) {
+                    const data = res.data.results;
+                    return {
+                        success: true,
+                        title: data.title || 'Video',
+                        duration: data.duration || 'Unknown',
+                        thumbnail: data.thumbnail || null,
+                        uploader: data.uploader || 'Unknown',
+                        quality: data.quality || '240p',
+                        direct_link: data.direct_link || null
+                    };
+                }
+            } catch (error) {
+                lastError = error;
+                console.log(`Format ${format} failed:`, error.message);
+            }
         }
 
-        const data = res.data.results;
-        return {
-            success: true,
-            title: data.title || 'Video',
-            duration: data.duration || 'Unknown',
-            thumbnail: data.thumbnail || null,
-            uploader: data.uploader || 'Unknown',
-            quality: data.quality || '240p',
-            direct_link: data.direct_link || null
-        };
+        throw new Error(lastError?.message || 'Failed to get video');
     } catch (error) {
         console.error('Video error:', error);
         throw new Error(`Failed to get video: ${error.message}`);
@@ -102,26 +113,43 @@ async function getVideo(videoUrl) {
 }
 
 /**
- * Download video file
+ * Download video file with retry
  */
-async function downloadVideo(url) {
-    try {
-        const res = await axios({
-            method: 'get',
-            url: url,
-            responseType: 'arraybuffer',
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'video/mp4, */*'
-            },
-            timeout: 180000,
-            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)
-        });
+async function downloadVideo(url, retries = 3) {
+    let lastError = null;
+    
+    for (let i = 0; i < retries; i++) {
+        try {
+            console.log(`📥 Download attempt ${i + 1}/${retries}`);
+            
+            const res = await axios({
+                method: 'get',
+                url: url,
+                responseType: 'arraybuffer',
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'video/mp4, video/*, */*',
+                    'Range': 'bytes=0-'
+                },
+                timeout: 180000,
+                maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)
+            });
 
-        return Buffer.from(res.data);
-    } catch (error) {
-        throw new Error(`Download failed: ${error.message}`);
+            if (res.status === 200 || res.status === 206) {
+                return Buffer.from(res.data);
+            }
+        } catch (error) {
+            lastError = error;
+            console.log(`Download attempt ${i + 1} failed:`, error.message);
+            
+            // Wait before retry
+            if (i < retries - 1) {
+                await new Promise(resolve => setTimeout(resolve, 2000));
+            }
+        }
     }
+    
+    throw new Error(lastError?.message || 'Download failed after retries');
 }
 
 // ============================================
@@ -173,7 +201,7 @@ Please try another video.`);
                     edit: loading.key
                 }).catch(() => {});
 
-                // ===== Download video =====
+                // ===== Download video with retry =====
                 const fileBuffer = await downloadVideo(video.direct_link);
                 const fileSize = fileBuffer.length;
 
@@ -233,6 +261,20 @@ ${video.direct_link}
             } catch (error) {
                 console.error('❌ Download Error:', error);
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                
+                // ===== Send direct link as fallback =====
+                if (selected.url) {
+                    return reply(`❌ *Download Failed*
+
+Error: ${error.message}
+
+📌 ${selected.title}
+🔗 YouTube Link: ${selected.url}
+
+💡 Try opening the link in browser or try another video.
+⚡ Powered by ZANTA-MD`);
+                }
+                
                 return reply(`❌ *Download Failed*
 
 ${error.message}
@@ -361,4 +403,4 @@ function formatViews(views) {
         return (views / 1000).toFixed(1) + 'K';
     }
     return views.toString();
-            }
+                    }
