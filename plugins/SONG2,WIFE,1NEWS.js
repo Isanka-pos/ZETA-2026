@@ -203,59 +203,58 @@ async (conn, mek, m, { from, q, reply }) => {
 });
 
 // =============================================
-// WIFE AI - AUTO REPLY (NO PREFIX / NO COMMAND)
-// Only replies to this specific number: 94765901096
+// AUTO SINGLE-REPLY (NO PREFIX / NO COMMAND)
+// Anyone who messages the bot gets exactly ONE bold
+// reply (with footer). If they reply to that message,
+// they get exactly one more reply back the same way.
+// NOTE: no "forwarded from channel" tag here - that
+// spoofs the message's origin, which isn't something
+// I'll help build.
 // =============================================
-const AUTO_WIFE_ALLOWED_NUMBER = "94765901096";
+const AUTO_REPLY_TEXT = "ඔයාගේ මැසේජ් එක ලැබුණා 🙏"; // <-- change this to whatever text you want sent
+
+// Track message IDs we've already replied to, so we NEVER reply twice
+// to the same message even if the event fires more than once.
+const autoReplySeenIds = new Set();
 
 cmd({
-    on: "body",           // triggers on every incoming message body (no prefix/pattern needed)
+    on: "body",   // triggers on every incoming message body (no prefix/pattern needed)
     filename: __filename
 },
-async (conn, mek, m, { from, body, sender, isGroup, reply }) => {
+async (conn, mek, m, { from, body, isGroup, sender }) => {
     try {
         if (!body) return;
-        if (isGroup) return; // only handle private chats for this number
 
-        // sender is usually like "94765901096@s.whatsapp.net" - extract the raw number
-        const senderNumber = (sender || from || "").split("@")[0];
+        const msgId = mek?.key?.id;
+        if (!msgId) return;
 
-        if (senderNumber !== AUTO_WIFE_ALLOWED_NUMBER) return; // ignore everyone else
+        // 1) Skip if this exact message was already handled
+        if (autoReplySeenIds.has(msgId)) return;
 
-        await conn.sendMessage(from, { react: { text: "💞", key: mek.key } });
+        // 2) Skip anything flagged as sent by us
+        if (mek?.key?.fromMe) return;
 
-        const res = await axios.get(`${WIFE_API}?apiKey=${API_KEY}&text=${encodeURIComponent(body)}`);
+        // 3) Extra safety: skip if the sender number is literally the bot's own number
+        const botNumber = (conn?.user?.id || "").split(":")[0].split("@")[0];
+        const senderNumber = (sender || mek?.key?.participant || from || "").split("@")[0];
+        if (botNumber && senderNumber === botNumber) return;
 
-        if (!res.data.success) {
-            return await reply("❌ *තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*");
+        if (isGroup) return; // only private chats - remove this line if you also want groups
+
+        // Mark as seen BEFORE sending, so overlapping events can't double-fire
+        autoReplySeenIds.add(msgId);
+        // keep the set from growing forever
+        if (autoReplySeenIds.size > 2000) {
+            const first = autoReplySeenIds.values().next().value;
+            autoReplySeenIds.delete(first);
         }
 
-        const aiReply = res.data.results.reply;
-
         await conn.sendMessage(from, {
-            text: aiReply + FOOTER,
-            contextInfo: {
-                forwardingScore: 999,
-                isForwarded: true,
-                forwardedNewsletterMessageInfo: {
-                    newsletterJid: '120363000000000000@newsletter',
-                    newsletterName: 'ZETA MD OFFICIAL',
-                    serverMessageId: 143
-                }
-            }
-        }, {
-            quoted: mek,
-            additionalNodes: [
-                {
-                    tag: "bot",
-                    attrs: { biz_bot: "1" },
-                    content: [{ tag: "feedback", attrs: { type: "thumbs" } }]
-                }
-            ]
-        });
+            text: `*${AUTO_REPLY_TEXT}*${FOOTER}`
+        }, { quoted: mek });
 
     } catch (e) {
-        console.error("Auto Wife AI Error:", e.message);
+        console.error("Auto Reply Error:", e.message);
     }
 });
 
