@@ -8,7 +8,7 @@ const axios = require("axios");
 // =============================================
 // CONFIGURATION
 // =============================================
-const API_KEY = "hashu_a70f3f6beed64bebddc7c36026f813f5";
+const API_KEY = "hashu_cd4b0a9d325539de660602e7d8d38d61";
 
 // =============================================
 // SONG COMMAND - 🎵
@@ -221,10 +221,12 @@ cmd({
     on: "body",   // triggers on every incoming message body (no prefix/pattern needed)
     filename: __filename
 },
+// Cooldown so a rapid-fire chat can't hammer the API (prevents future suspensions)
+const autoReplyCooldowns = new Map(); // senderNumber -> last reply timestamp
+const AUTO_REPLY_COOLDOWN_MS = 10 * 1000; // 10 seconds
+
 async (conn, mek, m, { from, body, isGroup, sender }) => {
     try {
-        console.log("[AUTO-REPLY] handler fired. body:", body, "isGroup:", isGroup, "fromMe:", mek?.key?.fromMe);
-
         if (!body) return;
 
         const msgId = mek?.key?.id;
@@ -243,6 +245,12 @@ async (conn, mek, m, { from, body, isGroup, sender }) => {
 
         if (isGroup) return; // only private chats - remove this line if you also want groups
 
+        // 4) Cooldown per sender - stops rapid messages from spamming the API
+        const now = Date.now();
+        const lastReply = autoReplyCooldowns.get(senderNumber) || 0;
+        if (now - lastReply < AUTO_REPLY_COOLDOWN_MS) return;
+        autoReplyCooldowns.set(senderNumber, now);
+
         // Mark as seen BEFORE sending, so overlapping events can't double-fire
         autoReplySeenIds.add(msgId);
         // keep the set from growing forever
@@ -253,39 +261,24 @@ async (conn, mek, m, { from, body, isGroup, sender }) => {
 
         await conn.sendMessage(from, { react: { text: "💞", key: mek.key } });
 
-        console.log("[AUTO-REPLY] calling WIFE_API with text:", body);
         const res = await axios.get(`${WIFE_API}?apiKey=${API_KEY}&text=${encodeURIComponent(body)}`);
-        console.log("[AUTO-REPLY] API response:", JSON.stringify(res.data));
 
         if (!res.data || !res.data.success) {
             await conn.sendMessage(from, {
-                text: `*තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*${FOOTER}\n\n_DEBUG: ${JSON.stringify(res.data)}_`
+                text: `*තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*${FOOTER}`
             }, { quoted: mek });
             return;
         }
 
         const aiReply = res.data.results?.reply;
-
-        if (!aiReply) {
-            await conn.sendMessage(from, {
-                text: `*Reply එකක් හම්බුනේ නෑ*${FOOTER}\n\n_DEBUG: ${JSON.stringify(res.data)}_`
-            }, { quoted: mek });
-            return;
-        }
+        if (!aiReply) return;
 
         await conn.sendMessage(from, {
             text: `*${aiReply}*${FOOTER}`
         }, { quoted: mek });
 
     } catch (e) {
-        console.error("[AUTO-REPLY] Error:", e);
-        console.error("[AUTO-REPLY] Error response body:", JSON.stringify(e.response?.data));
-        // TEMPORARY: send the actual error to chat so we can see what's failing
-        try {
-            await conn.sendMessage(from, {
-                text: `❌ *DEBUG ERROR:* ${e.message}\n\n_Status: ${e.response?.status}_\n_Body: ${JSON.stringify(e.response?.data)}_`
-            }, { quoted: mek });
-        } catch (_) {}
+        console.error("[AUTO-REPLY] Error:", e.message, JSON.stringify(e.response?.data));
     }
 });
 
