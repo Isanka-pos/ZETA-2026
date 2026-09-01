@@ -36,7 +36,7 @@ async function searchPapers(query) {
     try {
         const url = `${API_BASE}/search?apiKey=${API_KEY}&url=${encodeURIComponent(query)}`;
         console.log('Search URL:', url);
-        
+
         const res = await axios.get(url, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -47,7 +47,7 @@ async function searchPapers(query) {
 
         console.log('Search Response:', JSON.stringify(res.data, null, 2));
 
-        if (!res.data || !res.data.success) {
+        if (!res.data ||!res.data.success) {
             throw new Error(res.data?.message || 'Search failed');
         }
 
@@ -64,12 +64,11 @@ async function searchPapers(query) {
 
 async function getPaperDetails(url) {
     try {
-        // Clean the URL - remove any trailing slashes or spaces
         const cleanUrl = url.trim();
         const encodedUrl = encodeURIComponent(cleanUrl);
         const apiUrl = `${API_BASE}/dl?apiKey=${API_KEY}&url=${encodedUrl}`;
         console.log('Download URL:', apiUrl);
-        
+
         const res = await axios.get(apiUrl, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -80,7 +79,7 @@ async function getPaperDetails(url) {
 
         console.log('Download Response:', JSON.stringify(res.data, null, 2));
 
-        if (!res.data || !res.data.success) {
+        if (!res.data ||!res.data.success) {
             throw new Error(res.data?.message || 'Failed to get paper details');
         }
 
@@ -129,21 +128,21 @@ function formatFileSize(bytes) {
 function cleanTitle(title) {
     if (!title) return 'Paper';
     return title
-        .replace(/\s*[|]\s*/g, ' - ')
-        .replace(/\s*[–]\s*/g, ' - ')
-        .trim();
+       .replace(/\s*[|]\s*/g, ' - ')
+       .replace(/\s*[–]\s*/g, ' - ')
+       .trim();
 }
 
 function getFileName(title) {
     let fileName = title
-        .replace(/[^a-zA-Z0-9\u0D80-\u0DFF\s]/g, '')
-        .replace(/\s+/g, '_')
-        .trim();
-    
+       .replace(/[^a-zA-Z0-9\u0D80-\u0DFF\s]/g, '')
+       .replace(/\s+/g, '_')
+       .trim();
+
     if (!fileName || fileName.length < 3) {
         fileName = 'past_paper';
     }
-    
+
     return fileName + '.pdf';
 }
 
@@ -158,17 +157,17 @@ async function downloadPaper(from, idx, state, conn, mek, reply) {
 
     const selected = state.results[idx];
     const loading = await reply(`⏳ Preparing: ${selected.title}`);
-    
+
     try {
         const details = await getPaperDetails(selected.url);
-        
+
         if (!details.download_url) {
             return reply(`❌ Download link not available.\n\nTry another paper.`);
         }
 
         const title = details.title || selected.title || 'Paper';
         const downloadUrl = details.download_url;
-        
+
         try {
             await conn.sendMessage(from, {
                 text: `📥 Downloading PDF...\n📌 ${cleanTitle(title)}`,
@@ -177,10 +176,10 @@ async function downloadPaper(from, idx, state, conn, mek, reply) {
 
             const fileBuffer = await downloadFile(downloadUrl);
             const fileSize = fileBuffer.length;
-            
+
             if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
                 const fileName = getFileName(title);
-                
+
                 await conn.sendMessage(from, {
                     document: fileBuffer,
                     mimetype: 'application/pdf',
@@ -196,7 +195,7 @@ async function downloadPaper(from, idx, state, conn, mek, reply) {
                 }, { quoted: mek });
 
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                
+
             } else {
                 await reply(`📥 Download Link:
 
@@ -231,7 +230,7 @@ ${downloadUrl}
 }
 
 // ============================================
-// ===== MAIN COMMAND: .paper =====
+// ===== MAIN COMMAND:.paper =====
 // ============================================
 
 cmd({
@@ -245,30 +244,34 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
 
     try {
         const prefix = config.PREFIX || '.';
-        const query = args.join(' ').trim();
+        let query = args.join(' ').trim();
 
         console.log('📚 PAPER DEBUG:');
         console.log('Query:', query);
         console.log('isReply:', isReply);
         console.log('From:', from);
 
+        // ========== FIX: REPLY NUMBER SYSTEM ==========
+        // User replied to search results with just a number
+        if (!query && isReply && replyMessage && /^\d+$/.test(replyMessage.trim())) {
+            query = replyMessage.trim();
+            console.log('📚 Got number from reply:', query);
+        }
         // ============================================
-        // ===== CHECK IF THIS IS A SELECTION =====
-        // ============================================
-        // Check if query is a number (either as reply or direct)
+
+        // Check if query is a number (either direct or from reply)
         if (query && /^\d+$/.test(query)) {
             const idx = parseInt(query, 10) - 1;
             const state = getPending(from);
-            
+
             console.log('📚 Number detected:', query);
-            console.log('📚 State exists:', !!state);
-            
+            console.log('📚 State exists:',!!state);
+
             if (state && state.type === 'search') {
                 console.log('📚 State results:', state.results.length);
                 await downloadPaper(from, idx, state, conn, mek, reply);
                 return;
             } else {
-                // If no active search, show error
                 return reply(`❌ No active search found.\n\nPlease search first:\n${prefix}paper <subject>`);
             }
         }
@@ -308,7 +311,7 @@ Powered by ZETA MD`);
 
         try {
             const searchResult = await searchPapers(query);
-            
+
             if (!searchResult.results || searchResult.results.length === 0) {
                 return reply(`❌ No papers found for: ${query}\n\nTry different keywords.`);
             }
@@ -331,7 +334,7 @@ Powered by ZETA MD`);
 
             searchResult.results.slice(0, 15).forEach((item, i) => {
                 const title = item.title || 'Unknown';
-                const shortTitle = title.length > 55 ? title.slice(0, 55) + '...' : title;
+                const shortTitle = title.length > 55? title.slice(0, 55) + '...' : title;
                 list += `${i + 1}. ${shortTitle}\n`;
             });
 
@@ -349,8 +352,7 @@ Example: ${prefix}paper 4
 Powered by ZETA MD`;
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-            
-            // Send the message
+
             await conn.sendMessage(from, {
                 text: list,
                 contextInfo: {
@@ -359,8 +361,7 @@ Powered by ZETA MD`;
                     isForwarded: true
                 }
             }, { quoted: mek });
-            
-            // Try to send with thumbnail
+
             if (searchResult.results[0].thumbnail) {
                 try {
                     await conn.sendMessage(from, {
