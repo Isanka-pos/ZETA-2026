@@ -1,4 +1,4 @@
-// plugins/animeheaven_am.js
+// plugins/animeheaven_am_fixed.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -74,7 +74,7 @@ function setPending(from, state) {
 }
 
 // ============================================
-// ===== ANIMEHEAVEN API FUNCTIONS =====
+// ===== ANIMEHEAVEN API FUNCTIONS (FIXED) =====
 // ============================================
 
 async function searchAnime(query) {
@@ -89,21 +89,57 @@ async function searchAnime(query) {
 
         const html = res.data;
         const results = [];
-        const matches = [...html.matchAll(/<a href=['"](anime\.php\?[^'"]+)['"]>.*?<img class=['"]coverimg['"] src=['"]([^'"]*)['"] alt=['"]([^'"]*)['"]/gi)];
-        const seen = new Set();
+        
+        // Improved regex patterns
+        const patterns = [
+            /<a href=['"](anime\.php\?[^'"]+)['"]>.*?<img[^>]+src=['"]([^'"]*)['"][^>]*alt=['"]([^'"]*)['"]/gi,
+            /<div class=['"]anime-item['"]>.*?<a href=['"](anime\.php\?[^'"]+)['"]>.*?<img[^>]+src=['"]([^'"]*)['"][^>]*alt=['"]([^'"]*)['"]/gi,
+            /<a href=['"](anime\.php\?[^'"]+)['"][^>]*>([^<]+)<\/a>.*?<img[^>]+src=['"]([^'"]*)['"]/gi
+        ];
 
-        for (const m of matches) {
-            const url = `https://animeheaven.me/${m[1]}`;
-            const title = m[3].trim();
-            const thumbnail = m[2] && !m[2].includes('noimage') ? m[2] : null;
-            
-            if (!seen.has(url)) {
-                seen.add(url);
-                results.push({ 
-                    title, 
-                    url,
-                    thumbnail: thumbnail ? (thumbnail.startsWith('http') ? thumbnail : `https://animeheaven.me/${thumbnail}`) : null
-                });
+        const seen = new Set();
+        
+        for (const pattern of patterns) {
+            const matches = [...html.matchAll(pattern)];
+            for (const m of matches) {
+                let url = m[1] || '';
+                let thumbnail = m[2] || '';
+                let title = m[3] || '';
+                
+                // Clean up
+                if (url && !url.startsWith('http')) {
+                    url = `https://animeheaven.me/${url}`;
+                }
+                
+                if (thumbnail && !thumbnail.startsWith('http')) {
+                    thumbnail = `https://animeheaven.me/${thumbnail}`;
+                }
+                
+                if (title) {
+                    title = title.replace(/<[^>]*>/g, '').trim();
+                }
+                
+                if (url && title && !seen.has(url)) {
+                    seen.add(url);
+                    results.push({ 
+                        title: title,
+                        url: url,
+                        thumbnail: thumbnail || null
+                    });
+                }
+            }
+        }
+
+        // If no results, try alternative search
+        if (results.length === 0) {
+            const altMatches = [...html.matchAll(/href=['"](anime\.php\?[^'"]+)['"][^>]*>([^<]+)<\/a>/gi)];
+            for (const m of altMatches) {
+                const url = `https://animeheaven.me/${m[1]}`;
+                const title = m[2].trim();
+                if (!seen.has(url)) {
+                    seen.add(url);
+                    results.push({ title, url, thumbnail: null });
+                }
             }
         }
 
@@ -115,12 +151,21 @@ async function searchAnime(query) {
 
 async function getAnimeDetails(animeUrl) {
     try {
-        const parsedUrl = new URL(animeUrl);
+        // Extract anime ID
+        const urlObj = new URL(animeUrl);
         let animeId = '';
-        for (const key of parsedUrl.searchParams.keys()) {
-            if (key !== 'ep' && key !== 'id') {
+        for (const [key] of urlObj.searchParams) {
+            if (key !== 'ep' && key !== 'id' && key !== 'page') {
                 animeId = key;
                 break;
+            }
+        }
+
+        if (!animeId) {
+            // Try to extract from URL path
+            const idMatch = animeUrl.match(/[?&]([^=]+)=/);
+            if (idMatch) {
+                animeId = idMatch[1];
             }
         }
 
@@ -134,52 +179,148 @@ async function getAnimeDetails(animeUrl) {
 
         const html = res.data;
 
-        // Extract Title
-        const titleMatch = html.match(/<title>([^<]+)<\/title>/i);
-        let title = titleMatch ? titleMatch[1].replace('Anime | AnimeHeaven.Me', '').trim() : "Anime";
-
-        // Extract Description
-        const descMatch = html.match(/<div class=['"]infodes c['"]>([\s\S]*?)<\/div>/i);
-        let description = descMatch ? descMatch[1].trim() : title;
-
-        // Extract Poster
-        const thumbMatch = html.match(/<div class=['"]infoimg['"]><img[^>]+src=['"]([^'"]+)['"]/i) || 
-                          html.match(/<meta property=['"]og:image['"] content=['"]([^'"]+)['"]/i);
-        let thumbnail = thumbMatch ? thumbMatch[1] : "";
-        if (thumbnail && !thumbnail.startsWith('http')) {
-            thumbnail = 'https://animeheaven.me/' + thumbnail;
+        // Extract Title - multiple patterns
+        let title = "Unknown Anime";
+        const titlePatterns = [
+            /<title>([^<]+)<\/title>/i,
+            /<h1[^>]*>([^<]+)<\/h1>/i,
+            /<div class=['"]anime-title['"]>([^<]+)<\/div>/i,
+            /<meta property=['"]og:title['"] content=['"]([^'"]+)['"]/i
+        ];
+        
+        for (const pattern of titlePatterns) {
+            const match = html.match(pattern);
+            if (match) {
+                title = match[1].replace(/Anime\s*[|]\s*AnimeHeaven\.Me/i, '').trim();
+                break;
+            }
         }
 
-        // Extract Episodes
-        const epRegex = /onclick=['"]gatea\(['"]([^'"]+)['"]\)['"][^>]*>[\s\S]*?<div class=['"]watch2 bc\s*['"]>(\d+)<\/div>/gi;
+        // Extract Description
+        let description = title;
+        const descPatterns = [
+            /<div class=['"]infodes\s*c['"]>([\s\S]*?)<\/div>/i,
+            /<div class=['"]description['"]>([\s\S]*?)<\/div>/i,
+            /<meta name=['"]description['"] content=['"]([^'"]+)['"]/i,
+            /<p class=['"]desc['"]>([\s\S]*?)<\/p>/i
+        ];
+        
+        for (const pattern of descPatterns) {
+            const match = html.match(pattern);
+            if (match) {
+                description = match[1].replace(/<[^>]*>/g, '').trim();
+                break;
+            }
+        }
+
+        // Extract Thumbnail
+        let thumbnail = null;
+        const thumbPatterns = [
+            /<div class=['"]infoimg['"]><img[^>]+src=['"]([^'"]+)['"]/i,
+            /<meta property=['"]og:image['"] content=['"]([^'"]+)['"]/i,
+            /<img[^>]+class=['"]coverimg['"][^>]+src=['"]([^'"]+)['"]/i,
+            /<img[^>]+src=['"]([^'"]+)['"][^>]+alt=['"][^'"]*?(?:cover|poster|thumb)/i
+        ];
+        
+        for (const pattern of thumbPatterns) {
+            const match = html.match(pattern);
+            if (match) {
+                thumbnail = match[1];
+                if (thumbnail && !thumbnail.startsWith('http')) {
+                    thumbnail = 'https://animeheaven.me/' + thumbnail;
+                }
+                break;
+            }
+        }
+
+        // Extract Episodes - Enhanced patterns
         const episodes = [];
-        let epMatch;
-        while ((epMatch = epRegex.exec(html)) !== null) {
+        
+        // Pattern 1: Standard gatea onclick
+        const epPattern1 = /onclick=['"]gatea\(['"]([^'"]+)['"]\)['"][^>]*>[\s\S]*?<div[^>]*>(\d+)<\/div>/gi;
+        let match;
+        while ((match = epPattern1.exec(html)) !== null) {
             episodes.push({
-                hash: epMatch[1],
-                num: parseInt(epMatch[2])
+                hash: match[1],
+                num: parseInt(match[2])
             });
         }
 
+        // Pattern 2: Alternative episode format
         if (episodes.length === 0) {
-            const fallbackEpRegex = /gatea\(['"]([^'"]+)['"]\)[\s\S]*?Episode\s*<\/div><div class=['"]watch2 bc\s*['"]>(\d+)<\/div>/gi;
-            let fMatch;
-            while ((fMatch = fallbackEpRegex.exec(html)) !== null) {
+            const epPattern2 = /gatea\(['"]([^'"]+)['"]\)[\s\S]*?Episode\s*<\/div>\s*<div[^>]*>(\d+)<\/div>/gi;
+            while ((match = epPattern2.exec(html)) !== null) {
                 episodes.push({
-                    hash: fMatch[1],
-                    num: parseInt(fMatch[2])
+                    hash: match[1],
+                    num: parseInt(match[2])
                 });
             }
         }
 
+        // Pattern 3: Anchor tags with episode links
+        if (episodes.length === 0) {
+            const epPattern3 = /<a[^>]+onclick=['"]gatea\(['"]([^'"]+)['"]\)['"][^>]*>[\s\S]*?(\d+)<\/a>/gi;
+            while ((match = epPattern3.exec(html)) !== null) {
+                episodes.push({
+                    hash: match[1],
+                    num: parseInt(match[2])
+                });
+            }
+        }
+
+        // Pattern 4: Simple episode links
+        if (episodes.length === 0) {
+            const epPattern4 = /<a[^>]+href=['"]javascript:void\(0\)['"][^>]*onclick=['"]gatea\(['"]([^'"]+)['"]\)['"][^>]*>.*?(\d+)\.?\s*<\/a>/gi;
+            while ((match = epPattern4.exec(html)) !== null) {
+                episodes.push({
+                    hash: match[1],
+                    num: parseInt(match[2])
+                });
+            }
+        }
+
+        // Pattern 5: Extract from episode list div
+        if (episodes.length === 0) {
+            const epListMatch = html.match(/<div[^>]*class=['"][^'"]*episodelist[^'"]*['"][^>]*>([\s\S]*?)<\/div>/i);
+            if (epListMatch) {
+                const epListHtml = epListMatch[1];
+                const epPattern5 = /gatea\(['"]([^'"]+)['"]\)[^>]*>.*?(\d+)<\/a>/gi;
+                while ((match = epPattern5.exec(epListHtml)) !== null) {
+                    episodes.push({
+                        hash: match[1],
+                        num: parseInt(match[2])
+                    });
+                }
+            }
+        }
+
+        // Sort episodes by number
         episodes.sort((a, b) => a.num - b.num);
 
+        // If no episodes found, try to get latest episode
+        if (episodes.length === 0) {
+            // Try to find latest episode number
+            const latestMatch = html.match(/Episode\s*(\d+)/i) || html.match(/EP\s*(\d+)/i);
+            if (latestMatch) {
+                const latestNum = parseInt(latestMatch[1]);
+                // Try to get gate hash for latest episode
+                const hashMatch = html.match(new RegExp(`gatea\\(['"]([^'"]+)['"]\\)[\\s\\S]*?${latestNum}`, 'i'));
+                if (hashMatch) {
+                    episodes.push({
+                        hash: hashMatch[1],
+                        num: latestNum
+                    });
+                }
+            }
+        }
+
         return {
-            title,
-            description,
-            thumbnail,
-            episodes,
-            animeId
+            title: title,
+            description: description,
+            thumbnail: thumbnail,
+            episodes: episodes,
+            animeId: animeId,
+            rawHtml: html // For debugging
         };
     } catch (error) {
         throw new Error(`Failed to get anime details: ${error.message}`);
@@ -188,50 +329,33 @@ async function getAnimeDetails(animeUrl) {
 
 async function getEpisodeLinks(animeUrl, episodeNum) {
     try {
-        const parsedUrl = new URL(animeUrl);
-        let animeId = '';
-        for (const key of parsedUrl.searchParams.keys()) {
-            if (key !== 'ep' && key !== 'id') {
-                animeId = key;
-                break;
-            }
-        }
-
-        const seriesUrl = `https://animeheaven.me/anime.php?${animeId}`;
-        const res = await axios.get(seriesUrl, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-            },
-            timeout: 30000
-        });
-
-        const html = res.data;
-
-        // Extract episodes
-        const epRegex = /onclick=['"]gatea\(['"]([^'"]+)['"]\)['"][^>]*>[\s\S]*?<div class=['"]watch2 bc\s*['"]>(\d+)<\/div>/gi;
-        const episodes = [];
-        let epMatch;
-        while ((epMatch = epRegex.exec(html)) !== null) {
-            episodes.push({
-                hash: epMatch[1],
-                num: parseInt(epMatch[2])
-            });
+        // Get anime details first
+        const details = await getAnimeDetails(animeUrl);
+        
+        if (!details.episodes || details.episodes.length === 0) {
+            throw new Error("No episodes found for this anime");
         }
 
         // Find target episode
-        let targetEpisode = episodes.find(e => e.num === episodeNum);
+        let targetEpisode = details.episodes.find(e => e.num === episodeNum);
+        
+        // If not found, try to use latest or first
         if (!targetEpisode) {
-            episodes.sort((a, b) => b.num - a.num);
-            targetEpisode = episodes[0] || null;
+            if (details.episodes.length > 0) {
+                // Sort and use the closest match
+                details.episodes.sort((a, b) => a.num - b.num);
+                targetEpisode = details.episodes.find(e => e.num >= episodeNum) || details.episodes[details.episodes.length - 1];
+            }
         }
 
         if (!targetEpisode) {
-            throw new Error("No episodes found");
+            throw new Error(`Episode ${episodeNum} not found. Available: ${details.episodes.map(e => e.num).join(', ')}`);
         }
 
         const hash = targetEpisode.hash;
+        const seriesUrl = `https://animeheaven.me/anime.php?${details.animeId}`;
 
-        // Get gate.php
+        // Get gate.php with cookies
         const gateRes = await axios.get('https://animeheaven.me/gate.php', {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -246,7 +370,7 @@ async function getEpisodeLinks(animeUrl, episodeNum) {
         let links = {};
         let count = 1;
 
-        // Parse source tags
+        // Parse video sources
         const sourceRegex = /<source\s+src=['"]([^'"]+)['"]/gi;
         let srcMatch;
         while ((srcMatch = sourceRegex.exec(gateHtml)) !== null) {
@@ -260,26 +384,60 @@ async function getEpisodeLinks(animeUrl, episodeNum) {
             }
         }
 
-        // Parse Download link
+        // Parse iframe sources
+        const iframeRegex = /<iframe\s+src=['"]([^'"]+)['"]/gi;
+        let iframeMatch;
+        while ((iframeMatch = iframeRegex.exec(gateHtml)) !== null) {
+            let src = iframeMatch[1];
+            if (src && !src.includes('&error')) {
+                if (src.startsWith('//')) {
+                    src = 'https:' + src;
+                }
+                links[`Embed ${count}`] = src;
+                count++;
+            }
+        }
+
+        // Parse download links
         const downloadRegex = /<a\s+href=['"](https?:\/\/[a-z0-9]+\.animeheaven\.me\/video\.mp4\?[^'"]+)['"]/gi;
         let dlMatch = downloadRegex.exec(gateHtml);
         
         if (dlMatch) {
-            links[`Direct Download`] = dlMatch[1];
+            links['Direct Download'] = dlMatch[1];
         } else {
+            // Try to find any working link
             const workingLink = Object.values(links).find(l => l.includes('.animeheaven.me') && !l.includes('&error'));
             if (workingLink) {
-                links[`Direct Download`] = workingLink.replace(/&[a-z0-9]+$/, '&d');
+                links['Direct Download'] = workingLink.replace(/&[a-z0-9]+$/, '&d');
             }
         }
 
+        // If no links found, try alternative method
         if (Object.keys(links).length === 0) {
-            links['Fallback'] = animeUrl;
+            // Try to find video URL in script
+            const videoMatch = gateHtml.match(/file\s*:\s*['"]([^'"]+)['"]/i) || 
+                              gateHtml.match(/video\s*:\s*['"]([^'"]+)['"]/i) ||
+                              gateHtml.match(/src\s*:\s*['"]([^'"]+)['"]/i);
+            if (videoMatch) {
+                let src = videoMatch[1];
+                if (src && !src.includes('&error')) {
+                    if (src.startsWith('//')) {
+                        src = 'https:' + src;
+                    }
+                    links['Video Source'] = src;
+                }
+            }
+        }
+
+        // Final fallback
+        if (Object.keys(links).length === 0) {
+            links['Open in Browser'] = `https://animeheaven.me/gate.php?key=${hash}`;
         }
 
         return {
             episode: targetEpisode.num,
-            links
+            links: links,
+            totalEpisodes: details.episodes.length
         };
     } catch (error) {
         throw new Error(`Failed to get episode links: ${error.message}`);
@@ -312,7 +470,8 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             const episode = state.episodes.find(e => e.num === epNum);
             
             if (!episode) {
-                return reply(`❌ ${fancy.bold('Episode not found')}\n💡 ${fancy.italic(`Available: ${state.episodes.map(e => e.num).join(', ')}`)}`);
+                const available = state.episodes.map(e => e.num);
+                return reply(`❌ ${fancy.bold('Episode not found')}\n💡 ${fancy.italic(`Available episodes: ${available.slice(0, 20).join(', ')}${available.length > 20 ? '...' : ''}`)}`);
             }
 
             const loading = await reply(`🎬 ${fancy.italic('Fetching episode links...')}`);
@@ -322,15 +481,19 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 
                 let list = `🎬 ${fancy.bold(state.title)}
 📺 ${fancy.doubleStruck(`Episode ${epData.episode}`)}
+📊 ${fancy.doubleStruck(`Total: ${epData.totalEpisodes}`)}
 
 ${fancy.bold('📥 Download Links:')}\n`;
 
-                Object.entries(epData.links).forEach(([key, url], i) => {
-                    list += `${fancy.doubleStruck(String(i + 1))}. ${fancy.bold(key)}\n   ${fancy.italic(url.slice(0, 50))}...\n`;
+                const linkEntries = Object.entries(epData.links);
+                linkEntries.forEach(([key, url], i) => {
+                    list += `${fancy.doubleStruck(String(i + 1))}. ${fancy.bold(key)}\n   ${fancy.italic(url.slice(0, 60))}...\n\n`;
                 });
 
                 list += `
-💡 ${fancy.italic('Send .am <number> to get video')}
+💡 ${fancy.italic('Send .am <number> to download')}
+⏳ ${fancy.italic('3 min timeout')}
+
 ⚡ ${fancy.italic('Powered by ZETA MD')}`;
 
                 // Store links for download
@@ -348,6 +511,7 @@ ${fancy.bold('📥 Download Links:')}\n`;
                             image: { url: state.thumbnail },
                             caption: list
                         }, { quoted: mek });
+                        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                         return;
                     } catch (_) {}
                 }
@@ -375,16 +539,24 @@ ${fancy.bold('📥 Download Links:')}\n`;
             const loading = await reply(`📥 ${fancy.italic('Preparing download...')}\n${fancy.bold(key)}`);
 
             try {
-                // Send video
-                await conn.sendMessage(from, {
-                    video: { url: url },
-                    caption: `🎬 ${fancy.bold(state.title)}
+                // Check if it's a direct video link
+                if (url.includes('.mp4') || url.includes('video')) {
+                    await conn.sendMessage(from, {
+                        video: { url: url },
+                        caption: `🎬 ${fancy.bold(state.title)}
 📺 ${fancy.doubleStruck(`Episode ${state.episode}`)}
 📥 ${fancy.bold(key)}
 
 ⚡ ${fancy.italic('Powered by ZETA MD')}`,
-                    mimetype: 'video/mp4'
-                }, { quoted: mek });
+                        mimetype: 'video/mp4'
+                    }, { quoted: mek });
+                } else {
+                    // Send as document or text
+                    await reply(`📥 ${fancy.bold('Download Link')}:
+${url}
+
+${fancy.italic('Open in browser to download')}`);
+                }
 
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 
@@ -407,31 +579,41 @@ ${fancy.bold('📥 Download Links:')}\n`;
             }
 
             const selected = state.results[idx];
-            const loading = await reply(`🎬 ${fancy.italic('Fetching anime details...')}`);
+            const loading = await reply(`🎬 ${fancy.italic('Fetching anime details...')}\n${fancy.bold(selected.title)}`);
             
             try {
                 const details = await getAnimeDetails(selected.url);
                 
-                if (!details.episodes.length) {
-                    return reply(`❌ ${fancy.bold('No episodes found for this anime')}`);
+                if (!details.episodes || details.episodes.length === 0) {
+                    // Try alternative method - use direct episode page
+                    return reply(`❌ ${fancy.bold('No episodes found')}
+
+💡 ${fancy.italic('Try using direct episode URL:')}
+${fancy.bold(selected.url + '&ep=1')}
+
+⚡ ${fancy.italic('Powered by ZETA MD')}`);
                 }
 
                 let list = `🎬 ${fancy.bold(details.title)}
 
 📝 ${fancy.italic(details.description.slice(0, 150))}...
 
-${fancy.bold('📺 Available Episodes:')}\n`;
+📺 ${fancy.bold('Available Episodes:')} ${fancy.doubleStruck(String(details.episodes.length))}
 
-                // Show first 30 episodes
-                const displayEpisodes = details.episodes.slice(0, 30);
+`;
+
+                // Show episode numbers
+                const epNumbers = details.episodes.map(e => e.num);
+                const displayEps = epNumbers.slice(0, 40);
                 let epLine = '';
-                displayEpisodes.forEach((ep) => {
-                    epLine += `${fancy.doubleStruck(String(ep.num))} `;
+                displayEps.forEach((num, i) => {
+                    epLine += `${fancy.doubleStruck(String(num))} `;
+                    if ((i + 1) % 20 === 0) epLine += '\n';
                 });
-                list += epLine + '\n';
+                list += epLine;
 
-                if (details.episodes.length > 30) {
-                    list += `\n${fancy.italic(`+ ${details.episodes.length - 30} more episodes`)}\n`;
+                if (epNumbers.length > 40) {
+                    list += `\n${fancy.italic(`+ ${epNumbers.length - 40} more episodes`)}`;
                 }
 
                 list += `
