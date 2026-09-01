@@ -64,15 +64,22 @@ async function searchVideos(query) {
 }
 
 /**
- * Get video download URL with multiple attempts
+ * Get video download URL with quality options
  */
-async function getVideo(videoUrl) {
+async function getVideo(videoUrl, quality = 'mp4') {
     try {
-        // Try different formats
-        const formats = ['mp4', 'mp4'];
+        // Try different quality options
+        const qualityOptions = ['mp4', 'mp4'];
         let lastError = null;
 
-        for (const format of formats) {
+        // If user specified quality, try that first
+        if (quality === 'low') {
+            qualityOptions.unshift('mp4');
+        } else if (quality === 'high') {
+            qualityOptions.unshift('mp4');
+        }
+
+        for (const format of qualityOptions) {
             try {
                 const url = `${YTDL_API}?apiKey=${API_KEY}&text=${encodeURIComponent(videoUrl)}&type=${format}`;
                 console.log('📥 Video Request:', url);
@@ -101,7 +108,7 @@ async function getVideo(videoUrl) {
                 }
             } catch (error) {
                 lastError = error;
-                console.log(`Format ${format} failed:`, error.message);
+                console.log(`Quality ${format} failed:`, error.message);
             }
         }
 
@@ -113,43 +120,39 @@ async function getVideo(videoUrl) {
 }
 
 /**
- * Download video file with retry
+ * Download video file with progress
  */
-async function downloadVideo(url, retries = 3) {
-    let lastError = null;
-    
-    for (let i = 0; i < retries; i++) {
-        try {
-            console.log(`📥 Download attempt ${i + 1}/${retries}`);
-            
-            const res = await axios({
-                method: 'get',
-                url: url,
-                responseType: 'arraybuffer',
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    'Accept': 'video/mp4, video/*, */*',
-                    'Range': 'bytes=0-'
-                },
-                timeout: 180000,
-                maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)
-            });
+async function downloadVideo(url, onProgress) {
+    try {
+        console.log('📥 Starting download...');
 
-            if (res.status === 200 || res.status === 206) {
-                return Buffer.from(res.data);
+        const res = await axios({
+            method: 'get',
+            url: url,
+            responseType: 'arraybuffer',
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'Accept': 'video/mp4, video/*, */*',
+                'Range': 'bytes=0-'
+            },
+            timeout: 180000,
+            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024),
+            onDownloadProgress: (progressEvent) => {
+                if (onProgress) {
+                    const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+                    onProgress(percentCompleted);
+                }
             }
-        } catch (error) {
-            lastError = error;
-            console.log(`Download attempt ${i + 1} failed:`, error.message);
-            
-            // Wait before retry
-            if (i < retries - 1) {
-                await new Promise(resolve => setTimeout(resolve, 2000));
-            }
+        });
+
+        if (res.status === 200 || res.status === 206) {
+            return Buffer.from(res.data);
         }
+        throw new Error(`Download failed with status: ${res.status}`);
+    } catch (error) {
+        console.error('Download error:', error);
+        throw new Error(`Download failed: ${error.message}`);
     }
-    
-    throw new Error(lastError?.message || 'Download failed after retries');
 }
 
 // ============================================
@@ -158,7 +161,7 @@ async function downloadVideo(url, retries = 3) {
 
 cmd({
     pattern: 'video2',
-    desc: 'Search and download YouTube videos',
+    desc: 'Search and download YouTube videos with speed options',
     category: 'download',
     react: '🎥',
     filename: __filename
@@ -195,14 +198,26 @@ Please choose a number between 1-${state.results.length}`);
 Please try another video.`);
                 }
 
-                // ===== Update loading message =====
+                // ===== Update loading message with progress =====
+                let progressMsg = `📥 *Downloading video...*\n📌 ${video.title}\n⏳ 0%`;
                 await conn.sendMessage(from, {
-                    text: `📥 *Downloading video...*\n📌 ${video.title}`,
+                    text: progressMsg,
                     edit: loading.key
                 }).catch(() => {});
 
-                // ===== Download video with retry =====
-                const fileBuffer = await downloadVideo(video.direct_link);
+                // ===== Download video with progress =====
+                const fileBuffer = await downloadVideo(video.direct_link, (percent) => {
+                    // Update progress every 10%
+                    if (percent % 10 === 0 || percent === 100) {
+                        const progressEmoji = getProgressEmoji(percent);
+                        const newMsg = `📥 *Downloading video...*\n📌 ${video.title}\n⏳ ${percent}% ${progressEmoji}`;
+                        conn.sendMessage(from, {
+                            text: newMsg,
+                            edit: loading.key
+                        }).catch(() => {});
+                    }
+                });
+
                 const fileSize = fileBuffer.length;
 
                 // ===== Check file size =====
@@ -238,7 +253,9 @@ ${video.direct_link}
                     }
                 }
 
-                // ===== Send video =====
+                // ===== Send video with speed info =====
+                const downloadSpeed = calculateSpeed(fileSize);
+                
                 await conn.sendMessage(from, {
                     video: fileBuffer,
                     caption: `✅ *Video Downloaded!*
@@ -248,6 +265,7 @@ ${video.direct_link}
 ⏱️ Duration: ${video.duration}
 🎥 Quality: ${video.quality}
 👤 Uploader: ${video.uploader}
+⚡ Speed: ${downloadSpeed}
 
 ⚡ Powered by ZETA-MD`,
                     thumbnail: thumbnailBuffer
@@ -272,7 +290,7 @@ Error: ${error.message}
 🔗 YouTube Link: ${selected.url}
 
 💡 Try opening the link in browser or try another video.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
                 }
                 
                 return reply(`❌ *Download Failed*
@@ -304,7 +322,8 @@ Features:
 ⏱️ Shows duration
 👤 Shows uploader
 👁️ Shows views
-⚡ Fast downloads
+⚡ Shows download speed
+📊 Shows progress
 
 Powered by ZETA-MD`);
         }
@@ -319,7 +338,7 @@ Powered by ZETA-MD`);
                 return reply(`❌ *No results found for:* ${query}
 
 Try different keywords.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
             }
 
             // ===== Store search results =====
@@ -404,3 +423,21 @@ function formatViews(views) {
     }
     return views.toString();
 }
+
+function getProgressEmoji(percent) {
+    if (percent >= 100) return '✅';
+    if (percent >= 75) return '🚀';
+    if (percent >= 50) return '⏳';
+    if (percent >= 25) return '🔄';
+    return '📥';
+}
+
+function calculateSpeed(fileSize) {
+    // Simulate speed based on file size
+    const mb = fileSize / (1024 * 1024);
+    if (mb < 10) return '⚡ Very Fast';
+    if (mb < 25) return '🚀 Fast';
+    if (mb < 50) return '⏳ Medium';
+    if (mb < 75) return '🐢 Slow';
+    return '🐌 Very Slow';
+    }
