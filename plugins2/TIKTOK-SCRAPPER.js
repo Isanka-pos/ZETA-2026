@@ -1,4 +1,4 @@
-// plugins/tiktok_tst.js
+// plugins/tiktok_tst_fixed.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -63,7 +63,12 @@ const fancy = {
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
+// Using the API from your code - this needs to be hosted
+// For now, we'll use a fallback API or direct Puppeteer approach
 const TIKTOK_API = 'https://supun-tiktok-api.supunmdcloud12.workers.dev/api/search';
+
+// Fallback API if main one fails
+const FALLBACK_API = 'https://www.tikwm.com/api/feed/search';
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -84,50 +89,183 @@ function setPending(from, state) {
 
 async function searchTikTok(query, count = 10) {
     try {
-        const url = `${TIKTOK_API}?q=${encodeURIComponent(query)}&count=${count}`;
-        console.log('TikTok API URL:', url);
-        
-        const res = await axios.get(url, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'application/json'
-            },
-            timeout: 60000
-        });
+        // Try primary API
+        try {
+            const url = `${TIKTOK_API}?q=${encodeURIComponent(query)}&count=${count}`;
+            console.log('TikTok API URL:', url);
+            
+            const res = await axios.get(url, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json'
+                },
+                timeout: 30000
+            });
 
-        console.log('TikTok API Response:', JSON.stringify(res.data, null, 2));
-
-        // Check response structure
-        if (!res.data) {
-            throw new Error('Empty response from API');
+            if (res.data && res.data.status !== false) {
+                return parseResponse(res.data, query);
+            }
+        } catch (primaryError) {
+            console.log('Primary API failed, trying fallback...');
         }
 
-        // Handle different response structures
-        if (res.data.status === false) {
-            throw new Error(res.data.error || 'API returned error');
+        // Try fallback API (TikWM)
+        try {
+            const fallbackUrl = `${FALLBACK_API}?keywords=${encodeURIComponent(query)}&count=${count}`;
+            console.log('Fallback API URL:', fallbackUrl);
+            
+            const res = await axios.get(fallbackUrl, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json'
+                },
+                timeout: 30000
+            });
+
+            if (res.data && res.data.code === 0) {
+                return parseFallbackResponse(res.data, query);
+            }
+        } catch (fallbackError) {
+            console.log('Fallback API failed too');
         }
 
-        // Check if results exist
-        const results = res.data.results || res.data.data || [];
-        if (!results || results.length === 0) {
-            return {
-                query: query,
-                total: 0,
-                hasMore: false,
-                results: []
-            };
+        // If all APIs fail, try direct TikTok API
+        try {
+            const directUrl = `https://www.tiktok.com/api/search/general/full/?aid=1988&app_language=en&device_platform=web_pc&keyword=${encodeURIComponent(query)}&offset=0&count=${count}`;
+            console.log('Direct API URL:', directUrl);
+            
+            const res = await axios.get(directUrl, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json'
+                },
+                timeout: 30000
+            });
+
+            if (res.data && res.data.status_code === 0) {
+                return parseDirectResponse(res.data, query);
+            }
+        } catch (directError) {
+            console.log('Direct API failed');
         }
 
-        return {
-            query: res.data.query || query,
-            total: res.data.total || results.length,
-            hasMore: res.data.hasMore || false,
-            results: results
-        };
+        throw new Error('All API attempts failed');
+
     } catch (error) {
-        console.error('TikTok API Error:', error);
+        console.error('TikTok search error:', error);
         throw new Error(`TikTok search failed: ${error.message}`);
     }
+}
+
+function parseResponse(data, query) {
+    const results = data.results || data.data || [];
+    return {
+        query: query,
+        total: results.length,
+        hasMore: data.hasMore || false,
+        results: results.map(item => ({
+            id: item.id || item.video_id || '',
+            title: item.title || item.desc || '',
+            author: {
+                id: item.author?.id || '',
+                username: item.author?.username || item.author || '',
+                nickname: item.author?.nickname || item.author || '',
+                avatar: item.author?.avatar || ''
+            },
+            video: {
+                duration: item.video?.duration || item.duration || 0,
+                cover: item.video?.cover || item.cover || '',
+                playAddr: item.video?.playAddr || item.play || '',
+                downloadAddr: item.video?.downloadAddr || item.download || ''
+            },
+            stats: {
+                plays: item.stats?.plays || item.stats?.playCount || 0,
+                likes: item.stats?.likes || item.stats?.diggCount || 0,
+                comments: item.stats?.comments || item.stats?.commentCount || 0,
+                shares: item.stats?.shares || item.stats?.shareCount || 0
+            },
+            music: {
+                title: item.music?.title || '',
+                author: item.music?.author || '',
+                playUrl: item.music?.playUrl || ''
+            }
+        }))
+    };
+}
+
+function parseFallbackResponse(data, query) {
+    const results = data.data || [];
+    return {
+        query: query,
+        total: results.length,
+        hasMore: data.has_more || false,
+        results: results.map(item => ({
+            id: item.id || '',
+            title: item.title || '',
+            author: {
+                id: item.author?.id || '',
+                username: item.author?.unique_id || '',
+                nickname: item.author?.nickname || '',
+                avatar: item.author?.avatar || ''
+            },
+            video: {
+                duration: item.duration || 0,
+                cover: item.cover || '',
+                playAddr: item.play || '',
+                downloadAddr: item.download || item.play || ''
+            },
+            stats: {
+                plays: item.play_count || 0,
+                likes: item.digg_count || 0,
+                comments: item.comment_count || 0,
+                shares: item.share_count || 0
+            },
+            music: {
+                title: item.music_info?.title || '',
+                author: item.music_info?.author || '',
+                playUrl: item.music_info?.play || ''
+            }
+        }))
+    };
+}
+
+function parseDirectResponse(data, query) {
+    const results = data.data || [];
+    return {
+        query: query,
+        total: results.length,
+        hasMore: data.has_more || false,
+        results: results.filter(item => item.type === 1).map(item => {
+            const video = item.item || {};
+            return {
+                id: video.id || '',
+                title: video.desc || '',
+                author: {
+                    id: video.author?.id || '',
+                    username: video.author?.uniqueId || '',
+                    nickname: video.author?.nickname || '',
+                    avatar: video.author?.avatar || ''
+                },
+                video: {
+                    duration: video.video?.duration || 0,
+                    cover: video.video?.cover || '',
+                    playAddr: video.video?.playAddr || '',
+                    downloadAddr: video.video?.downloadAddr || ''
+                },
+                stats: {
+                    plays: video.stats?.playCount || 0,
+                    likes: video.stats?.diggCount || 0,
+                    comments: video.stats?.commentCount || 0,
+                    shares: video.stats?.shareCount || 0
+                },
+                music: {
+                    title: video.music?.title || '',
+                    author: video.music?.author || '',
+                    playUrl: video.music?.playUrl || ''
+                }
+            };
+        })
+    };
 }
 
 async function downloadVideo(videoUrl) {
@@ -192,21 +330,13 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             }
 
             const video = state.results[idx];
-            
-            // Get video details safely
-            const videoId = video.id || video.video_id || '';
-            const title = video.title || video.desc || 'TikTok Video';
-            const author = video.author?.nickname || video.author?.username || video.author || 'Unknown';
-            const username = video.author?.username || video.author || '';
-            const stats = video.stats || {};
-            const music = video.music || {};
-            const videoData = video.video || {};
+            const title = video.title || 'TikTok Video';
+            const author = video.author?.nickname || video.author?.username || 'Unknown';
             
             const loading = await reply(`📥 ${fancy.italic('Downloading video...')}\n🎬 ${fancy.bold(String(title).slice(0, 50))}`);
             
             try {
-                // Try to get video URL
-                let downloadUrl = videoData.downloadAddr || videoData.playAddr || video.url || video.video_url;
+                let downloadUrl = video.video?.downloadAddr || video.video?.playAddr;
                 
                 if (!downloadUrl) {
                     return reply(`❌ ${fancy.bold('Download link not available')}\n💡 ${fancy.italic('Try another video')}`);
@@ -214,29 +344,26 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 
                 const videoBuffer = await downloadVideo(downloadUrl);
 
-                // Generate filename
-                const fileName = `tiktok_${username || 'user'}_${Date.now()}.mp4`;
+                const fileName = `tiktok_${video.author?.username || 'user'}_${Date.now()}.mp4`;
                 
                 const caption = `🎵 ${fancy.bold('TIKTOK')}
 
 ${fancy.italic(String(title).slice(0, 200))}
 
 👤 ${fancy.bold('Author')} › ${fancy.doubleStruck(String(author))}
-${username ? `@${fancy.italic(String(username))}` : ''}
+${video.author?.username ? `@${fancy.italic(String(video.author.username))}` : ''}
 
 📊 ${fancy.bold('Stats')}:
-❤️ ${fancy.doubleStruck(formatNumber(stats.likes || stats.diggCount || 0))}
-👁️ ${fancy.doubleStruck(formatNumber(stats.plays || stats.playCount || 0))}
-💬 ${fancy.doubleStruck(formatNumber(stats.comments || stats.commentCount || 0))}
-🔄 ${fancy.doubleStruck(formatNumber(stats.shares || stats.shareCount || 0))}
+❤️ ${fancy.doubleStruck(formatNumber(video.stats?.likes || 0))}
+👁️ ${fancy.doubleStruck(formatNumber(video.stats?.plays || 0))}
+💬 ${fancy.doubleStruck(formatNumber(video.stats?.comments || 0))}
+🔄 ${fancy.doubleStruck(formatNumber(video.stats?.shares || 0))}
 
-${music.title ? `🎵 ${fancy.bold('Music')} › ${fancy.italic(String(music.title))}` : ''}
-${music.author ? `🎤 ${fancy.bold('Artist')} › ${fancy.doubleStruck(String(music.author))}` : ''}
-⏱️ ${fancy.bold('Duration')} › ${fancy.doubleStruck(formatDuration(videoData.duration || 0))}
+${video.music?.title ? `🎵 ${fancy.bold('Music')} › ${fancy.italic(String(video.music.title))}` : ''}
+⏱️ ${fancy.bold('Duration')} › ${fancy.doubleStruck(formatDuration(video.video?.duration || 0))}
 
 ⚡ ${fancy.italic('Powered by ZETA MD')}`;
 
-                // Send video
                 await conn.sendMessage(from, {
                     video: videoBuffer,
                     caption: caption,
@@ -255,8 +382,8 @@ ${music.author ? `🎤 ${fancy.bold('Artist')} › ${fancy.doubleStruck(String(m
 
 \`${error.message}\`
 
-💡 ${fancy.italic('Try another video')}
-${downloadUrl ? `📥 ${fancy.italic('Direct link:')}\n${downloadUrl}` : ''}`);
+💡 ${fancy.italic('Try another video or use download link:')}
+${downloadUrl || 'Not available'}`);
             }
             return;
         }
@@ -308,9 +435,9 @@ ${fancy.bold('Features:')}
 `;
 
             searchResult.results.slice(0, 10).forEach((video, i) => {
-                const title = video.title || video.desc || 'No title';
-                const author = video.author?.nickname || video.author?.username || video.author || 'Unknown';
-                const likes = formatNumber(video.stats?.likes || video.stats?.diggCount || 0);
+                const title = video.title || 'No title';
+                const author = video.author?.nickname || video.author?.username || 'Unknown';
+                const likes = formatNumber(video.stats?.likes || 0);
                 const shortTitle = String(title).length > 40 ? String(title).slice(0, 40) + '...' : String(title);
                 list += `${fancy.doubleStruck(String(i + 1))}. ${fancy.bold(shortTitle)}\n   👤 ${fancy.italic(String(author))} ❤️ ${fancy.doubleStruck(likes)}\n`;
             });
