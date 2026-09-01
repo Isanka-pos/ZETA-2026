@@ -99,9 +99,10 @@ async function downloadFile(url) {
             responseType: 'arraybuffer',
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'application/pdf, */*'
+                'Accept': 'application/pdf, application/octet-stream, */*'
             },
-            timeout: 120000 // 2 minutes
+            timeout: 180000, // 3 minutes
+            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024) // 110MB max
         });
 
         return Buffer.from(res.data);
@@ -112,14 +113,33 @@ async function downloadFile(url) {
 
 async function getFileSize(url) {
     try {
+        // Try HEAD request first
         const res = await axios.head(url, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
             },
-            timeout: 10000
+            timeout: 15000
         });
-        return parseInt(res.headers['content-length'] || '0');
-    } catch {
+        const size = parseInt(res.headers['content-length'] || '0');
+        if (size > 0) return size;
+        
+        // If HEAD fails, try GET with range
+        const rangeRes = await axios.get(url, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'Range': 'bytes=0-0'
+            },
+            timeout: 10000,
+            maxContentLength: 1000
+        });
+        const contentRange = rangeRes.headers['content-range'] || '';
+        const match = contentRange.match(/\/(\d+)/);
+        if (match) {
+            return parseInt(match[1]);
+        }
+        return 0;
+    } catch (error) {
+        console.log('File size check failed:', error.message);
         return 0;
     }
 }
@@ -144,7 +164,6 @@ function cleanTitle(title) {
 }
 
 function getFileName(title) {
-    // Clean title for filename
     let fileName = title
         .replace(/[^a-zA-Z0-9\u0D80-\u0DFF\s]/g, '')
         .replace(/\s+/g, '_')
@@ -198,26 +217,62 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 const title = details.title || selected.title || 'Paper';
                 const downloadUrl = details.download_url;
                 
-                // Check file size
-                const fileSize = await getFileSize(downloadUrl);
-                const sizeText = formatFileSize(fileSize);
-                
-                // Check if file is within WhatsApp limit
-                if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
-                    // Download and send directly
+                // Try to download directly without checking size first
+                // This will handle both small and large files
+                try {
+                    // Update loading message
                     await conn.sendMessage(from, {
-                        text: `📥 Downloading PDF...\n📦 Size: ${sizeText}`,
+                        text: `📥 Downloading PDF...\n📌 ${cleanTitle(title)}`,
                         edit: loading.key
                     }).catch(() => {});
 
+                    // Download the file with timeout
                     const fileBuffer = await downloadFile(downloadUrl);
-                    const fileName = getFileName(title);
+                    const fileSize = fileBuffer.length;
                     
-                    await conn.sendMessage(from, {
-                        document: fileBuffer,
-                        mimetype: 'application/pdf',
-                        fileName: fileName,
-                        caption: `✅ Paper Downloaded!
+                    // Check if file is within WhatsApp limit
+                    if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
+                        const fileName = getFileName(title);
+                        
+                        await conn.sendMessage(from, {
+                            document: fileBuffer,
+                            mimetype: 'application/pdf',
+                            fileName: fileName,
+                            caption: `✅ Paper Downloaded!
+
+📌 ${cleanTitle(title)}
+📦 Size: ${formatFileSize(fileSize)}
+📄 Format: PDF
+
+💡 Use with PDF reader
+⚡ Powered by ZETA MD`
+                        }, { quoted: mek });
+
+                        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                        
+                    } else if (fileSize > MAX_WHATSAPP_SIZE) {
+                        // File too large - send link
+                        await reply(`📥 Download Link:
+
+${downloadUrl}
+
+📌 ${cleanTitle(title)}
+📦 Size: ${formatFileSize(fileSize)}
+📄 Format: PDF
+
+⚠️ File is larger than 100MB (WhatsApp limit)
+💡 Open in browser to download
+⚡ Powered by ZETA MD`);
+                    } else {
+                        // File size unknown or zero
+                        // Try to send as document anyway
+                        if (fileBuffer.length > 1024) { // At least 1KB
+                            const fileName = getFileName(title);
+                            await conn.sendMessage(from, {
+                                document: fileBuffer,
+                                mimetype: 'application/pdf',
+                                fileName: fileName,
+                                caption: `✅ Paper Downloaded!
 
 📌 ${cleanTitle(title)}
 📦 Size: ${formatFileSize(fileBuffer.length)}
@@ -225,22 +280,31 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 
 💡 Use with PDF reader
 ⚡ Powered by ZETA MD`
-                    }, { quoted: mek });
+                            }, { quoted: mek });
+                        } else {
+                            // File seems empty, send link
+                            await reply(`📥 Download Link:
 
-                    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+${downloadUrl}
+
+📌 ${cleanTitle(title)}
+
+💡 Open in browser to download
+⚡ Powered by ZETA MD`);
+                        }
+                    }
+
+                } catch (downloadError) {
+                    console.error('Download error:', downloadError);
                     
-                } else {
-                    // File too large - send link
+                    // If download fails, send the link as fallback
                     await reply(`📥 Download Link:
 
 ${downloadUrl}
 
 📌 ${cleanTitle(title)}
-📦 Size: ${sizeText}
-📄 Format: PDF
 
-⚠️ File is larger than 100MB
-💡 Open in browser to download
+💡 Direct download failed. Open in browser to download.
 ⚡ Powered by ZETA MD`);
                 }
 
@@ -248,12 +312,8 @@ ${downloadUrl}
                 pending.delete(from);
 
             } catch (error) {
-                console.error('Download error:', error);
-                await reply(`❌ Download failed
-
-\`${error.message}\`
-
-💡 Try sending the link instead`);
+                console.error('Paper error:', error);
+                await reply(`❌ Error: ${error.message}`);
             }
             return;
         }
@@ -270,7 +330,6 @@ Examples:
 ${prefix}paper maths
 ${prefix}paper grade 11
 ${prefix}paper 1
-${prefix}paper 3
 
 Features:
 🔍 Search past papers
@@ -321,7 +380,6 @@ Powered by ZETA MD`;
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
             
-            // Try to send with thumbnail if available
             if (searchResult.results[0].thumbnail) {
                 try {
                     await conn.sendMessage(from, {
