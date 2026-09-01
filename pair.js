@@ -94,6 +94,9 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_STATUS_REPLY_TEXT: { type: String, default: 'Thanks for viewing my status! 🙏' },
     AUTO_REPLY: { type: Boolean, default: false },
     AUTO_REPLY_LIST: { type: Array, default: [] },
+    // 🔊 Auto Reply trigger ekak hit unahama, text ekata amatharava (nathnam eka
+    // wenuwata) TTS voice note (ptt) ekak evanna one nam — mypanel eken toggle karanawa.
+    AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false }  // owner-only .alwaysonline on/off — default OFF for everyone
@@ -144,6 +147,28 @@ const CommandUsageSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now, index: true }
 });
 const CommandUsage = mongoose.models.CommandUsage || mongoose.model('CommandUsage', CommandUsageSchema);
+
+// 🔊 Auto-Reply Voice — free Google Translate TTS endpoint eken text eka voice
+// (mp3) buffer ekakට convert karagannawa. API key ekක one na, ethakota rate-limit
+// hita text length ekක ~195 chars walata limit karala thiyenawa (Google eke
+// limit ekk gawata, dig text ekk dunnoth fail wenna puluwan nisa).
+const GOOGLE_TTS_LANG = process.env.AUTO_REPLY_VOICE_LANG || 'si'; // 'si' = Sinhala
+async function textToVoiceBuffer(text) {
+    try {
+        const clean = String(text || '').replace(/[*_~`>#]/g, '').trim().slice(0, 195);
+        if (!clean) return null;
+        const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${GOOGLE_TTS_LANG}&q=${encodeURIComponent(clean)}`;
+        const res = await axios.get(url, {
+            responseType: 'arraybuffer',
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            timeout: 15000
+        });
+        return Buffer.from(res.data);
+    } catch (e) {
+        console.log('⚠️ Auto-reply TTS failed:', e.message);
+        return null;
+    }
+}
 
 function generateUserPassword() {
     // 8 char alnum, mix karanawa (0/O, 1/I wage ehema wenas karanna amaru characters ain kara)
@@ -1204,7 +1229,7 @@ async function Pair(number, res = null) {
                 // NOTE: `isMe` check ain kala — self-bot ekaka owner ge own message ekath
                 // "fromMe: true" widiyata enawa nisa, eka exclude kaloth owner ge trigger
                 // ekakma react wenne nathi wela thibba (report unu bug eka meka).
-                if (!isCmd && currentSettings.AUTO_REPLY && Array.isArray(currentSettings.AUTO_REPLY_LIST) && currentSettings.AUTO_REPLY_LIST.length && body) {
+                if (!isCmd && (currentSettings.AUTO_REPLY || currentSettings.AUTO_REPLY_VOICE) && Array.isArray(currentSettings.AUTO_REPLY_LIST) && currentSettings.AUTO_REPLY_LIST.length && body) {
                     try {
                         const cleanBody = body.trim().toLowerCase();
                         const hit = currentSettings.AUTO_REPLY_LIST.find(p => p && p.trigger && p.trigger.toLowerCase() === cleanBody);
@@ -1213,7 +1238,18 @@ async function Pair(number, res = null) {
                                 await sock.sendPresenceUpdate('composing', from).catch(() => {});
                                 await new Promise(r => setTimeout(r, 500));
                             }
-                            await sock.sendMessage(from, { text: hit.response }, { quoted: mek });
+                            // 💬 Text reply — "Auto Reply" toggle eken control wenawa
+                            if (currentSettings.AUTO_REPLY) {
+                                await sock.sendMessage(from, { text: hit.response }, { quoted: mek });
+                            }
+                            // 🔊 Voice reply — "Auto Reply Voice" toggle eken vena venama control wenawa,
+                            // AUTO_REPLY off unath voice witharak on karagena innna puluwan.
+                            if (currentSettings.AUTO_REPLY_VOICE) {
+                                const voiceBuf = await textToVoiceBuffer(hit.response);
+                                if (voiceBuf) {
+                                    await sock.sendMessage(from, { audio: voiceBuf, mimetype: 'audio/mpeg', ptt: true }, { quoted: mek }).catch(() => {});
+                                }
+                            }
                         }
                     } catch (e) {}
                 }
@@ -1286,7 +1322,8 @@ async function Pair(number, res = null) {
                                 command, args, q, isPre, isGroup, sender, senderNumber,
                                 botNumber2, botNumber, pushname, isMe, isOwner,
                                 groupMetadata, groupName, participants,
-                                groupAdmins, isBotAdmins, isAdmins, reply
+                                groupAdmins, isBotAdmins, isAdmins, reply,
+                                settings: currentSettings
                             });
                         } else if (mek.q && cmd.on === 'text') {
                             cmd.function(sock, mek, m, {
