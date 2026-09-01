@@ -3,8 +3,6 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
-const fs = require('fs');
-const path = require('path');
 
 // ============================================
 // ===== CONFIGURATION =====
@@ -144,70 +142,6 @@ function getFileName(title) {
 }
 
 // ============================================
-// ===== BUTTON CREATION FUNCTIONS =====
-// ============================================
-
-function createResultButtons(results, prefix) {
-    const buttons = [];
-    const maxButtons = 10; // WhatsApp limit
-    
-    for (let i = 0; i < Math.min(results.length, maxButtons); i++) {
-        const num = i + 1;
-        buttons.push({
-            buttonId: `${prefix}paper ${num}`,
-            buttonText: { displayText: `📄 ${num}` },
-            type: 1
-        });
-    }
-    
-    // Add navigation buttons if more results
-    if (results.length > maxButtons) {
-        buttons.push({
-            buttonId: `${prefix}paper next`,
-            buttonText: { displayText: '➡️ Next' },
-            type: 1
-        });
-    }
-    
-    return buttons;
-}
-
-function createDownloadButtons(paperId) {
-    return [
-        {
-            buttonId: `download ${paperId}`,
-            buttonText: { displayText: '📥 Download PDF' },
-            type: 1
-        },
-        {
-            buttonId: `view ${paperId}`,
-            buttonText: { displayText: '📄 Preview' },
-            type: 1
-        },
-        {
-            buttonId: `back`,
-            buttonText: { displayText: '🔙 Back to Results' },
-            type: 1
-        }
-    ];
-}
-
-function createActionButtons() {
-    return [
-        {
-            buttonId: `help`,
-            buttonText: { displayText: '❓ Help' },
-            type: 1
-        },
-        {
-            buttonId: `search`,
-            buttonText: { displayText: '🔍 New Search' },
-            type: 1
-        }
-    ];
-}
-
-// ============================================
 // ===== MAIN COMMAND: .paper =====
 // ============================================
 
@@ -230,7 +164,9 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
         if (isReply && query && /^\d+$/.test(query)) {
             const idx = parseInt(query, 10) - 1;
             
+            // Get state from pending
             const state = pending.get(from);
+            
             if (!state || state.type !== 'search') {
                 return reply(`❌ No active search found.\n\nPlease search first:\n${prefix}paper <subject>`);
             }
@@ -264,7 +200,6 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
                     if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
                         const fileName = getFileName(title);
                         
-                        // Send PDF with download button
                         await conn.sendMessage(from, {
                             document: fileBuffer,
                             mimetype: 'application/pdf',
@@ -275,20 +210,8 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
 📦 Size: ${formatFileSize(fileSize)}
 📄 Format: PDF
 
-💡 Use with PDF reader`,
-                            buttons: [
-                                {
-                                    buttonId: `${prefix}paper ${idx + 1}`,
-                                    buttonText: { displayText: '📥 Download Again' },
-                                    type: 1
-                                },
-                                {
-                                    buttonId: `${prefix}paper back`,
-                                    buttonText: { displayText: '🔙 Back' },
-                                    type: 1
-                                }
-                            ],
-                            headerType: 1
+💡 Use with PDF reader
+⚡ Powered by ZETA MD`
                         }, { quoted: mek });
 
                         await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
@@ -328,54 +251,54 @@ ${downloadUrl}
         }
 
         // ============================================
-        // ===== NO ARGS - SHOW HELP WITH BUTTONS =====
+        // ===== HANDLE BACK BUTTON =====
         // ============================================
-        if (!query) {
-            const helpText = `📚 PAST PAPERS DOWNLOADER
+        if (query === 'back' || query === 'Back') {
+            const state = pending.get(from);
+            if (!state || state.type !== 'search') {
+                return reply(`📚 No active search. Start new search:\n${prefix}paper <subject>`);
+            }
 
-🔍 Search for past papers easily!
+            const results = state.results;
+            let list = `📚 PAST PAPERS SEARCH
 
-Examples:
-• ${prefix}paper maths
-• ${prefix}paper grade 11
-• ${prefix}paper english medium
+🔎 Search: ${state.query}
+📦 Results: ${results.length}
 
-📌 After search, use buttons to select
-⏳ Results expire in 5 minutes
+`;
 
-💡 PDF files < 100MB sent directly to WhatsApp!`;
+            results.slice(0, 15).forEach((item, i) => {
+                const title = item.title || 'Unknown';
+                const shortTitle = title.length > 55 ? title.slice(0, 55) + '...' : title;
+                list += `${i + 1}. ${shortTitle}\n`;
+            });
 
-            await conn.sendMessage(from, {
-                text: helpText,
-                buttons: [
-                    {
-                        buttonId: `help`,
-                        buttonText: { displayText: '❓ How to Use' },
-                        type: 1
-                    },
-                    {
-                        buttonId: `search`,
-                        buttonText: { displayText: '🔍 Start Search' },
-                        type: 1
-                    }
-                ],
-                headerType: 1
-            }, { quoted: mek });
+            if (results.length > 15) {
+                list += `\n+ ${results.length - 15} more results`;
+            }
+
+            list += `
+
+📌 Reply to this message with the number to download
+⏳ ${Math.floor((state.timeout?._idleTimeout || PENDING_TTL_MS) / 60000)} min timeout
+
+Powered by ZETA MD`;
+
+            await reply(list);
             return;
         }
 
         // ============================================
-        // ===== HANDLE BUTTON COMMANDS =====
+        // ===== HANDLE HELP =====
         // ============================================
-        if (query === 'help') {
+        if (query === 'help' || query === 'Help') {
             return reply(`📚 HOW TO USE
 
 1️⃣ Type ${prefix}paper <subject>
    Example: ${prefix}paper maths
 
-2️⃣ Results will appear with buttons
-   • Click number to download
-   • Click "Next" for more results
+2️⃣ Results will appear with numbers
+   Reply with the number to download
 
 3️⃣ PDF will download automatically
    • Files < 100MB sent directly
@@ -384,60 +307,37 @@ Examples:
 💡 Tips:
 • Use grade numbers: grade 11
 • Use subjects: maths, science, english
-• Use medium: sinhala, english`);
+• Use medium: sinhala, english
+
+📌 After search, use "back" to see results again`);
         }
 
-        if (query === 'search' || query === 'new') {
-            return reply(`🔍 Enter your search:
+        // ============================================
+        // ===== NO ARGS =====
+        // ============================================
+        if (!query) {
+            return reply(`📚 PAST PAPERS DOWNLOADER
 
-Example: ${prefix}paper maths
+Usage:
+${prefix}paper <subject/grade>
 
-You can search by:
-📚 Subject (maths, science, english)
-📖 Grade (07, 08, 09, 10, 11, 12, 13)
-🌐 Medium (sinhala, english, tamil)
-📅 Year (2026, 2025, 2024)`);
-        }
+Examples:
+${prefix}paper maths
+${prefix}paper grade 11
+${prefix}paper english medium
+${prefix}paper 2026
 
-        if (query === 'back' || query === 'back') {
-            const state = pending.get(from);
-            if (state && state.type === 'search') {
-                // Re-show results
-                const results = state.results;
-                const buttons = createResultButtons(results, prefix);
-                
-                let list = `📚 PAST PAPERS SEARCH
+Commands:
+back - Show results again
+help - Show help
 
-🔎 Search: ${state.query}
-📦 Results: ${results.length}
+Features:
+🔍 Search past papers
+📥 Download PDF files directly
+📚 Grade 07 - 13
+🎓 Term notes & model papers
 
-`;
-
-                results.slice(0, 10).forEach((item, i) => {
-                    const title = item.title || 'Unknown';
-                    const shortTitle = title.length > 50 ? title.slice(0, 50) + '...' : title;
-                    list += `${i + 1}. ${shortTitle}\n`;
-                });
-
-                if (results.length > 10) {
-                    list += `\n+ ${results.length - 10} more results`;
-                }
-
-                list += `\n\n📌 Click a button below to select`;
-
-                await conn.sendMessage(from, {
-                    text: list,
-                    buttons: buttons,
-                    headerType: 1
-                }, { quoted: mek });
-                return;
-            }
-            return reply(`📚 No active search. Start new search:\n${prefix}paper <subject>`);
-        }
-
-        if (query === 'next') {
-            // Handle next page (can be implemented if API supports pagination)
-            return reply(`📚 More results coming soon!`);
+Powered by ZETA MD`);
         }
 
         // ============================================
@@ -452,14 +352,13 @@ You can search by:
                 return reply(`❌ No papers found for: ${query}\n\nTry different keywords.`);
             }
 
-            setPending(from, {
+            // Store state
+            const state = {
                 type: 'search',
                 results: searchResult.results,
                 query: query
-            });
-
-            // Create buttons for results
-            const buttons = createResultButtons(searchResult.results, prefix);
+            };
+            setPending(from, state);
 
             let list = `📚 PAST PAPERS SEARCH
 
@@ -468,49 +367,41 @@ You can search by:
 
 `;
 
-            searchResult.results.slice(0, 10).forEach((item, i) => {
+            searchResult.results.slice(0, 15).forEach((item, i) => {
                 const title = item.title || 'Unknown';
-                const shortTitle = title.length > 50 ? title.slice(0, 50) + '...' : title;
+                const shortTitle = title.length > 55 ? title.slice(0, 55) + '...' : title;
                 list += `${i + 1}. ${shortTitle}\n`;
             });
 
-            if (searchResult.results.length > 10) {
-                list += `\n+ ${searchResult.results.length - 10} more results`;
+            if (searchResult.results.length > 15) {
+                list += `\n+ ${searchResult.results.length - 15} more results`;
             }
 
-            list += `\n\n📌 Click a button below to select\n⏳ 5 min timeout`;
+            list += `
 
-            // Send with buttons
-            const sentMsg = await conn.sendMessage(from, {
-                text: list,
-                buttons: buttons,
-                headerType: 1,
-                contextInfo: {
-                    mentionedJid: [sender],
-                    forwardingScore: 999,
-                    isForwarded: true
-                }
-            }, { quoted: mek });
+📌 Reply to this message with the number to download
+⏳ 5 min timeout
 
-            if (sentMsg && sentMsg.key) {
-                state.messageId = sentMsg.key.id;
-                state.chatId = from;
-                setPending(from, state);
-            }
+Commands:
+back - Show results again
+help - Show help
 
+Powered by ZETA MD`;
+
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            
             // Try to send with thumbnail
             if (searchResult.results[0].thumbnail) {
                 try {
                     await conn.sendMessage(from, {
                         image: { url: searchResult.results[0].thumbnail },
-                        caption: list,
-                        buttons: buttons,
-                        headerType: 1
+                        caption: list
                     }, { quoted: mek });
+                    return;
                 } catch (_) {}
             }
-
-            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            
+            await reply(list);
 
         } catch (error) {
             await reply(`❌ Search failed: ${error.message}`);
