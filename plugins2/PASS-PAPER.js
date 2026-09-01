@@ -158,14 +158,23 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
         const prefix = config.PREFIX || '.';
         const query = args.join(' ').trim();
 
+        console.log('📚 PAPER DEBUG:');
+        console.log('Query:', query);
+        console.log('isReply:', isReply);
+        console.log('Reply Message:', replyMessage ? 'Yes' : 'No');
+
         // ============================================
-        // ===== CHECK REPLY WITH NUMBER =====
+        // ===== HANDLE REPLY WITH NUMBER =====
         // ============================================
+        // Check if this is a reply and the content is a number
         if (isReply && query && /^\d+$/.test(query)) {
+            console.log('📚 Reply number detected:', query);
+            
             const idx = parseInt(query, 10) - 1;
             
             // Get state from pending
             const state = pending.get(from);
+            console.log('📚 State:', state ? 'Found' : 'Not found');
             
             if (!state || state.type !== 'search') {
                 return reply(`❌ No active search found.\n\nPlease search first:\n${prefix}paper <subject>`);
@@ -176,6 +185,8 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
             }
 
             const selected = state.results[idx];
+            console.log('📚 Selected:', selected.title);
+            
             const loading = await reply(`⏳ Preparing: ${selected.title}`);
             
             try {
@@ -251,6 +262,95 @@ ${downloadUrl}
         }
 
         // ============================================
+        // ===== ALSO CHECK NORMAL MESSAGE WITH NUMBER =====
+        // ============================================
+        // If user types just a number (not as reply), check if it's a selection
+        if (query && /^\d+$/.test(query) && !isReply) {
+            console.log('📚 Number typed directly:', query);
+            
+            const idx = parseInt(query, 10) - 1;
+            const state = pending.get(from);
+            
+            if (state && state.type === 'search') {
+                if (idx >= 0 && idx < state.results.length) {
+                    const selected = state.results[idx];
+                    const loading = await reply(`⏳ Preparing: ${selected.title}`);
+                    
+                    try {
+                        const details = await getPaperDetails(selected.url);
+                        
+                        if (!details.download_url) {
+                            return reply(`❌ Download link not available.\n\nTry another paper.`);
+                        }
+
+                        const title = details.title || selected.title || 'Paper';
+                        const downloadUrl = details.download_url;
+                        
+                        try {
+                            await conn.sendMessage(from, {
+                                text: `📥 Downloading PDF...\n📌 ${cleanTitle(title)}`,
+                                edit: loading.key
+                            }).catch(() => {});
+
+                            const fileBuffer = await downloadFile(downloadUrl);
+                            const fileSize = fileBuffer.length;
+                            
+                            if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
+                                const fileName = getFileName(title);
+                                
+                                await conn.sendMessage(from, {
+                                    document: fileBuffer,
+                                    mimetype: 'application/pdf',
+                                    fileName: fileName,
+                                    caption: `✅ Paper Downloaded!
+
+📌 ${cleanTitle(title)}
+📦 Size: ${formatFileSize(fileSize)}
+📄 Format: PDF
+
+💡 Use with PDF reader
+⚡ Powered by ZETA MD`
+                                }, { quoted: mek });
+
+                                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                                
+                            } else {
+                                await reply(`📥 Download Link:
+
+${downloadUrl}
+
+📌 ${cleanTitle(title)}
+📦 Size: ${formatFileSize(fileSize)}
+📄 Format: PDF
+
+⚠️ File is larger than 100MB
+💡 Open in browser to download`);
+                            }
+
+                        } catch (downloadError) {
+                            console.error('Download error:', downloadError);
+                            await reply(`📥 Download Link:
+
+${downloadUrl}
+
+📌 ${cleanTitle(title)}
+
+💡 Direct download failed. Open in browser to download.`);
+                        }
+
+                        if (state.timeout) clearTimeout(state.timeout);
+                        pending.delete(from);
+
+                    } catch (error) {
+                        console.error('Paper error:', error);
+                        await reply(`❌ Error: ${error.message}`);
+                    }
+                    return;
+                }
+            }
+        }
+
+        // ============================================
         // ===== NO ARGS =====
         // ============================================
         if (!query) {
@@ -267,7 +367,7 @@ ${prefix}paper english medium
 How to Download:
 1️⃣ Send: ${prefix}paper <subject>
 2️⃣ Results will appear with numbers
-3️⃣ Reply to that message with the number
+3️⃣ Reply to that message with the number OR just type the number
 
 Features:
 🔍 Search past papers
@@ -317,15 +417,15 @@ Powered by ZETA MD`);
 
             list += `
 
-📌 Reply to this message with the number to download
+📌 Reply to this message with the number OR just type the number
 ⏳ 5 min timeout
 
 Powered by ZETA MD`;
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
             
-            // Send the message and store its key for reply detection
-            const sentMsg = await conn.sendMessage(from, {
+            // Send the message
+            await conn.sendMessage(from, {
                 text: list,
                 contextInfo: {
                     mentionedJid: [sender],
@@ -333,12 +433,6 @@ Powered by ZETA MD`;
                     isForwarded: true
                 }
             }, { quoted: mek });
-
-            // Store message ID with state
-            if (sentMsg && sentMsg.key) {
-                state.messageId = sentMsg.key.id;
-                setPending(from, state);
-            }
             
             // Try to send with thumbnail
             if (searchResult.results[0].thumbnail) {
