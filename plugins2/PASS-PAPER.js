@@ -159,7 +159,7 @@ async (conn, mek, m, { from, reply, args, sender, isReply, replyMessage }) => {
         const query = args.join(' ').trim();
 
         // ============================================
-        // ===== HANDLE BUTTON CALLBACKS =====
+        // ===== CHECK REPLY WITH NUMBER =====
         // ============================================
         if (isReply && query && /^\d+$/.test(query)) {
             const idx = parseInt(query, 10) - 1;
@@ -251,68 +251,6 @@ ${downloadUrl}
         }
 
         // ============================================
-        // ===== HANDLE BACK BUTTON =====
-        // ============================================
-        if (query === 'back' || query === 'Back') {
-            const state = pending.get(from);
-            if (!state || state.type !== 'search') {
-                return reply(`📚 No active search. Start new search:\n${prefix}paper <subject>`);
-            }
-
-            const results = state.results;
-            let list = `📚 PAST PAPERS SEARCH
-
-🔎 Search: ${state.query}
-📦 Results: ${results.length}
-
-`;
-
-            results.slice(0, 15).forEach((item, i) => {
-                const title = item.title || 'Unknown';
-                const shortTitle = title.length > 55 ? title.slice(0, 55) + '...' : title;
-                list += `${i + 1}. ${shortTitle}\n`;
-            });
-
-            if (results.length > 15) {
-                list += `\n+ ${results.length - 15} more results`;
-            }
-
-            list += `
-
-📌 Reply to this message with the number to download
-⏳ ${Math.floor((state.timeout?._idleTimeout || PENDING_TTL_MS) / 60000)} min timeout
-
-Powered by ZETA MD`;
-
-            await reply(list);
-            return;
-        }
-
-        // ============================================
-        // ===== HANDLE HELP =====
-        // ============================================
-        if (query === 'help' || query === 'Help') {
-            return reply(`📚 HOW TO USE
-
-1️⃣ Type ${prefix}paper <subject>
-   Example: ${prefix}paper maths
-
-2️⃣ Results will appear with numbers
-   Reply with the number to download
-
-3️⃣ PDF will download automatically
-   • Files < 100MB sent directly
-   • Larger files get download link
-
-💡 Tips:
-• Use grade numbers: grade 11
-• Use subjects: maths, science, english
-• Use medium: sinhala, english
-
-📌 After search, use "back" to see results again`);
-        }
-
-        // ============================================
         // ===== NO ARGS =====
         // ============================================
         if (!query) {
@@ -325,11 +263,11 @@ Examples:
 ${prefix}paper maths
 ${prefix}paper grade 11
 ${prefix}paper english medium
-${prefix}paper 2026
 
-Commands:
-back - Show results again
-help - Show help
+How to Download:
+1️⃣ Send: ${prefix}paper <subject>
+2️⃣ Results will appear with numbers
+3️⃣ Reply to that message with the number
 
 Features:
 🔍 Search past papers
@@ -382,13 +320,25 @@ Powered by ZETA MD`);
 📌 Reply to this message with the number to download
 ⏳ 5 min timeout
 
-Commands:
-back - Show results again
-help - Show help
-
 Powered by ZETA MD`;
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            
+            // Send the message and store its key for reply detection
+            const sentMsg = await conn.sendMessage(from, {
+                text: list,
+                contextInfo: {
+                    mentionedJid: [sender],
+                    forwardingScore: 999,
+                    isForwarded: true
+                }
+            }, { quoted: mek });
+
+            // Store message ID with state
+            if (sentMsg && sentMsg.key) {
+                state.messageId = sentMsg.key.id;
+                setPending(from, state);
+            }
             
             // Try to send with thumbnail
             if (searchResult.results[0].thumbnail) {
@@ -397,11 +347,8 @@ Powered by ZETA MD`;
                         image: { url: searchResult.results[0].thumbnail },
                         caption: list
                     }, { quoted: mek });
-                    return;
                 } catch (_) {}
             }
-            
-            await reply(list);
 
         } catch (error) {
             await reply(`❌ Search failed: ${error.message}`);
