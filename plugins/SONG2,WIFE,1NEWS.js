@@ -8,7 +8,7 @@ const axios = require("axios");
 // =============================================
 // CONFIGURATION
 // =============================================
-const API_KEY = "hashu_cd4b0a9d325539de660602e7d8d38d61";
+const API_KEY = "hashu_a70f3f6beed64bebddc7c36026f813f5";
 
 // =============================================
 // SONG COMMAND - 🎵
@@ -203,86 +203,6 @@ async (conn, mek, m, { from, q, reply }) => {
 });
 
 // =============================================
-// AUTO AI REPLY (NO PREFIX / NO COMMAND)
-// Anyone who messages the bot in private gets exactly
-// ONE dynamic reply from the wife AI, bold + footer.
-// If they reply to that message, they get exactly one
-// more AI reply back the same way.
-// NOTE: no "forwarded from channel" tag here - that
-// spoofs the message's origin, which isn't something
-// I'll help build.
-// =============================================
-
-// Track message IDs we've already replied to, so we NEVER reply twice
-// to the same message even if the event fires more than once.
-const autoReplySeenIds = new Set();
-
-cmd({
-    on: "body",   // triggers on every incoming message body (no prefix/pattern needed)
-    filename: __filename
-},
-// Cooldown so a rapid-fire chat can't hammer the API (prevents future suspensions)
-const autoReplyCooldowns = new Map(); // senderNumber -> last reply timestamp
-const AUTO_REPLY_COOLDOWN_MS = 10 * 1000; // 10 seconds
-
-async (conn, mek, m, { from, body, isGroup, sender }) => {
-    try {
-        if (!body) return;
-
-        const msgId = mek?.key?.id;
-        if (!msgId) return;
-
-        // 1) Skip if this exact message was already handled
-        if (autoReplySeenIds.has(msgId)) return;
-
-        // 2) Skip anything flagged as sent by us
-        if (mek?.key?.fromMe) return;
-
-        // 3) Extra safety: skip if the sender number is literally the bot's own number
-        const botNumber = (conn?.user?.id || "").split(":")[0].split("@")[0];
-        const senderNumber = (sender || mek?.key?.participant || from || "").split("@")[0];
-        if (botNumber && senderNumber === botNumber) return;
-
-        if (isGroup) return; // only private chats - remove this line if you also want groups
-
-        // 4) Cooldown per sender - stops rapid messages from spamming the API
-        const now = Date.now();
-        const lastReply = autoReplyCooldowns.get(senderNumber) || 0;
-        if (now - lastReply < AUTO_REPLY_COOLDOWN_MS) return;
-        autoReplyCooldowns.set(senderNumber, now);
-
-        // Mark as seen BEFORE sending, so overlapping events can't double-fire
-        autoReplySeenIds.add(msgId);
-        // keep the set from growing forever
-        if (autoReplySeenIds.size > 2000) {
-            const first = autoReplySeenIds.values().next().value;
-            autoReplySeenIds.delete(first);
-        }
-
-        await conn.sendMessage(from, { react: { text: "💞", key: mek.key } });
-
-        const res = await axios.get(`${WIFE_API}?apiKey=${API_KEY}&text=${encodeURIComponent(body)}`);
-
-        if (!res.data || !res.data.success) {
-            await conn.sendMessage(from, {
-                text: `*තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*${FOOTER}`
-            }, { quoted: mek });
-            return;
-        }
-
-        const aiReply = res.data.results?.reply;
-        if (!aiReply) return;
-
-        await conn.sendMessage(from, {
-            text: `*${aiReply}*${FOOTER}`
-        }, { quoted: mek });
-
-    } catch (e) {
-        console.error("[AUTO-REPLY] Error:", e.message, JSON.stringify(e.response?.data));
-    }
-});
-
-// =============================================
 // NEWS COMMAND - 📰
 // =============================================
 const NEWS_BASE = "https://hashu-apis-production.up.railway.app/api/news";
@@ -388,3 +308,4 @@ async (conn, mek, m, { from, reply }) => {
 // =============================================
 // EXPORT ALL COMMANDS
 // =============================================
+
