@@ -101,25 +101,58 @@ async function getCartoonDetails(url) {
 }
 
 /**
- * Download video file
+ * Download video file with better handling
  */
 async function downloadVideo(url) {
     try {
+        console.log('📥 Downloading from:', url);
+        
         const res = await axios({
             method: 'get',
             url: url,
             responseType: 'arraybuffer',
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'video/mp4, video/*, */*'
+                'Accept': 'video/mp4, video/*, */*',
+                'Range': 'bytes=0-'
             },
-            timeout: 180000,
-            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)
+            timeout: 300000, // 5 minutes
+            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024),
+            onDownloadProgress: (progressEvent) => {
+                if (progressEvent.total) {
+                    const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+                    console.log(`📥 Download progress: ${percent}%`);
+                }
+            }
         });
 
-        return Buffer.from(res.data);
+        if (res.status === 200 || res.status === 206) {
+            const buffer = Buffer.from(res.data);
+            console.log(`📥 Download complete: ${buffer.length} bytes`);
+            return buffer;
+        }
+        throw new Error(`Download failed with status: ${res.status}`);
     } catch (error) {
+        console.error('Download error:', error);
         throw new Error(`Download failed: ${error.message}`);
+    }
+}
+
+/**
+ * Get file size from URL
+ */
+async function getFileSize(url) {
+    try {
+        const res = await axios.head(url, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            },
+            timeout: 10000
+        });
+        return parseInt(res.headers['content-length'] || '0');
+    } catch (error) {
+        console.log('File size check failed:', error.message);
+        return 0;
     }
 }
 
@@ -166,7 +199,8 @@ Please choose a number between 1-${state.results.length}`);
                     title: details.title,
                     episodes: details.episodes,
                     download_links: details.download_links,
-                    total_episodes: details.total_episodes
+                    total_episodes: details.total_episodes,
+                    thumbnail: selected.thumbnail
                 });
 
                 // ===== Create episode list =====
@@ -195,13 +229,24 @@ Please choose a number between 1-${state.results.length}`);
 
                 list += `
 Send ${prefix}cartoon2 <number> to download episode
-Send ${prefix}cartoon2 dl <number> for direct download link
 ⏳ 5 min timeout
 
 ⚡ Powered by ZETA-MD`;
 
                 // ===== Delete loading message =====
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                
+                // ===== Send with thumbnail =====
+                if (selected.thumbnail) {
+                    try {
+                        await conn.sendMessage(from, {
+                            image: { url: selected.thumbnail },
+                            caption: list
+                        }, { quoted: mek });
+                        return;
+                    } catch (_) {}
+                }
+                
                 await reply(list);
 
             } catch (error) {
@@ -225,37 +270,48 @@ Please choose 1-${state.episodes.length}`);
                 }
 
                 const episode = state.episodes[idx];
+                const episodeNum = episode.episode || idx + 1;
                 const loading = await reply(`⏳ *Preparing episode...*
-📌 ${state.title} - Episode ${episode.episode || idx + 1}`);
+📌 ${state.title} - Episode ${episodeNum}`);
 
                 try {
                     // ===== Get stream URL =====
-                    const streamUrl = episode.stream_url;
+                    let streamUrl = episode.stream_url;
                     if (!streamUrl) {
                         return reply(`❌ *Stream URL not available!*`);
                     }
 
-                    // ===== Download video =====
+                    // ===== Fix URL if needed =====
+                    if (streamUrl.includes('//')) {
+                        streamUrl = streamUrl.replace(/\/\//g, '/');
+                        streamUrl = streamUrl.replace('https:/', 'https://');
+                    }
+
+                    console.log('📥 Stream URL:', streamUrl);
+
+                    // ===== Check file size first =====
+                    const fileSize = await getFileSize(streamUrl);
+                    console.log(`📦 File size: ${fileSize} bytes`);
+
+                    // ===== Update loading message =====
                     await conn.sendMessage(from, {
-                        text: `📥 *Downloading episode...*\n📌 ${state.title} - Episode ${episode.episode || idx + 1}`,
+                        text: `📥 *Downloading episode...*\n📌 ${state.title} - Episode ${episodeNum}\n📦 Size: ${formatFileSize(fileSize)}`,
                         edit: loading.key
                     }).catch(() => {});
 
+                    // ===== Download video =====
                     const fileBuffer = await downloadVideo(streamUrl);
-                    const fileSize = fileBuffer.length;
+                    const actualSize = fileBuffer.length;
 
-                    // ===== Check file size =====
-                    if (fileSize > MAX_WHATSAPP_SIZE) {
-                        return reply(`📥 *Download Link*
+                    console.log(`📦 Downloaded size: ${actualSize} bytes`);
 
-${streamUrl}
+                    // ===== Check if download was successful =====
+                    if (actualSize < 1024) {
+                        return reply(`❌ *Download failed!*
+File is too small (${formatFileSize(actualSize)})
+This might be an invalid URL.
 
-📌 ${state.title}
-📺 Episode ${episode.episode || idx + 1}
-📦 Size: ${formatFileSize(fileSize)}
-
-⚠️ File is larger than 100MB (WhatsApp limit)
-💡 Open in browser to download
+💡 Try using a different episode.
 ⚡ Powered by ZETA-MD`);
                     }
 
@@ -265,8 +321,8 @@ ${streamUrl}
                         caption: `✅ *Episode Downloaded!*
 
 📌 ${state.title}
-📺 Episode ${episode.episode || idx + 1}: ${episode.title || 'Episode'}
-📦 Size: ${formatFileSize(fileSize)}
+📺 Episode ${episodeNum}: ${episode.title || 'Episode'}
+📦 Size: ${formatFileSize(actualSize)}
 
 ⚡ Powered by ZETA-MD`,
                         mimetype: 'video/mp4'
@@ -280,41 +336,22 @@ ${streamUrl}
                 } catch (error) {
                     console.error('❌ Download error:', error);
                     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                    
+                    // ===== Send direct link as fallback =====
+                    const streamUrl = episode.stream_url;
                     return reply(`❌ *Download Failed*
 
-${error.message}
-
-💡 Try using: ${config.PREFIX}cartoon2 dl ${idx + 1} for direct link
-⚡ Powered by ZETA-MD`);
-                }
-                return;
-            }
-
-            // ===== Direct download link =====
-            if (args.length === 2 && args[0].toLowerCase() === 'dl' && /^\d+$/.test(args[1])) {
-                const idx = parseInt(args[1], 10) - 1;
-                
-                if (idx < 0 || idx >= state.episodes.length) {
-                    return reply(`❌ *Invalid episode number!*
-Please choose 1-${state.episodes.length}`);
-                }
-
-                const episode = state.episodes[idx];
-                const streamUrl = episode.stream_url;
-                
-                if (!streamUrl) {
-                    return reply(`❌ *Stream URL not available!*`);
-                }
-
-                return reply(`📥 *Direct Download Link*
+Error: ${error.message}
 
 📌 ${state.title}
-📺 Episode ${episode.episode || idx + 1}: ${episode.title || 'Episode'}
+📺 Episode ${episodeNum}
 
-🔗 ${streamUrl}
+🔗 Direct Link: ${streamUrl || 'Not available'}
 
 💡 Open in browser to download
 ⚡ Powered by ZETA-MD`);
+                }
+                return;
             }
         }
 
@@ -326,13 +363,11 @@ Usage:
 ${prefix}cartoon2 <search term>
 ${prefix}cartoon2 <number> (to select cartoon)
 ${prefix}cartoon2 <episode number> (to download episode)
-${prefix}cartoon2 dl <episode number> (for direct link)
 
 Examples:
 ${prefix}cartoon2 ben 10
 ${prefix}cartoon2 1
 ${prefix}cartoon2 3
-${prefix}cartoon2 dl 3
 
 Features:
 🔍 Search Sinhala cartoons
@@ -427,4 +462,4 @@ function formatFileSize(bytes) {
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
     return (bytes / Math.pow(1024, i)).toFixed(2) + ' ' + sizes[i];
-}
+                                                  }
