@@ -3,6 +3,8 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
+const fs = require('fs');
+const path = require('path');
 
 // ============================================
 // ===== CONFIGURATION =====
@@ -30,6 +32,7 @@ function setPending(from, state) {
 async function searchSubtitles(query) {
     try {
         const url = `${API_BASE}/search?apiKey=${API_KEY}&url=${encodeURIComponent(query)}`;
+        console.log('Search URL:', url);
         
         const res = await axios.get(url, {
             headers: {
@@ -38,6 +41,8 @@ async function searchSubtitles(query) {
             },
             timeout: 30000
         });
+
+        console.log('Search Response:', JSON.stringify(res.data, null, 2));
 
         if (!res.data || !res.data.success) {
             throw new Error(res.data?.message || 'Search failed');
@@ -49,6 +54,7 @@ async function searchSubtitles(query) {
             results: res.data.results || []
         };
     } catch (error) {
+        console.error('Search error:', error);
         throw new Error(`Search failed: ${error.message}`);
     }
 }
@@ -57,6 +63,7 @@ async function getSubtitleDetails(url) {
     try {
         const encodedUrl = encodeURIComponent(url);
         const apiUrl = `${API_BASE}/dl?apiKey=${API_KEY}&url=${encodedUrl}`;
+        console.log('Download URL:', apiUrl);
         
         const res = await axios.get(apiUrl, {
             headers: {
@@ -66,12 +73,15 @@ async function getSubtitleDetails(url) {
             timeout: 30000
         });
 
+        console.log('Download Response:', JSON.stringify(res.data, null, 2));
+
         if (!res.data || !res.data.success) {
             throw new Error(res.data?.message || 'Failed to get subtitle details');
         }
 
         return res.data.data;
     } catch (error) {
+        console.error('Subtitle details error:', error);
         throw new Error(`Failed to get subtitle details: ${error.message}`);
     }
 }
@@ -84,7 +94,7 @@ async function downloadSubtitleFile(downloadUrl) {
             responseType: 'arraybuffer',
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'application/json, text/plain, */*'
+                'Accept': 'text/plain, */*'
             },
             timeout: 60000
         });
@@ -108,11 +118,20 @@ function cleanTitle(title) {
         .trim();
 }
 
-function getFileExtension(contentType) {
-    if (contentType.includes('text/plain')) return '.srt';
-    if (contentType.includes('application/json')) return '.json';
-    if (contentType.includes('application/x-subrip')) return '.srt';
-    return '.srt';
+function extractTitleFromUrl(url) {
+    try {
+        const decoded = decodeURIComponent(url);
+        const match = decoded.match(/\/([^\/]+?)(?:-\d{4})?-(?:sinhala-subtitle|sinhala-sub)/i);
+        if (match) {
+            return match[1].replace(/-/g, ' ').trim();
+        }
+        const urlObj = new URL(url);
+        const pathParts = urlObj.pathname.split('/');
+        const lastPart = pathParts[pathParts.length - 1];
+        return lastPart.replace(/-/g, ' ').trim();
+    } catch {
+        return 'Subtitle';
+    }
 }
 
 // ============================================
@@ -121,7 +140,7 @@ function getFileExtension(contentType) {
 
 cmd({
     pattern: 'zsub',
-    desc: 'Search & download Sinhala subtitles (Fast)',
+    desc: 'Search & download Sinhala subtitles',
     category: 'download',
     react: '📝',
     filename: __filename
@@ -160,16 +179,26 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                     return reply(`❌ Download link not available\n\nTry another subtitle.`);
                 }
 
-                // Fast download and send
+                // Try to download and send subtitle file
                 try {
                     const fileBuffer = await downloadSubtitleFile(downloadUrl);
                     const fileName = `${title.replace(/[^a-zA-Z0-9]/g, '_')}.srt`;
+                    
+                    // Check if it's a valid subtitle file
+                    if (fileBuffer.length < 100) {
+                        throw new Error('File too small - maybe not a subtitle');
+                    }
                     
                     await conn.sendMessage(from, {
                         document: fileBuffer,
                         mimetype: 'text/plain',
                         fileName: fileName,
-                        caption: `✅ Subtitle Downloaded!\n\n📌 Title: ${title}\n📦 Size: ${(fileBuffer.length / 1024).toFixed(1)} KB\n\nUse this .srt file with your video player.`
+                        caption: `✅ Subtitle Downloaded!
+
+📌 Title: ${title}
+📦 Size: ${(fileBuffer.length / 1024).toFixed(1)} KB
+
+Use this .srt file with your video player.`
                     }, { quoted: mek });
 
                     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
@@ -179,7 +208,13 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                     
                 } catch (downloadError) {
                     // If download fails, send the link
-                    await reply(`📥 Download Link:\n\n${downloadUrl}\n\nOpen in browser to download the subtitle.`);
+                    await reply(`📥 Download Link:
+
+${downloadUrl}
+
+Open in browser to download the subtitle.
+
+Title: ${title}`);
                 }
 
             } catch (error) {
@@ -205,7 +240,6 @@ Features:
 🔍 Search Sinhala subtitles
 📥 Download .srt files
 🎬 Movies & Series
-📺 TV Shows
 
 Powered by ZETA MD`);
         }
