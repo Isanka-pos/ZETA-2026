@@ -203,6 +203,63 @@ async (conn, mek, m, { from, q, reply }) => {
 });
 
 // =============================================
+// WIFE AI - AUTO REPLY (NO PREFIX / NO COMMAND)
+// Only replies to this specific number: 94765901096
+// =============================================
+const AUTO_WIFE_ALLOWED_NUMBER = "94765901096";
+
+cmd({
+    on: "body",           // triggers on every incoming message body (no prefix/pattern needed)
+    filename: __filename
+},
+async (conn, mek, m, { from, body, sender, isGroup, reply }) => {
+    try {
+        if (!body) return;
+        if (isGroup) return; // only handle private chats for this number
+
+        // sender is usually like "94765901096@s.whatsapp.net" - extract the raw number
+        const senderNumber = (sender || from || "").split("@")[0];
+
+        if (senderNumber !== AUTO_WIFE_ALLOWED_NUMBER) return; // ignore everyone else
+
+        await conn.sendMessage(from, { react: { text: "💞", key: mek.key } });
+
+        const res = await axios.get(`${WIFE_API}?apiKey=${API_KEY}&text=${encodeURIComponent(body)}`);
+
+        if (!res.data.success) {
+            return await reply("❌ *තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*");
+        }
+
+        const aiReply = res.data.results.reply;
+
+        await conn.sendMessage(from, {
+            text: aiReply + FOOTER,
+            contextInfo: {
+                forwardingScore: 999,
+                isForwarded: true,
+                forwardedNewsletterMessageInfo: {
+                    newsletterJid: '120363000000000000@newsletter',
+                    newsletterName: 'ZETA MD OFFICIAL',
+                    serverMessageId: 143
+                }
+            }
+        }, {
+            quoted: mek,
+            additionalNodes: [
+                {
+                    tag: "bot",
+                    attrs: { biz_bot: "1" },
+                    content: [{ tag: "feedback", attrs: { type: "thumbs" } }]
+                }
+            ]
+        });
+
+    } catch (e) {
+        console.error("Auto Wife AI Error:", e.message);
+    }
+});
+
+// =============================================
 // NEWS COMMAND - 📰
 // =============================================
 const NEWS_BASE = "https://hashu-apis-production.up.railway.app/api/news";
