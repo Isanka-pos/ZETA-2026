@@ -219,7 +219,7 @@ ${video.direct_link}
 
 ⚠️ File is larger than 100MB (WhatsApp limit)
 💡 Open in browser to download
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
                 }
 
                 // ===== Get thumbnail =====
@@ -249,7 +249,7 @@ ${video.direct_link}
 🎥 Quality: ${video.quality}
 👤 Uploader: ${video.uploader}
 
-⚡ Powered by ZANTA-MD`,
+⚡ Powered by ZETA-MD`,
                     thumbnail: thumbnailBuffer
                 }, { quoted: mek });
 
@@ -272,7 +272,7 @@ Error: ${error.message}
 🔗 YouTube Link: ${selected.url}
 
 💡 Try opening the link in browser or try another video.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
                 }
                 
                 return reply(`❌ *Download Failed*
@@ -280,7 +280,7 @@ Error: ${error.message}
 ${error.message}
 
 Please try again or select another video.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
             }
             return;
         }
@@ -306,7 +306,7 @@ Features:
 👁️ Shows views
 ⚡ Fast downloads
 
-Powered by ZANTA-MD`);
+Powered by ZETA-MD`);
         }
 
         // ===== Search videos =====
@@ -319,7 +319,7 @@ Powered by ZANTA-MD`);
                 return reply(`❌ *No results found for:* ${query}
 
 Try different keywords.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
             }
 
             // ===== Store search results =====
@@ -349,7 +349,7 @@ Try different keywords.
 Send ${prefix}video2 <number> to download
 ⏳ 5 min timeout
 
-⚡ Powered by ZANTA-MD`;
+⚡ Powered by ZETA-MD`;
 
             // ===== Delete loading message =====
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
@@ -375,7 +375,7 @@ Send ${prefix}video2 <number> to download
 ${error.message}
 
 Please try again with different keywords.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
         }
 
     } catch (error) {
