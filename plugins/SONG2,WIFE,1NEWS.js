@@ -203,15 +203,15 @@ async (conn, mek, m, { from, q, reply }) => {
 });
 
 // =============================================
-// AUTO SINGLE-REPLY (NO PREFIX / NO COMMAND)
-// Anyone who messages the bot gets exactly ONE bold
-// reply (with footer). If they reply to that message,
-// they get exactly one more reply back the same way.
+// AUTO AI REPLY (NO PREFIX / NO COMMAND)
+// Anyone who messages the bot in private gets exactly
+// ONE dynamic reply from the wife AI, bold + footer.
+// If they reply to that message, they get exactly one
+// more AI reply back the same way.
 // NOTE: no "forwarded from channel" tag here - that
 // spoofs the message's origin, which isn't something
 // I'll help build.
 // =============================================
-const AUTO_REPLY_TEXT = "ඔයාගේ මැසේජ් එක ලැබුණා 🙏"; // <-- change this to whatever text you want sent
 
 // Track message IDs we've already replied to, so we NEVER reply twice
 // to the same message even if the event fires more than once.
@@ -249,8 +249,21 @@ async (conn, mek, m, { from, body, isGroup, sender }) => {
             autoReplySeenIds.delete(first);
         }
 
+        await conn.sendMessage(from, { react: { text: "💞", key: mek.key } });
+
+        const res = await axios.get(`${WIFE_API}?apiKey=${API_KEY}&text=${encodeURIComponent(body)}`);
+
+        if (!res.data.success) {
+            await conn.sendMessage(from, {
+                text: `*තාම බැහැ පැටියෝ, පස්සේ ට්‍රයි කරන්න..*${FOOTER}`
+            }, { quoted: mek });
+            return;
+        }
+
+        const aiReply = res.data.results.reply;
+
         await conn.sendMessage(from, {
-            text: `*${AUTO_REPLY_TEXT}*${FOOTER}`
+            text: `*${aiReply}*${FOOTER}`
         }, { quoted: mek });
 
     } catch (e) {
