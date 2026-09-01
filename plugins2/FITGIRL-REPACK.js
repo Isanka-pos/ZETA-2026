@@ -1,8 +1,10 @@
-// plugins/fitgirl_fg.js
+// plugins/fitgirl_fg_download.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
+const fs = require('fs');
+const path = require('path');
 
 // ============================================
 // ===== FANCY TEXT STYLES =====
@@ -64,6 +66,7 @@ const fancy = {
 // ===== CONFIGURATION =====
 // ============================================
 const API_BASE = 'https://supun-fitgirl-api.supunmdcloud12.workers.dev/api';
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB (WhatsApp limit is 2GB, but we keep it safe)
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -86,9 +89,7 @@ async function searchGames(query, page = 1) {
     try {
         const url = `${API_BASE}/search?q=${encodeURIComponent(query)}&page=${page}`;
         const res = await axios.get(url, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-            },
+            headers: { 'User-Agent': 'Mozilla/5.0' },
             timeout: 30000
         });
 
@@ -111,9 +112,7 @@ async function getGameDetails(gameUrl) {
     try {
         const url = `${API_BASE}/game?url=${encodeURIComponent(gameUrl)}`;
         const res = await axios.get(url, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-            },
+            headers: { 'User-Agent': 'Mozilla/5.0' },
             timeout: 30000
         });
 
@@ -128,23 +127,85 @@ async function getGameDetails(gameUrl) {
 }
 
 // ============================================
-// ===== HELPER FUNCTIONS =====
+// ===== FILE DOWNLOAD FUNCTION =====
 // ============================================
 
-function extractDownloadLinks(description) {
+async function downloadFile(url, filePath) {
+    const writer = fs.createWriteStream(filePath);
+    const response = await axios({
+        method: 'get',
+        url: url,
+        responseType: 'stream',
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Referer': 'https://fitgirl-repacks.site/'
+        },
+        timeout: 600000, // 10 minutes timeout
+        maxContentLength: MAX_FILE_SIZE
+    });
+
+    const totalLength = response.headers['content-length'];
+    let downloadedLength = 0;
+
+    response.data.on('data', (chunk) => {
+        downloadedLength += chunk.length;
+        const progress = (downloadedLength / totalLength * 100).toFixed(1);
+        // Progress can be logged here if needed
+    });
+
+    response.data.pipe(writer);
+
+    return new Promise((resolve, reject) => {
+        writer.on('finish', resolve);
+        writer.on('error', reject);
+        response.data.on('error', reject);
+    });
+}
+
+function getFileSize(url) {
+    return new Promise((resolve) => {
+        axios.head(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            timeout: 10000
+        })
+        .then(res => {
+            const size = parseInt(res.headers['content-length'] || '0');
+            resolve(size);
+        })
+        .catch(() => resolve(0));
+    });
+}
+
+function formatSize(bytes) {
+    if (bytes === 0) return 'Unknown';
+    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(1024));
+    return (bytes / Math.pow(1024, i)).toFixed(2) + ' ' + sizes[i];
+}
+
+// ============================================
+// ===== LINK EXTRACTION =====
+// ============================================
+
+function extractAllLinks(description) {
     const links = [];
     
-    const linkPatterns = [
-        /https?:\/\/[^\s]+\.(?:com|net|org|me|to)\/[^\s<>"']+/gi,
-        /https?:\/\/[^\s]+\.(?:zip|rar|7z|exe)[^\s<>"']*/gi,
-        /magnet:\?xt=urn:btih:[a-fA-F0-9]+/gi
+    const patterns = [
+        /https?:\/\/[^\s]+\.(?:com|net|org|me|to|cc|link|club|site|online)\/[^\s<>"'\n]+/gi,
+        /https?:\/\/[^\s]+\.(?:zip|rar|7z|exe|iso|bin|cue|pdf|txt|jpg|png)[^\s<>"'\n]*/gi,
+        /https?:\/\/datanodes\.to\/[^\s<>"'\n]+/gi,
+        /https?:\/\/fuckingfast\.co\/[^\s<>"'\n]+/gi,
+        /https?:\/\/multiup\.org\/[^\s<>"'\n]+/gi,
+        /https?:\/\/dropark\.to\/[^\s<>"'\n]+/gi,
+        /https?:\/\/nitroflare\.com\/[^\s<>"'\n]+/gi,
+        /magnet:\?xt=urn:btih:[a-fA-F0-9]+[^\s<>"'\n]*/gi
     ];
 
-    for (const pattern of linkPatterns) {
+    for (const pattern of patterns) {
         const matches = description.match(pattern);
         if (matches) {
             for (const match of matches) {
-                if (!links.includes(match)) {
+                if (!links.includes(match) && !match.includes('&error')) {
                     links.push(match);
                 }
             }
@@ -164,7 +225,7 @@ function extractGameInfo(description) {
         platform: 'PC'
     };
 
-    const genreMatch = description.match(/Genres\/Tags:\s*([^\n]+)/i);
+    const genreMatch = description.match(/Genres?\/Tags?:\s*([^\n]+)/i);
     if (genreMatch) info.genres = genreMatch[1].trim();
 
     const companyMatch = description.match(/Companies?:\s*([^\n]+)/i);
@@ -182,18 +243,13 @@ function extractGameInfo(description) {
     return info;
 }
 
-function formatSize(size) {
-    if (!size) return 'Unknown';
-    return size;
-}
-
 // ============================================
 // ===== MAIN COMMAND: .fg =====
 // ============================================
 
 cmd({
     pattern: 'fg',
-    desc: 'Search & get game repacks from FitGirl',
+    desc: 'Search & download game repacks from FitGirl',
     category: 'download',
     react: '🎮',
     filename: __filename
@@ -206,6 +262,98 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 
         // ===== Check pending state =====
         const state = pending.get(from);
+
+        // ===== Download file selection =====
+        if (state?.type === 'download_ready' && args.length === 1 && /^\d+$/.test(args[0])) {
+            const idx = parseInt(args[0], 10) - 1;
+            
+            if (idx < 0 || idx >= state.links.length) {
+                return reply(`❌ ${fancy.bold('Invalid selection')}\n💡 ${fancy.italic(`Choose 1-${state.links.length}`)}`);
+            }
+
+            const link = state.links[idx];
+            
+            // Check if it's a magnet or torrent link
+            if (link.startsWith('magnet:') || link.includes('.torrent')) {
+                await reply(`🧲 ${fancy.bold('Magnet/Torrent Link:')}
+
+${link}
+
+💡 ${fancy.italic('Copy this link and paste in your torrent client (qBittorrent, uTorrent)')}
+⚡ ${fancy.italic('Powered by ZETA MD')}`);
+                return;
+            }
+
+            const loading = await reply(`📥 ${fancy.italic('Checking file size...')}`);
+
+            try {
+                // Check file size
+                const fileSize = await getFileSize(link);
+                
+                if (fileSize > MAX_FILE_SIZE) {
+                    await reply(`⚠️ ${fancy.bold('File too large!')}
+
+📦 ${fancy.bold('File Size:')} ${fancy.doubleStruck(formatSize(fileSize))}
+🚫 ${fancy.bold('Max Allowed:')} ${fancy.doubleStruck(formatSize(MAX_FILE_SIZE))}
+
+💡 ${fancy.italic('Download manually from browser or use torrent')}
+
+📥 ${fancy.bold('Direct Link:')}
+${link}
+
+⚡ ${fancy.italic('Powered by ZETA MD')}`);
+                    
+                    if (state.timeout) clearTimeout(state.timeout);
+                    pending.delete(from);
+                    return;
+                }
+
+                // Download and send file
+                await conn.sendMessage(from, {
+                    text: `📥 ${fancy.italic('Downloading...')}\n📦 ${fancy.doubleStruck(formatSize(fileSize))}`,
+                    edit: loading.key
+                }).catch(() => {});
+
+                const tempFile = path.join(__dirname, `../temp_${Date.now()}.tmp`);
+                
+                await downloadFile(link, tempFile);
+                
+                const stats = fs.statSync(tempFile);
+                const actualSize = stats.size;
+
+                // Send as document
+                const fileName = `${state.title.replace(/[^a-zA-Z0-9]/g, '_')}.${link.split('.').pop() || 'file'}`;
+                
+                await conn.sendMessage(from, {
+                    document: fs.readFileSync(tempFile),
+                    mimetype: 'application/octet-stream',
+                    fileName: fileName,
+                    caption: `🎮 ${fancy.bold(state.title)}
+📦 ${fancy.doubleStruck(formatSize(actualSize))}
+
+✅ ${fancy.italic('Download Complete!')}
+⚡ ${fancy.italic('Powered by ZETA MD')}`
+                }, { quoted: mek });
+
+                // Cleanup temp file
+                fs.unlinkSync(tempFile);
+                
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                
+                if (state.timeout) clearTimeout(state.timeout);
+                pending.delete(from);
+
+            } catch (error) {
+                console.error('Download error:', error);
+                await reply(`❌ ${fancy.bold('Download failed')}
+
+\`${error.message}\`
+
+💡 ${fancy.italic('Try downloading from browser directly:')}
+${link}`);
+            }
+            return;
+        }
 
         // ===== Game selection from search =====
         if (state?.type === 'search' && args.length === 1 && /^\d+$/.test(args[0])) {
@@ -226,7 +374,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 }
 
                 const info = extractGameInfo(gameData.description || '');
-                const downloadLinks = extractDownloadLinks(gameData.description || '');
+                const allLinks = extractAllLinks(gameData.description || '');
                 
                 let list = `🎮 ${fancy.bold('FITGIRL REPACK')}
 
@@ -244,29 +392,32 @@ ${fancy.boldItalic(gameData.title || selected.title)}
                     list += `🌐 ${fancy.bold('Languages')} › ${fancy.doubleStruck(info.languages)}\n`;
                 }
                 if (info.originalSize) {
-                    list += `📦 ${fancy.bold('Original')} › ${fancy.doubleStruck(formatSize(info.originalSize))}\n`;
+                    list += `📦 ${fancy.bold('Original')} › ${fancy.doubleStruck(info.originalSize)}\n`;
                 }
                 if (info.repackSize) {
-                    list += `📥 ${fancy.bold('Repack')} › ${fancy.doubleStruck(formatSize(info.repackSize))}\n`;
+                    list += `📥 ${fancy.bold('Repack')} › ${fancy.doubleStruck(info.repackSize)}\n`;
                 }
 
-                list += `\n📝 ${fancy.italic(gameData.description ? gameData.description.slice(0, 300) : 'No description')}...\n`;
-
-                if (downloadLinks.length > 0) {
-                    list += `\n${fancy.bold('🔗 Download Links:')}\n`;
-                    downloadLinks.slice(0, 5).forEach((link, i) => {
-                        const shortLink = link.length > 60 ? link.slice(0, 60) + '...' : link;
-                        list += `${fancy.doubleStruck(String(i + 1))}. ${fancy.italic(shortLink)}\n`;
+                if (allLinks.length > 0) {
+                    list += `\n${fancy.bold('📥 Download Options:')}\n`;
+                    allLinks.slice(0, 5).forEach((link, i) => {
+                        const type = link.startsWith('magnet:') ? '🧲' : 
+                                   link.includes('.torrent') ? '🔱' : '📄';
+                        const shortLink = link.length > 50 ? link.slice(0, 50) + '...' : link;
+                        list += `${fancy.doubleStruck(String(i + 1))}. ${type} ${fancy.italic(shortLink)}\n`;
                     });
-                    
+
                     setPending(from, {
-                        type: 'links',
+                        type: 'download_ready',
                         title: gameData.title || selected.title,
-                        links: downloadLinks,
+                        links: allLinks,
                         gameData: gameData
                     });
                     
-                    list += `\n💡 ${fancy.italic('Send .fg <number> to get download link')}`;
+                    list += `\n💡 ${fancy.italic(`Send ${prefix}fg <number> to download file`)}`;
+                    list += `\n⚠️ ${fancy.italic('Files > 100MB will show direct link only')}`;
+                } else {
+                    list += `\n⚠️ ${fancy.italic('No download links found')}`;
                 }
 
                 list += `\n\n⚡ ${fancy.italic('Powered by ZETA MD')}`;
@@ -290,31 +441,6 @@ ${fancy.boldItalic(gameData.title || selected.title)}
             return;
         }
 
-        // ===== Download link selection =====
-        if (state?.type === 'links' && args.length === 1 && /^\d+$/.test(args[0])) {
-            const idx = parseInt(args[0], 10) - 1;
-            
-            if (idx < 0 || idx >= state.links.length) {
-                return reply(`❌ ${fancy.bold('Invalid selection')}\n💡 ${fancy.italic(`Choose 1-${state.links.length}`)}`);
-            }
-
-            const link = state.links[idx];
-            
-            if (state.timeout) clearTimeout(state.timeout);
-            pending.delete(from);
-
-            await reply(`📥 ${fancy.bold('Download Link')}:
-
-${link}
-
-🎮 ${fancy.bold(state.title)}
-
-💡 ${fancy.italic('Open in browser to download')}
-⚡ ${fancy.italic('Powered by ZETA MD')}`);
-
-            return;
-        }
-
         // ===== No args =====
         if (!query) {
             return reply(`🎮 ${fancy.bold('FITGIRL REPACKS')}
@@ -326,12 +452,12 @@ ${fancy.bold(prefix + 'fg <number>')}
 ${fancy.bold('Examples:')}
 ${fancy.italic(prefix + 'fg witcher')}
 ${fancy.doubleStruck(prefix + 'fg 1')}
-${fancy.bold(prefix + 'fg 2')}
 
 ${fancy.bold('Features:')}
 🔍 Search games
 📦 Game details & size
-🔗 Download links
+📥 Download small files (< 100MB)
+🧲 Magnet links for large files
 🖼️ Game images
 
 ⚡ ${fancy.italic('Powered by ZETA MD')}`);
@@ -357,7 +483,7 @@ ${fancy.bold('Features:')}
             let list = `🎮 ${fancy.bold('FITGIRL REPACKS')}
 
 🔎 ${fancy.bold(searchResult.query)}
-📦 ${fancy.doubleStruck(String(searchResult.results.length))} ${fancy.bold('results')} (Page ${searchResult.page})
+📦 ${fancy.doubleStruck(String(searchResult.results.length))} ${fancy.bold('results')}
 
 `;
 
