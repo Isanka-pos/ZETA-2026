@@ -11,7 +11,7 @@ const path = require('path');
 // ============================================
 const API_KEY = 'zan_w8lSd1pK_t79f2pa52p';
 const API_BASE = 'https://api.zanta-mini.store/api/paper';
-const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB (PDF files are usually smaller)
+const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -91,11 +91,11 @@ async function getPaperDetails(url) {
     }
 }
 
-async function downloadPaper(downloadUrl) {
+async function downloadFile(url) {
     try {
         const res = await axios({
             method: 'get',
-            url: downloadUrl,
+            url: url,
             responseType: 'arraybuffer',
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -143,6 +143,20 @@ function cleanTitle(title) {
         .trim();
 }
 
+function getFileName(title) {
+    // Clean title for filename
+    let fileName = title
+        .replace(/[^a-zA-Z0-9\u0D80-\u0DFF\s]/g, '')
+        .replace(/\s+/g, '_')
+        .trim();
+    
+    if (!fileName || fileName.length < 3) {
+        fileName = 'past_paper';
+    }
+    
+    return fileName + '.pdf';
+}
+
 // ============================================
 // ===== MAIN COMMAND: .paper =====
 // ============================================
@@ -172,7 +186,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             }
 
             const selected = state.results[idx];
-            const loading = await reply(`⏳ Fetching paper: ${selected.title}`);
+            const loading = await reply(`⏳ Preparing: ${selected.title}`);
             
             try {
                 const details = await getPaperDetails(selected.url);
@@ -182,64 +196,64 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 }
 
                 const title = details.title || selected.title || 'Paper';
+                const downloadUrl = details.download_url;
                 
                 // Check file size
-                const fileSize = await getFileSize(details.download_url);
+                const fileSize = await getFileSize(downloadUrl);
                 const sizeText = formatFileSize(fileSize);
                 
-                // Try to download and send if small enough
+                // Check if file is within WhatsApp limit
                 if (fileSize > 0 && fileSize <= MAX_WHATSAPP_SIZE) {
-                    try {
-                        await conn.sendMessage(from, {
-                            text: `📥 Downloading paper...\n📦 Size: ${sizeText}`,
-                            edit: loading.key
-                        }).catch(() => {});
+                    // Download and send directly
+                    await conn.sendMessage(from, {
+                        text: `📥 Downloading PDF...\n📦 Size: ${sizeText}`,
+                        edit: loading.key
+                    }).catch(() => {});
 
-                        const fileBuffer = await downloadPaper(details.download_url);
-                        const fileName = `${title.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
-                        
-                        await conn.sendMessage(from, {
-                            document: fileBuffer,
-                            mimetype: 'application/pdf',
-                            fileName: fileName,
-                            caption: `✅ Paper Downloaded!
+                    const fileBuffer = await downloadFile(downloadUrl);
+                    const fileName = getFileName(title);
+                    
+                    await conn.sendMessage(from, {
+                        document: fileBuffer,
+                        mimetype: 'application/pdf',
+                        fileName: fileName,
+                        caption: `✅ Paper Downloaded!
 
-📌 Title: ${cleanTitle(title)}
+📌 ${cleanTitle(title)}
 📦 Size: ${formatFileSize(fileBuffer.length)}
 📄 Format: PDF
 
 💡 Use with PDF reader
 ⚡ Powered by ZETA MD`
-                        }, { quoted: mek });
+                    }, { quoted: mek });
 
-                        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                        
-                        if (state.timeout) clearTimeout(state.timeout);
-                        pending.delete(from);
-                        return;
-                        
-                    } catch (downloadError) {
-                        console.log('Direct download failed, sending link instead');
-                    }
-                }
+                    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                    
+                } else {
+                    // File too large - send link
+                    await reply(`📥 Download Link:
 
-                // Send download link (for large files or if download fails)
-                await reply(`📥 Download Link:
+${downloadUrl}
 
-${details.download_url}
-
-📌 Title: ${cleanTitle(title)}
+📌 ${cleanTitle(title)}
 📦 Size: ${sizeText}
 📄 Format: PDF
 
+⚠️ File is larger than 100MB
 💡 Open in browser to download
 ⚡ Powered by ZETA MD`);
+                }
 
                 if (state.timeout) clearTimeout(state.timeout);
                 pending.delete(from);
 
             } catch (error) {
-                await reply(`❌ Error: ${error.message}`);
+                console.error('Download error:', error);
+                await reply(`❌ Download failed
+
+\`${error.message}\`
+
+💡 Try sending the link instead`);
             }
             return;
         }
@@ -260,10 +274,12 @@ ${prefix}paper 3
 
 Features:
 🔍 Search past papers
-📥 Download PDF files
+📥 Download PDF files directly
 📚 Grade 07 - 13
 🎓 Term notes & model papers
 📝 Sinhala & English medium
+
+💡 PDF files < 100MB sent directly to WhatsApp
 
 Powered by ZETA MD`);
         }
@@ -298,7 +314,7 @@ Powered by ZETA MD`);
             });
 
             list += `
-Send ${prefix}paper <number> to download
+Send ${prefix}paper <number> to download PDF
 ⏳ 5 min timeout
 
 Powered by ZETA MD`;
