@@ -10,11 +10,9 @@ const axios = require('axios');
 // ===== CONFIGURATION =====
 // ============================================
 const TEMP_DIR = path.join(__dirname, '../temp');
-const PHOTOS_DIR = path.join(__dirname, '../photos');
 
-// Create directories if they don't exist
+// Create directory if it doesn't exist
 if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR, { recursive: true });
-if (!fs.existsSync(PHOTOS_DIR)) fs.mkdirSync(PHOTOS_DIR, { recursive: true });
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -66,8 +64,26 @@ async (conn, mek, m, { from, reply, args, sender, isGroup, quoted }) => {
                 const loading = await reply(`⏳ *Processing your photo...*`);
 
                 try {
-                    // ===== Download the image =====
-                    const media = await conn.downloadMediaMessage(quotedMsg);
+                    // ===== Download the image using correct method =====
+                    let media;
+                    
+                    // Try different download methods
+                    if (conn.downloadMediaMessage) {
+                        media = await conn.downloadMediaMessage(quotedMsg);
+                    } else if (conn.downloadM) {
+                        media = await conn.downloadM(quotedMsg);
+                    } else if (conn.downloadMedia) {
+                        media = await conn.downloadMedia(quotedMsg);
+                    } else {
+                        // Fallback: try to get from message
+                        const message = quotedMsg;
+                        if (message.imageMessage) {
+                            media = await conn.downloadAndSaveMediaMessage(message);
+                        } else {
+                            throw new Error('Unable to download media');
+                        }
+                    }
+                    
                     if (!media) {
                         return reply(`❌ *Failed to download photo!*
 Please try again.`);
@@ -79,7 +95,17 @@ Please try again.`);
                     const filePath = path.join(TEMP_DIR, filename);
 
                     // ===== Save file =====
-                    fs.writeFileSync(filePath, media);
+                    if (typeof media === 'string') {
+                        // If media is a file path, copy it
+                        if (fs.existsSync(media)) {
+                            fs.copyFileSync(media, filePath);
+                        } else {
+                            throw new Error('Media file not found');
+                        }
+                    } else {
+                        // If media is a buffer
+                        fs.writeFileSync(filePath, media);
+                    }
 
                     // ===== Store in pending =====
                     setPending(from, {
@@ -111,10 +137,82 @@ Please try again.`);
                     console.error('Upload error:', error);
                     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                     return reply(`❌ *Upload Failed!*
-${error.message}`);
+${error.message}
+
+💡 Try sending the photo directly without replying.`);
                 }
                 return;
             }
+        }
+
+        // ===== Handle direct photo upload (no reply) =====
+        if (m.message?.imageMessage) {
+            const loading = await reply(`⏳ *Processing your photo...*`);
+
+            try {
+                // ===== Download the image =====
+                let media;
+                if (conn.downloadMediaMessage) {
+                    media = await conn.downloadMediaMessage(m);
+                } else if (conn.downloadM) {
+                    media = await conn.downloadM(m);
+                } else {
+                    media = await conn.downloadAndSaveMediaMessage(m);
+                }
+                
+                if (!media) {
+                    return reply(`❌ *Failed to download photo!*`);
+                }
+
+                // ===== Generate unique filename =====
+                const timestamp = Date.now();
+                const filename = `temp_${from}_${timestamp}.jpg`;
+                const filePath = path.join(TEMP_DIR, filename);
+
+                // ===== Save file =====
+                if (typeof media === 'string') {
+                    if (fs.existsSync(media)) {
+                        fs.copyFileSync(media, filePath);
+                    } else {
+                        throw new Error('Media file not found');
+                    }
+                } else {
+                    fs.writeFileSync(filePath, media);
+                }
+
+                // ===== Store in pending =====
+                setPending(from, {
+                    filePath: filePath,
+                    filename: filename,
+                    sender: sender,
+                    timestamp: timestamp,
+                    viewed: false,
+                    messageId: mek.key?.id || null
+                });
+
+                await conn.sendMessage(from, {
+                    text: `📸 *Photo Uploaded Successfully!*
+
+⚠️ *Self-Destruct Mode Activated:*
+• Photo will be deleted after viewing
+• Only YOU can view it once
+• Send .viv to view now
+• After viewing, it will be permanently deleted
+
+📌 *No time limit - view when ready*
+
+⚡ Powered by ZETA-MD`
+                }, { quoted: mek });
+
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+            } catch (error) {
+                console.error('Upload error:', error);
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                return reply(`❌ *Upload Failed!*
+${error.message}`);
+            }
+            return;
         }
 
         // ===== .viv - View and auto-delete photo =====
@@ -124,11 +222,9 @@ ${error.message}`);
             if (!pending || !pending.filePath) {
                 return reply(`📸 *No Photo Found!*
 
-Upload a photo first by replying to an image with:
-${prefix}viv
-
-Or send a photo directly with caption:
-${prefix}viv
+Upload a photo first by:
+1. Sending a photo with caption: ${prefix}viv
+2. Replying to a photo with: ${prefix}viv
 
 Commands:
 ${prefix}viv - View & auto-delete photo
@@ -261,9 +357,8 @@ ${prefix}viv delete - Delete without viewing
 ${prefix}viv help - Show this menu
 
 📤 *How to upload:*
-1. Send or reply to a photo
-2. Add caption: ${prefix}viv
-3. Photo will be stored securely
+1. Send a photo with caption: ${prefix}viv
+2. Reply to a photo with: ${prefix}viv
 
 ⚠️ *Self-Destruct Features:*
 • Photo can only be viewed ONCE
