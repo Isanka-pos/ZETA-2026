@@ -21,6 +21,30 @@ const TEMP_DIR = path.join(__dirname, '../temp');
 if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR, { recursive: true });
 
 // ============================================
+// ===== HELPER FUNCTION TO DOWNLOAD MEDIA =====
+// ============================================
+async function downloadMedia(conn, message) {
+    try {
+        // Method 1: Try direct download
+        const stream = await conn.downloadMediaMessage(message);
+        if (stream) {
+            const chunks = [];
+            for await (const chunk of stream) {
+                chunks.push(chunk);
+            }
+            const buffer = Buffer.concat(chunks);
+            if (buffer && buffer.length > 0) {
+                return buffer;
+            }
+        }
+        return null;
+    } catch (error) {
+        console.error('Download method 1 failed:', error.message);
+        return null;
+    }
+}
+
+// ============================================
 // ===== VIEW ONCE SAVER =====
 // ============================================
 
@@ -68,10 +92,25 @@ Use ${prefix}ww help for more info.
         }
 
         // ===== Check if it's a view-once message =====
-        const isViewOnce = quotedMsg.imageMessage?.viewOnce || 
-                          quotedMsg.videoMessage?.viewOnce ||
-                          quotedMsg.message?.imageMessage?.viewOnce ||
-                          quotedMsg.message?.videoMessage?.viewOnce;
+        let isViewOnce = false;
+        let mediaType = 'image';
+        
+        // Check for view-once in different message structures
+        if (quotedMsg.imageMessage) {
+            isViewOnce = quotedMsg.imageMessage.viewOnce === true;
+            mediaType = 'image';
+        } else if (quotedMsg.videoMessage) {
+            isViewOnce = quotedMsg.videoMessage.viewOnce === true;
+            mediaType = 'video';
+        } else if (quotedMsg.message) {
+            if (quotedMsg.message.imageMessage) {
+                isViewOnce = quotedMsg.message.imageMessage.viewOnce === true;
+                mediaType = 'image';
+            } else if (quotedMsg.message.videoMessage) {
+                isViewOnce = quotedMsg.message.videoMessage.viewOnce === true;
+                mediaType = 'video';
+            }
+        }
 
         if (!isViewOnce) {
             return reply(`❌ *Not a view-once message!*
@@ -81,49 +120,65 @@ Reply to a view-once media with ${prefix}ww.
 ⚡ Powered by ZETA-MD`);
         }
 
-        const loading = await reply(`⏳ *Saving view-once media...*`);
+        const loading = await reply(`⏳ *Saving view-once ${mediaType}...*`);
 
         try {
-            // ===== Get the message with view-once =====
-            let msgToDownload = quotedMsg;
+            // ===== DOWNLOAD THE MEDIA =====
+            let mediaBuffer = null;
             
-            // If quotedMsg is from m.quoted
-            if (!msgToDownload.imageMessage && !msgToDownload.videoMessage) {
-                if (msgToDownload.message) {
-                    msgToDownload = msgToDownload.message;
+            // Try multiple download methods
+            try {
+                // Method 1: Direct download from quoted message
+                mediaBuffer = await downloadMedia(conn, quotedMsg);
+            } catch (e) {
+                console.log('Download method 1 failed:', e.message);
+            }
+
+            // Method 2: Try with m.quoted
+            if (!mediaBuffer && m.quoted) {
+                try {
+                    mediaBuffer = await downloadMedia(conn, m.quoted);
+                } catch (e) {
+                    console.log('Download method 2 failed:', e.message);
                 }
             }
 
-            // ===== Download the media =====
-            let mediaBuffer = null;
-            let mediaType = 'image';
-
-            try {
-                const stream = await conn.downloadMediaMessage(quotedMsg);
-                if (stream) {
-                    const chunks = [];
-                    for await (const chunk of stream) {
-                        chunks.push(chunk);
-                    }
-                    mediaBuffer = Buffer.concat(chunks);
+            // Method 3: Try with mek.quoted
+            if (!mediaBuffer && mek.quoted) {
+                try {
+                    mediaBuffer = await downloadMedia(conn, mek.quoted);
+                } catch (e) {
+                    console.log('Download method 3 failed:', e.message);
                 }
-            } catch (e) {
-                console.log('Download failed:', e.message);
+            }
+
+            // Method 4: Try downloading from the original message
+            if (!mediaBuffer && mek) {
+                try {
+                    mediaBuffer = await downloadMedia(conn, mek);
+                } catch (e) {
+                    console.log('Download method 4 failed:', e.message);
+                }
             }
 
             if (!mediaBuffer || mediaBuffer.length === 0) {
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 return reply(`❌ *Failed to download!*
+
 The view-once media could not be saved.
-Try again or check if it's still available.`);
+Possible reasons:
+• The media has already expired
+• Network connection issues
+• The message is not a valid view-once
+
+Try again or use another method.`);
             }
 
             // ===== Generate filename =====
             const timestamp = Date.now();
-            const isVideo = quotedMsg.videoMessage || 
-                           quotedMsg.message?.videoMessage;
+            const isVideo = mediaType === 'video';
             const ext = isVideo ? 'mp4' : 'jpg';
-            const filename = `ww_${from}_${timestamp}.${ext}`;
+            const filename = `ww_${from.replace(/[^a-zA-Z0-9]/g, '_')}_${timestamp}.${ext}`;
             const filePath = path.join(TEMP_DIR, filename);
 
             // ===== Save file =====
@@ -159,7 +214,7 @@ Try again or check if it's still available.`);
 
             // ===== DELETE THE ORIGINAL VIEW-ONCE MESSAGE =====
             try {
-                const viewOnceKey = quotedMsg.key || m.quoted?.key;
+                const viewOnceKey = quotedMsg.key || m.quoted?.key || mek.quoted?.key;
                 if (viewOnceKey) {
                     await conn.sendMessage(from, {
                         delete: viewOnceKey
@@ -250,7 +305,7 @@ ${prefix}ww - Manually save view-once
 });
 
 // ============================================
-// ===== AUTO-DETECT VIEW ONCE (Middleware) =====
+// ===== AUTO-DETECT VIEW ONCE =====
 // ============================================
 
 // Try to get handler safely
@@ -272,32 +327,53 @@ if (handler && handler.addMiddleware) {
             if (!global.viewOnceAuto[from]) return;
 
             const msg = m.message || m;
-            const isViewOnce = msg.imageMessage?.viewOnce || 
-                              msg.videoMessage?.viewOnce ||
-                              msg.message?.imageMessage?.viewOnce ||
-                              msg.message?.videoMessage?.viewOnce;
+            
+            // Check for view-once
+            let isViewOnce = false;
+            let mediaType = 'image';
+            
+            if (msg.imageMessage) {
+                isViewOnce = msg.imageMessage.viewOnce === true;
+                mediaType = 'image';
+            } else if (msg.videoMessage) {
+                isViewOnce = msg.videoMessage.viewOnce === true;
+                mediaType = 'video';
+            } else if (msg.message) {
+                if (msg.message.imageMessage) {
+                    isViewOnce = msg.message.imageMessage.viewOnce === true;
+                    mediaType = 'image';
+                } else if (msg.message.videoMessage) {
+                    isViewOnce = msg.message.videoMessage.viewOnce === true;
+                    mediaType = 'video';
+                }
+            }
 
             if (!isViewOnce) return;
 
-            console.log('📸 Auto-saving view-once...');
+            console.log(`📸 Auto-saving view-once ${mediaType}...`);
 
             try {
                 const msgKey = m.key;
                 
-                const stream = await conn.downloadMediaMessage(m);
-                if (!stream) return;
-
-                const chunks = [];
-                for await (const chunk of stream) {
-                    chunks.push(chunk);
+                // Download the media
+                let mediaBuffer = null;
+                try {
+                    const stream = await conn.downloadMediaMessage(m);
+                    if (stream) {
+                        const chunks = [];
+                        for await (const chunk of stream) {
+                            chunks.push(chunk);
+                        }
+                        mediaBuffer = Buffer.concat(chunks);
+                    }
+                } catch (e) {
+                    console.error('Auto-save download failed:', e.message);
                 }
-                const mediaBuffer = Buffer.concat(chunks);
 
                 if (!mediaBuffer || mediaBuffer.length === 0) return;
 
-                const isVideo = msg.videoMessage || msg.message?.videoMessage;
+                const isVideo = mediaType === 'video';
                 const ext = isVideo ? 'mp4' : 'jpg';
-
                 const timestamp = Date.now();
                 const filename = `autoww_${timestamp}.${ext}`;
                 const filePath = path.join(TEMP_DIR, filename);
@@ -358,4 +434,4 @@ if (handler && handler.addMiddleware) {
     console.log('✅ View-Once Auto-Save Middleware loaded');
 } else {
     console.log('⚠️ Middleware not loaded - handler not available');
-                                       }
+}
