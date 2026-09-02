@@ -4,7 +4,6 @@ const { cmd } = require('../command');
 const config = require('../config');
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
 
 // ============================================
 // ===== CONFIGURATION =====
@@ -23,6 +22,56 @@ function setPending(from, data) {
     const old = pendingPhotos.get(from);
     if (old?.timeout) clearTimeout(old.timeout);
     pendingPhotos.set(from, data);
+}
+
+// ============================================
+// ===== HELPER: Download Media =====
+// ============================================
+
+async function downloadMedia(conn, message) {
+    try {
+        // Try to get media from message
+        let mediaKey;
+        let type;
+        
+        if (message.imageMessage) {
+            mediaKey = message.imageMessage;
+            type = 'image';
+        } else if (message.documentMessage && message.documentMessage.mimetype?.startsWith('image/')) {
+            mediaKey = message.documentMessage;
+            type = 'document';
+        } else if (message.message?.imageMessage) {
+            mediaKey = message.message.imageMessage;
+            type = 'image';
+        } else if (message.message?.documentMessage) {
+            mediaKey = message.message.documentMessage;
+            type = 'document';
+        } else {
+            throw new Error('No image found in message');
+        }
+
+        // Download using the connection's method
+        const stream = await conn.downloadMediaMessage(message);
+        if (!stream) {
+            throw new Error('Failed to download media');
+        }
+
+        // Convert stream to buffer
+        const chunks = [];
+        for await (const chunk of stream) {
+            chunks.push(chunk);
+        }
+        const buffer = Buffer.concat(chunks);
+        
+        if (!buffer || buffer.length === 0) {
+            throw new Error('Downloaded file is empty');
+        }
+
+        return buffer;
+    } catch (error) {
+        console.error('Download error:', error);
+        throw new Error(`Failed to download media: ${error.message}`);
+    }
 }
 
 // ============================================
@@ -45,7 +94,7 @@ async (conn, mek, m, { from, reply, args, sender, isGroup, quoted }) => {
         // ===== Check if there's a quoted message =====
         const quotedMsg = m.quoted || mek.quoted;
         
-        // ===== Handle photo upload =====
+        // ===== Handle photo upload (Reply to photo) =====
         if (quotedMsg && (quotedMsg.imageMessage || quotedMsg.documentMessage)) {
             const mediaMessage = quotedMsg.imageMessage || quotedMsg.documentMessage;
             
@@ -64,27 +113,10 @@ async (conn, mek, m, { from, reply, args, sender, isGroup, quoted }) => {
                 const loading = await reply(`⏳ *Processing your photo...*`);
 
                 try {
-                    // ===== Download the image using correct method =====
-                    let media;
+                    // ===== Download the image =====
+                    const mediaBuffer = await downloadMedia(conn, quotedMsg);
                     
-                    // Try different download methods
-                    if (conn.downloadMediaMessage) {
-                        media = await conn.downloadMediaMessage(quotedMsg);
-                    } else if (conn.downloadM) {
-                        media = await conn.downloadM(quotedMsg);
-                    } else if (conn.downloadMedia) {
-                        media = await conn.downloadMedia(quotedMsg);
-                    } else {
-                        // Fallback: try to get from message
-                        const message = quotedMsg;
-                        if (message.imageMessage) {
-                            media = await conn.downloadAndSaveMediaMessage(message);
-                        } else {
-                            throw new Error('Unable to download media');
-                        }
-                    }
-                    
-                    if (!media) {
+                    if (!mediaBuffer) {
                         return reply(`❌ *Failed to download photo!*
 Please try again.`);
                     }
@@ -95,17 +127,7 @@ Please try again.`);
                     const filePath = path.join(TEMP_DIR, filename);
 
                     // ===== Save file =====
-                    if (typeof media === 'string') {
-                        // If media is a file path, copy it
-                        if (fs.existsSync(media)) {
-                            fs.copyFileSync(media, filePath);
-                        } else {
-                            throw new Error('Media file not found');
-                        }
-                    } else {
-                        // If media is a buffer
-                        fs.writeFileSync(filePath, media);
-                    }
+                    fs.writeFileSync(filePath, mediaBuffer);
 
                     // ===== Store in pending =====
                     setPending(from, {
@@ -146,22 +168,16 @@ ${error.message}
         }
 
         // ===== Handle direct photo upload (no reply) =====
-        if (m.message?.imageMessage) {
+        if (m.message?.imageMessage || m.message?.documentMessage) {
             const loading = await reply(`⏳ *Processing your photo...*`);
 
             try {
                 // ===== Download the image =====
-                let media;
-                if (conn.downloadMediaMessage) {
-                    media = await conn.downloadMediaMessage(m);
-                } else if (conn.downloadM) {
-                    media = await conn.downloadM(m);
-                } else {
-                    media = await conn.downloadAndSaveMediaMessage(m);
-                }
+                const mediaBuffer = await downloadMedia(conn, m.message);
                 
-                if (!media) {
-                    return reply(`❌ *Failed to download photo!*`);
+                if (!mediaBuffer) {
+                    return reply(`❌ *Failed to download photo!*
+Please try again.`);
                 }
 
                 // ===== Generate unique filename =====
@@ -170,15 +186,7 @@ ${error.message}
                 const filePath = path.join(TEMP_DIR, filename);
 
                 // ===== Save file =====
-                if (typeof media === 'string') {
-                    if (fs.existsSync(media)) {
-                        fs.copyFileSync(media, filePath);
-                    } else {
-                        throw new Error('Media file not found');
-                    }
-                } else {
-                    fs.writeFileSync(filePath, media);
-                }
+                fs.writeFileSync(filePath, mediaBuffer);
 
                 // ===== Store in pending =====
                 setPending(from, {
