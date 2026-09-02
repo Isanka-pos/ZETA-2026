@@ -1,4 +1,4 @@
-// plugins/viv.js
+// plugins/ww.js
 
 const { cmd } = require('../command');
 const config = require('../config');
@@ -14,78 +14,17 @@ const TEMP_DIR = path.join(__dirname, '../temp');
 if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR, { recursive: true });
 
 // ============================================
-// ===== STATE MANAGEMENT =====
-// ============================================
-const pendingPhotos = new Map();
-
-function setPending(from, data) {
-    const old = pendingPhotos.get(from);
-    if (old?.timeout) clearTimeout(old.timeout);
-    pendingPhotos.set(from, data);
-}
-
-// ============================================
-// ===== HELPER: Download Media =====
-// ============================================
-
-async function downloadMedia(conn, message) {
-    try {
-        // Try to get media from message
-        let mediaKey;
-        let type;
-        
-        if (message.imageMessage) {
-            mediaKey = message.imageMessage;
-            type = 'image';
-        } else if (message.documentMessage && message.documentMessage.mimetype?.startsWith('image/')) {
-            mediaKey = message.documentMessage;
-            type = 'document';
-        } else if (message.message?.imageMessage) {
-            mediaKey = message.message.imageMessage;
-            type = 'image';
-        } else if (message.message?.documentMessage) {
-            mediaKey = message.message.documentMessage;
-            type = 'document';
-        } else {
-            throw new Error('No image found in message');
-        }
-
-        // Download using the connection's method
-        const stream = await conn.downloadMediaMessage(message);
-        if (!stream) {
-            throw new Error('Failed to download media');
-        }
-
-        // Convert stream to buffer
-        const chunks = [];
-        for await (const chunk of stream) {
-            chunks.push(chunk);
-        }
-        const buffer = Buffer.concat(chunks);
-        
-        if (!buffer || buffer.length === 0) {
-            throw new Error('Downloaded file is empty');
-        }
-
-        return buffer;
-    } catch (error) {
-        console.error('Download error:', error);
-        throw new Error(`Failed to download media: ${error.message}`);
-    }
-}
-
-// ============================================
-// ===== MAIN COMMAND: .viv =====
+// ===== VIEW ONCE SAVER =====
 // ============================================
 
 cmd({
-    pattern: 'viv',
-    desc: 'Self-destructing photo viewer',
+    pattern: 'ww',
+    desc: 'Save view-once photos/videos',
     category: 'tools',
-    react: '📸',
+    react: '👁️',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, sender, isGroup, quoted }) => {
+async (conn, mek, m, { from, reply, args, sender, isGroup }) => {
 
     try {
         const prefix = config.PREFIX || '.';
@@ -93,315 +32,330 @@ async (conn, mek, m, { from, reply, args, sender, isGroup, quoted }) => {
 
         // ===== Check if there's a quoted message =====
         const quotedMsg = m.quoted || mek.quoted;
-        
-        // ===== Handle photo upload (Reply to photo) =====
-        if (quotedMsg && (quotedMsg.imageMessage || quotedMsg.documentMessage)) {
-            const mediaMessage = quotedMsg.imageMessage || quotedMsg.documentMessage;
-            
-            if (quotedMsg.imageMessage || (quotedMsg.documentMessage && quotedMsg.documentMessage.mimetype?.startsWith('image/'))) {
-                
-                // ===== Check if user already has a pending photo =====
-                const existing = pendingPhotos.get(from);
-                if (existing) {
-                    try {
-                        if (fs.existsSync(existing.filePath)) {
-                            fs.unlinkSync(existing.filePath);
-                        }
-                    } catch (e) {}
-                }
 
-                const loading = await reply(`⏳ *Processing your photo...*`);
-
-                try {
-                    // ===== Download the image =====
-                    const mediaBuffer = await downloadMedia(conn, quotedMsg);
-                    
-                    if (!mediaBuffer) {
-                        return reply(`❌ *Failed to download photo!*
-Please try again.`);
-                    }
-
-                    // ===== Generate unique filename =====
-                    const timestamp = Date.now();
-                    const filename = `temp_${from}_${timestamp}.jpg`;
-                    const filePath = path.join(TEMP_DIR, filename);
-
-                    // ===== Save file =====
-                    fs.writeFileSync(filePath, mediaBuffer);
-
-                    // ===== Store in pending =====
-                    setPending(from, {
-                        filePath: filePath,
-                        filename: filename,
-                        sender: sender,
-                        timestamp: timestamp,
-                        viewed: false,
-                        messageId: mek.key?.id || null
-                    });
-
-                    await conn.sendMessage(from, {
-                        text: `📸 *Photo Uploaded Successfully!*
-
-⚠️ *Self-Destruct Mode Activated:*
-• Photo will be deleted after viewing
-• Only YOU can view it once
-• Send .viv to view now
-• After viewing, it will be permanently deleted
-
-📌 *No time limit - view when ready*
-
-⚡ Powered by ZETA-MD`
-                    }, { quoted: mek });
-
-                    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-                } catch (error) {
-                    console.error('Upload error:', error);
-                    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                    return reply(`❌ *Upload Failed!*
-${error.message}
-
-💡 Try sending the photo directly without replying.`);
-                }
-                return;
-            }
-        }
-
-        // ===== Handle direct photo upload (no reply) =====
-        if (m.message?.imageMessage || m.message?.documentMessage) {
-            const loading = await reply(`⏳ *Processing your photo...*`);
-
-            try {
-                // ===== Download the image =====
-                const mediaBuffer = await downloadMedia(conn, m.message);
-                
-                if (!mediaBuffer) {
-                    return reply(`❌ *Failed to download photo!*
-Please try again.`);
-                }
-
-                // ===== Generate unique filename =====
-                const timestamp = Date.now();
-                const filename = `temp_${from}_${timestamp}.jpg`;
-                const filePath = path.join(TEMP_DIR, filename);
-
-                // ===== Save file =====
-                fs.writeFileSync(filePath, mediaBuffer);
-
-                // ===== Store in pending =====
-                setPending(from, {
-                    filePath: filePath,
-                    filename: filename,
-                    sender: sender,
-                    timestamp: timestamp,
-                    viewed: false,
-                    messageId: mek.key?.id || null
-                });
-
-                await conn.sendMessage(from, {
-                    text: `📸 *Photo Uploaded Successfully!*
-
-⚠️ *Self-Destruct Mode Activated:*
-• Photo will be deleted after viewing
-• Only YOU can view it once
-• Send .viv to view now
-• After viewing, it will be permanently deleted
-
-📌 *No time limit - view when ready*
-
-⚡ Powered by ZETA-MD`
-                }, { quoted: mek });
-
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-            } catch (error) {
-                console.error('Upload error:', error);
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                return reply(`❌ *Upload Failed!*
-${error.message}`);
-            }
-            return;
-        }
-
-        // ===== .viv - View and auto-delete photo =====
-        if (!query || query === 'view' || query === '') {
-            const pending = pendingPhotos.get(from);
-            
-            if (!pending || !pending.filePath) {
-                return reply(`📸 *No Photo Found!*
-
-Upload a photo first by:
-1. Sending a photo with caption: ${prefix}viv
-2. Replying to a photo with: ${prefix}viv
-
-Commands:
-${prefix}viv - View & auto-delete photo
-${prefix}viv delete - Delete photo without viewing
-
-⚡ Powered by ZETA-MD`);
-            }
-
-            // ===== Check if already viewed =====
-            if (pending.viewed) {
-                // Clean up if already viewed
-                try {
-                    if (fs.existsSync(pending.filePath)) {
-                        fs.unlinkSync(pending.filePath);
-                    }
-                } catch (e) {}
-                pendingPhotos.delete(from);
-                
-                return reply(`📸 *Photo Already Viewed!*
-
-This photo has been viewed and automatically deleted.
-Upload a new photo using ${prefix}viv.
-
-⚡ Powered by ZETA-MD`);
-            }
-
-            try {
-                // ===== Check if file exists =====
-                if (!fs.existsSync(pending.filePath)) {
-                    pendingPhotos.delete(from);
-                    return reply(`❌ *Photo Not Found!*
-The photo has been deleted.
-
-Upload a new photo using ${prefix}viv.
-⚡ Powered by ZETA-MD`);
-                }
-
-                // ===== Send the photo =====
-                const photoBuffer = fs.readFileSync(pending.filePath);
-                
-                await conn.sendMessage(from, {
-                    image: photoBuffer,
-                    caption: `📸 *Self-Destructing Photo*
-
-⚠️ *This photo will be deleted after viewing!*
-• Viewed by: ${pending.sender || 'You'}
-• Status: Will be deleted now
-
-⏳ *Deleting...*`
-                }, { quoted: mek });
-
-                // ===== Mark as viewed =====
-                pending.viewed = true;
-
-                // ===== Delete the file immediately after sending =====
-                try {
-                    if (fs.existsSync(pending.filePath)) {
-                        fs.unlinkSync(pending.filePath);
-                        console.log(`🗑️ Photo deleted: ${pending.filePath}`);
-                    }
-                } catch (e) {
-                    console.error('Delete error:', e);
-                }
-
-                // ===== Delete the pending state =====
-                if (pending.timeout) clearTimeout(pending.timeout);
-                pendingPhotos.delete(from);
-
-                // ===== Send confirmation of deletion =====
-                await reply(`🗑️ *Photo Deleted!*
-
-The photo has been permanently deleted from the server.
-No one can view it again.
-
-✅ *Self-Destruct Complete!*
-
-Upload a new photo with ${prefix}viv.
-⚡ Powered by ZETA-MD`);
-
-            } catch (error) {
-                console.error('View error:', error);
-                return reply(`❌ *View Failed!*
-${error.message}`);
-            }
-            return;
-        }
-
-        // ===== .viv delete - Delete without viewing =====
-        if (query === 'delete' || query === 'd') {
-            const pending = pendingPhotos.get(from);
-            
-            if (!pending || !pending.filePath) {
-                return reply(`❌ *No Photo Found!*
-
-Upload a photo first using ${prefix}viv.
-⚡ Powered by ZETA-MD`);
-            }
-
-            try {
-                // ===== Delete file =====
-                if (fs.existsSync(pending.filePath)) {
-                    fs.unlinkSync(pending.filePath);
-                }
-                
-                // ===== Clear pending =====
-                if (pending.timeout) clearTimeout(pending.timeout);
-                pendingPhotos.delete(from);
-
-                await reply(`🗑️ *Photo Deleted!*
-
-The photo has been permanently deleted without viewing.
-You can upload a new one using ${prefix}viv.
-
-⚡ Powered by ZETA-MD`);
-
-            } catch (error) {
-                console.error('Delete error:', error);
-                return reply(`❌ *Delete Failed!*
-${error.message}`);
-            }
-            return;
-        }
-
-        // ===== .viv help =====
+        // ===== Help Command =====
         if (query === 'help' || query === 'h' || query === '?') {
-            return reply(`📸 *SELF-DESTRUCT PHOTO VIEWER*
+            return reply(`👁️ *VIEW ONCE SAVER*
 
-${prefix}viv - View & auto-delete photo
-${prefix}viv delete - Delete without viewing
-${prefix}viv help - Show this menu
+Usage:
+${prefix}ww - Reply to a view-once photo/video
 
-📤 *How to upload:*
-1. Send a photo with caption: ${prefix}viv
-2. Reply to a photo with: ${prefix}viv
+How it works:
+1. When someone sends a view-once photo/video
+2. Reply to it with: ${prefix}ww
+3. The media will be saved and sent as normal
+4. The original view-once message will be deleted
+5. You can view it anytime!
 
-⚠️ *Self-Destruct Features:*
-• Photo can only be viewed ONCE
-• After viewing, it's permanently deleted
-• No time limit - view when ready
-• Only YOU can view it
-• No one else can see it
+⚠️ *Note:*
+• Only works on view-once media
+• Saves permanently to your chat
+• Original view-once will be deleted after saving
 
 ⚡ Powered by ZETA-MD`);
         }
 
-        // ===== Invalid command =====
-        return reply(`❌ *Invalid Command!*
+        // ===== Check if replying to a message =====
+        if (!quotedMsg) {
+            return reply(`👁️ *Reply to a view-once media!*
 
-Use ${prefix}viv help for usage guide.
+Reply to a view-once photo/video with:
+${prefix}ww
+
+Use ${prefix}ww help for more info.
 ⚡ Powered by ZETA-MD`);
+        }
+
+        // ===== Check if it's a view-once message =====
+        const isViewOnce = quotedMsg.imageMessage?.viewOnce || 
+                          quotedMsg.videoMessage?.viewOnce ||
+                          quotedMsg.message?.imageMessage?.viewOnce ||
+                          quotedMsg.message?.videoMessage?.viewOnce;
+
+        if (!isViewOnce) {
+            return reply(`❌ *Not a view-once message!*
+
+This command only works on view-once photos/videos.
+Reply to a view-once media with ${prefix}ww.
+⚡ Powered by ZETA-MD`);
+        }
+
+        const loading = await reply(`⏳ *Saving view-once media...*`);
+
+        try {
+            // ===== Get the original message key for deletion =====
+            const msgKey = mek.key;
+            
+            // ===== Get the message with view-once =====
+            let msgToDownload = quotedMsg;
+            
+            // If quotedMsg is from m.quoted
+            if (!msgToDownload.imageMessage && !msgToDownload.videoMessage) {
+                if (quotedMsg.message) {
+                    msgToDownload = quotedMsg.message;
+                }
+            }
+
+            // ===== Download the media =====
+            let mediaBuffer = null;
+            let mediaType = 'image';
+
+            try {
+                const stream = await conn.downloadMediaMessage(quotedMsg);
+                if (stream) {
+                    const chunks = [];
+                    for await (const chunk of stream) {
+                        chunks.push(chunk);
+                    }
+                    mediaBuffer = Buffer.concat(chunks);
+                }
+            } catch (e) {
+                console.log('Download failed:', e.message);
+            }
+
+            if (!mediaBuffer || mediaBuffer.length === 0) {
+                return reply(`❌ *Failed to download!*
+The view-once media could not be saved.
+Try again or check if it's still available.`);
+            }
+
+            // ===== Generate filename =====
+            const timestamp = Date.now();
+            const isVideo = quotedMsg.videoMessage || 
+                           quotedMsg.message?.videoMessage;
+            const ext = isVideo ? 'mp4' : 'jpg';
+            const filename = `ww_${from}_${timestamp}.${ext}`;
+            const filePath = path.join(TEMP_DIR, filename);
+
+            // ===== Save file =====
+            fs.writeFileSync(filePath, mediaBuffer);
+
+            // ===== Send as normal media =====
+            if (isVideo) {
+                await conn.sendMessage(from, {
+                    video: mediaBuffer,
+                    caption: `✅ *View-Once Video Saved!*
+
+👁️ *Saved from view-once*
+📅 ${new Date().toLocaleString()}
+🔒 *Now available permanently!*
+🗑️ *Original view-once deleted*
+
+⚡ Powered by ZETA-MD`,
+                    mimetype: 'video/mp4'
+                }, { quoted: mek });
+            } else {
+                await conn.sendMessage(from, {
+                    image: mediaBuffer,
+                    caption: `✅ *View-Once Photo Saved!*
+
+👁️ *Saved from view-once*
+📅 ${new Date().toLocaleString()}
+🔒 *Now available permanently!*
+🗑️ *Original view-once deleted*
+
+⚡ Powered by ZETA-MD`
+                }, { quoted: mek });
+            }
+
+            // ===== DELETE THE ORIGINAL VIEW-ONCE MESSAGE =====
+            try {
+                // Get the key of the view-once message
+                const viewOnceKey = quotedMsg.key || m.quoted?.key;
+                if (viewOnceKey) {
+                    await conn.sendMessage(from, {
+                        delete: viewOnceKey
+                    });
+                    console.log('🗑️ Original view-once message deleted');
+                } else {
+                    console.log('⚠️ Could not find message key to delete');
+                }
+            } catch (deleteError) {
+                console.error('❌ Failed to delete original message:', deleteError);
+                // Don't stop execution if deletion fails
+            }
+
+            // ===== Clean up temp file =====
+            try {
+                if (fs.existsSync(filePath)) {
+                    fs.unlinkSync(filePath);
+                }
+            } catch (e) {}
+
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+        } catch (error) {
+            console.error('❌ WW Save Error:', error);
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            return reply(`❌ *Save Failed!*
+${error.message}`);
+        }
 
     } catch (error) {
-        console.error('❌ VIV ERROR:', error);
+        console.error('❌ WW ERROR:', error);
         return reply(`❌ *Error:* ${error.message}`);
     }
 });
 
 // ============================================
-// ===== CLEANUP ON EXIT =====
+// ===== AUTO SAVE VIEW ONCE =====
 // ============================================
 
-process.on('exit', () => {
-    // Clean up temp files
+cmd({
+    pattern: 'autoww',
+    desc: 'Auto save view-once media',
+    category: 'tools',
+    react: '🤖',
+    filename: __filename
+},
+async (conn, mek, m, { from, reply, args, sender, isGroup }) => {
+
     try {
-        const files = fs.readdirSync(TEMP_DIR);
-        files.forEach(file => {
+        const prefix = config.PREFIX || '.';
+        const query = args.join(' ').trim();
+
+        if (query === 'on') {
+            const userData = global.viewOnceAuto || {};
+            userData[from] = true;
+            global.viewOnceAuto = userData;
+            
+            return reply(`✅ *Auto-Save Enabled!*
+
+All view-once media will be automatically saved.
+The original view-once messages will be deleted.
+Reply with ${prefix}autoww off to disable.
+
+⚡ Powered by ZETA-MD`);
+        }
+
+        if (query === 'off') {
+            const userData = global.viewOnceAuto || {};
+            userData[from] = false;
+            global.viewOnceAuto = userData;
+            
+            return reply(`❌ *Auto-Save Disabled!*
+
+View-once messages will not be auto-saved.
+Reply with ${prefix}autoww on to enable.
+
+⚡ Powered by ZETA-MD`);
+        }
+
+        const status = global.viewOnceAuto?.[from] ? '✅ Enabled' : '❌ Disabled';
+        
+        return reply(`🤖 *AUTO VIEW-ONCE SAVER*
+
+Status: ${status}
+
+Commands:
+${prefix}autoww on - Enable auto-save
+${prefix}autoww off - Disable auto-save
+${prefix}ww - Manually save view-once
+
+⚡ Powered by ZETA-MD`);
+
+    } catch (error) {
+        console.error('❌ AUTO WW ERROR:', error);
+        return reply(`❌ *Error:* ${error.message}`);
+    }
+});
+
+// ============================================
+// ===== AUTO-DETECT VIEW ONCE =====
+// ============================================
+
+const { handler } = require('../handler');
+
+handler.addMiddleware(async (conn, m, mek) => {
+    try {
+        const from = m.key?.remoteJid;
+        if (!from) return;
+
+        const autoSave = global.viewOnceAuto?.[from] || false;
+        if (!autoSave) return;
+
+        const msg = m.message || m;
+        const isViewOnce = msg.imageMessage?.viewOnce || 
+                          msg.videoMessage?.viewOnce ||
+                          msg.message?.imageMessage?.viewOnce ||
+                          msg.message?.videoMessage?.viewOnce;
+
+        if (!isViewOnce) return;
+
+        console.log('📸 Auto-saving view-once...');
+
+        try {
+            // Get the message key before downloading
+            const msgKey = m.key;
+            
+            const stream = await conn.downloadMediaMessage(m);
+            if (!stream) return;
+
+            const chunks = [];
+            for await (const chunk of stream) {
+                chunks.push(chunk);
+            }
+            const mediaBuffer = Buffer.concat(chunks);
+
+            if (!mediaBuffer || mediaBuffer.length === 0) return;
+
+            const isVideo = msg.videoMessage || msg.message?.videoMessage;
+            const ext = isVideo ? 'mp4' : 'jpg';
+
+            const timestamp = Date.now();
+            const filename = `autoww_${timestamp}.${ext}`;
+            const filePath = path.join(TEMP_DIR, filename);
+
+            fs.writeFileSync(filePath, mediaBuffer);
+
+            if (isVideo) {
+                await conn.sendMessage(from, {
+                    video: mediaBuffer,
+                    caption: `✅ *View-Once Video Auto-Saved!*
+
+👁️ *Auto-saved from view-once*
+📅 ${new Date().toLocaleString()}
+🗑️ *Original view-once deleted*
+
+⚡ Powered by ZETA-MD`,
+                    mimetype: 'video/mp4'
+                });
+            } else {
+                await conn.sendMessage(from, {
+                    image: mediaBuffer,
+                    caption: `✅ *View-Once Photo Auto-Saved!*
+
+👁️ *Auto-saved from view-once*
+📅 ${new Date().toLocaleString()}
+🗑️ *Original view-once deleted*
+
+⚡ Powered by ZETA-MD`
+                });
+            }
+
+            // ===== DELETE THE ORIGINAL VIEW-ONCE MESSAGE (Auto-save) =====
             try {
-                fs.unlinkSync(path.join(TEMP_DIR, file));
+                if (msgKey) {
+                    await conn.sendMessage(from, {
+                        delete: msgKey
+                    });
+                    console.log('🗑️ Auto-saved: Original view-once message deleted');
+                }
+            } catch (deleteError) {
+                console.error('❌ Failed to delete auto-saved message:', deleteError);
+            }
+
+            try {
+                if (fs.existsSync(filePath)) {
+                    fs.unlinkSync(filePath);
+                }
             } catch (e) {}
-        });
-    } catch (e) {}
+
+        } catch (error) {
+            console.error('Auto-save error:', error);
+        }
+
+    } catch (error) {
+        console.error('Middleware error:', error);
+    }
 });
