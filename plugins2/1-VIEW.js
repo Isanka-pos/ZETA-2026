@@ -6,6 +6,13 @@ const fs = require('fs');
 const path = require('path');
 
 // ============================================
+// ===== INITIALIZE GLOBAL VARIABLE =====
+// ============================================
+if (!global.viewOnceAuto) {
+    global.viewOnceAuto = {};
+}
+
+// ============================================
 // ===== CONFIGURATION =====
 // ============================================
 const TEMP_DIR = path.join(__dirname, '../temp');
@@ -45,12 +52,6 @@ How it works:
 2. Reply to it with: ${prefix}ww
 3. The media will be saved and sent as normal
 4. The original view-once message will be deleted
-5. You can view it anytime!
-
-⚠️ *Note:*
-• Only works on view-once media
-• Saves permanently to your chat
-• Original view-once will be deleted after saving
 
 ⚡ Powered by ZETA-MD`);
         }
@@ -83,16 +84,13 @@ Reply to a view-once media with ${prefix}ww.
         const loading = await reply(`⏳ *Saving view-once media...*`);
 
         try {
-            // ===== Get the original message key for deletion =====
-            const msgKey = mek.key;
-            
             // ===== Get the message with view-once =====
             let msgToDownload = quotedMsg;
             
             // If quotedMsg is from m.quoted
             if (!msgToDownload.imageMessage && !msgToDownload.videoMessage) {
-                if (quotedMsg.message) {
-                    msgToDownload = quotedMsg.message;
+                if (msgToDownload.message) {
+                    msgToDownload = msgToDownload.message;
                 }
             }
 
@@ -114,6 +112,7 @@ Reply to a view-once media with ${prefix}ww.
             }
 
             if (!mediaBuffer || mediaBuffer.length === 0) {
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 return reply(`❌ *Failed to download!*
 The view-once media could not be saved.
 Try again or check if it's still available.`);
@@ -160,19 +159,15 @@ Try again or check if it's still available.`);
 
             // ===== DELETE THE ORIGINAL VIEW-ONCE MESSAGE =====
             try {
-                // Get the key of the view-once message
                 const viewOnceKey = quotedMsg.key || m.quoted?.key;
                 if (viewOnceKey) {
                     await conn.sendMessage(from, {
                         delete: viewOnceKey
                     });
                     console.log('🗑️ Original view-once message deleted');
-                } else {
-                    console.log('⚠️ Could not find message key to delete');
                 }
             } catch (deleteError) {
                 console.error('❌ Failed to delete original message:', deleteError);
-                // Don't stop execution if deletion fails
             }
 
             // ===== Clean up temp file =====
@@ -215,10 +210,7 @@ async (conn, mek, m, { from, reply, args, sender, isGroup }) => {
         const query = args.join(' ').trim();
 
         if (query === 'on') {
-            const userData = global.viewOnceAuto || {};
-            userData[from] = true;
-            global.viewOnceAuto = userData;
-            
+            global.viewOnceAuto[from] = true;
             return reply(`✅ *Auto-Save Enabled!*
 
 All view-once media will be automatically saved.
@@ -229,10 +221,7 @@ Reply with ${prefix}autoww off to disable.
         }
 
         if (query === 'off') {
-            const userData = global.viewOnceAuto || {};
-            userData[from] = false;
-            global.viewOnceAuto = userData;
-            
+            global.viewOnceAuto[from] = false;
             return reply(`❌ *Auto-Save Disabled!*
 
 View-once messages will not be auto-saved.
@@ -241,7 +230,7 @@ Reply with ${prefix}autoww on to enable.
 ⚡ Powered by ZETA-MD`);
         }
 
-        const status = global.viewOnceAuto?.[from] ? '✅ Enabled' : '❌ Disabled';
+        const status = global.viewOnceAuto[from] ? '✅ Enabled' : '❌ Disabled';
         
         return reply(`🤖 *AUTO VIEW-ONCE SAVER*
 
@@ -261,101 +250,112 @@ ${prefix}ww - Manually save view-once
 });
 
 // ============================================
-// ===== AUTO-DETECT VIEW ONCE =====
+// ===== AUTO-DETECT VIEW ONCE (Middleware) =====
 // ============================================
 
-const { handler } = require('../handler');
+// Try to get handler safely
+let handler = null;
+try {
+    handler = require('../handler');
+} catch (e) {
+    console.log('⚠️ Handler module not found, auto-save middleware disabled');
+}
 
-handler.addMiddleware(async (conn, m, mek) => {
-    try {
-        const from = m.key?.remoteJid;
-        if (!from) return;
-
-        const autoSave = global.viewOnceAuto?.[from] || false;
-        if (!autoSave) return;
-
-        const msg = m.message || m;
-        const isViewOnce = msg.imageMessage?.viewOnce || 
-                          msg.videoMessage?.viewOnce ||
-                          msg.message?.imageMessage?.viewOnce ||
-                          msg.message?.videoMessage?.viewOnce;
-
-        if (!isViewOnce) return;
-
-        console.log('📸 Auto-saving view-once...');
-
+// Only add middleware if handler exists
+if (handler && handler.addMiddleware) {
+    handler.addMiddleware(async (conn, m, mek) => {
         try {
-            // Get the message key before downloading
-            const msgKey = m.key;
-            
-            const stream = await conn.downloadMediaMessage(m);
-            if (!stream) return;
+            const from = m.key?.remoteJid;
+            if (!from) return;
 
-            const chunks = [];
-            for await (const chunk of stream) {
-                chunks.push(chunk);
-            }
-            const mediaBuffer = Buffer.concat(chunks);
+            // Check if auto-save is enabled
+            if (!global.viewOnceAuto[from]) return;
 
-            if (!mediaBuffer || mediaBuffer.length === 0) return;
+            const msg = m.message || m;
+            const isViewOnce = msg.imageMessage?.viewOnce || 
+                              msg.videoMessage?.viewOnce ||
+                              msg.message?.imageMessage?.viewOnce ||
+                              msg.message?.videoMessage?.viewOnce;
 
-            const isVideo = msg.videoMessage || msg.message?.videoMessage;
-            const ext = isVideo ? 'mp4' : 'jpg';
+            if (!isViewOnce) return;
 
-            const timestamp = Date.now();
-            const filename = `autoww_${timestamp}.${ext}`;
-            const filePath = path.join(TEMP_DIR, filename);
+            console.log('📸 Auto-saving view-once...');
 
-            fs.writeFileSync(filePath, mediaBuffer);
+            try {
+                const msgKey = m.key;
+                
+                const stream = await conn.downloadMediaMessage(m);
+                if (!stream) return;
 
-            if (isVideo) {
-                await conn.sendMessage(from, {
-                    video: mediaBuffer,
-                    caption: `✅ *View-Once Video Auto-Saved!*
+                const chunks = [];
+                for await (const chunk of stream) {
+                    chunks.push(chunk);
+                }
+                const mediaBuffer = Buffer.concat(chunks);
+
+                if (!mediaBuffer || mediaBuffer.length === 0) return;
+
+                const isVideo = msg.videoMessage || msg.message?.videoMessage;
+                const ext = isVideo ? 'mp4' : 'jpg';
+
+                const timestamp = Date.now();
+                const filename = `autoww_${timestamp}.${ext}`;
+                const filePath = path.join(TEMP_DIR, filename);
+
+                fs.writeFileSync(filePath, mediaBuffer);
+
+                if (isVideo) {
+                    await conn.sendMessage(from, {
+                        video: mediaBuffer,
+                        caption: `✅ *View-Once Video Auto-Saved!*
 
 👁️ *Auto-saved from view-once*
 📅 ${new Date().toLocaleString()}
 🗑️ *Original view-once deleted*
 
 ⚡ Powered by ZETA-MD`,
-                    mimetype: 'video/mp4'
-                });
-            } else {
-                await conn.sendMessage(from, {
-                    image: mediaBuffer,
-                    caption: `✅ *View-Once Photo Auto-Saved!*
+                        mimetype: 'video/mp4'
+                    });
+                } else {
+                    await conn.sendMessage(from, {
+                        image: mediaBuffer,
+                        caption: `✅ *View-Once Photo Auto-Saved!*
 
 👁️ *Auto-saved from view-once*
 📅 ${new Date().toLocaleString()}
 🗑️ *Original view-once deleted*
 
 ⚡ Powered by ZETA-MD`
-                });
-            }
-
-            // ===== DELETE THE ORIGINAL VIEW-ONCE MESSAGE (Auto-save) =====
-            try {
-                if (msgKey) {
-                    await conn.sendMessage(from, {
-                        delete: msgKey
                     });
-                    console.log('🗑️ Auto-saved: Original view-once message deleted');
                 }
-            } catch (deleteError) {
-                console.error('❌ Failed to delete auto-saved message:', deleteError);
-            }
 
-            try {
-                if (fs.existsSync(filePath)) {
-                    fs.unlinkSync(filePath);
+                // Delete original view-once
+                try {
+                    if (msgKey) {
+                        await conn.sendMessage(from, {
+                            delete: msgKey
+                        });
+                        console.log('🗑️ Auto-saved: Original view-once message deleted');
+                    }
+                } catch (deleteError) {
+                    console.error('❌ Failed to delete auto-saved message:', deleteError);
                 }
-            } catch (e) {}
+
+                try {
+                    if (fs.existsSync(filePath)) {
+                        fs.unlinkSync(filePath);
+                    }
+                } catch (e) {}
+
+            } catch (error) {
+                console.error('Auto-save error:', error);
+            }
 
         } catch (error) {
-            console.error('Auto-save error:', error);
+            console.error('Middleware error:', error);
         }
-
-    } catch (error) {
-        console.error('Middleware error:', error);
-    }
-});
+    });
+    console.log('✅ View-Once Auto-Save Middleware loaded');
+} else {
+    console.log('⚠️ Middleware not loaded - handler not available');
+                                       }
