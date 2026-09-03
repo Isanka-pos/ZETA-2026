@@ -4,7 +4,6 @@ const { cmd } = require('../command');
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
-const cheerio = require('cheerio');
 
 // Download folder එක create කරන්න
 const downloadDir = path.join(__dirname, '..', 'downloads', 'instagram_reels');
@@ -52,334 +51,210 @@ function formatFileSize(bytes) {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-// SaveClip.app එකෙන් download කරන function එක
-async function downloadFromSaveClip(url) {
-    return new Promise(async (resolve, reject) => {
-        try {
-            console.log('🔍 SaveClip.app method එක try කරමින්...');
+// Instagram Graph API එකෙන් video data ගන්න
+async function getInstagramVideoData(url) {
+    try {
+        console.log('🔍 Instagram data fetch කරමින්...');
+        
+        const shortcode = extractShortcode(url);
+        if (!shortcode) {
+            throw new Error('Shortcode හමු නොවීය');
+        }
+        
+        // Instagram embed page එකට request එකක්
+        const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
+        
+        const response = await axios.get(embedUrl, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9',
+                'Accept-Encoding': 'gzip, deflate, br',
+                'Connection': 'keep-alive',
+                'Upgrade-Insecure-Requests': '1'
+            },
+            timeout: 30000,
+            maxRedirects: 5
+        });
+        
+        const html = response.data;
+        
+        // Video URL එක හොයන්න - Multiple patterns
+        let videoUrl = null;
+        let thumbnailUrl = null;
+        let caption = '';
+        
+        // Pattern 1: video_url in JSON
+        const videoUrlMatch = html.match(/"video_url":"(https?:\\?\/\\?\/[^"]+)"/);
+        if (videoUrlMatch) {
+            videoUrl = videoUrlMatch[1]
+                .replace(/\\u0026/g, '&')
+                .replace(/\\\//g, '/');
+        }
+        
+        // Pattern 2: video_url without quotes
+        if (!videoUrl) {
+            const videoUrlMatch2 = html.match(/video_url":"(https?:\/\/[^"]+)"/);
+            if (videoUrlMatch2) {
+                videoUrl = videoUrlMatch2[1]
+                    .replace(/\\u0026/g, '&')
+                    .replace(/\\\//g, '/');
+            }
+        }
+        
+        // Pattern 3: og:video meta tag
+        if (!videoUrl) {
+            const ogVideoMatch = html.match(/<meta[^>]+property="og:video"[^>]+content="([^"]+)"/);
+            if (ogVideoMatch) {
+                videoUrl = ogVideoMatch[1];
+            }
+        }
+        
+        // Pattern 4: video tag source
+        if (!videoUrl) {
+            const videoTagMatch = html.match(/<video[^>]+src="([^"]+)"/);
+            if (videoTagMatch) {
+                videoUrl = videoTagMatch[1];
+            }
+        }
+        
+        // Pattern 5: playable_url
+        if (!videoUrl) {
+            const playableMatch = html.match(/"playable_url":"(https?:\/\/[^"]+)"/);
+            if (playableMatch) {
+                videoUrl = playableMatch[1]
+                    .replace(/\\u0026/g, '&')
+                    .replace(/\\\//g, '/');
+            }
+        }
+        
+        // Pattern 6: display_url for thumbnail
+        const thumbMatch = html.match(/"display_url":"(https?:\\?\/\\?\/[^"]+)"/);
+        if (thumbMatch) {
+            thumbnailUrl = thumbMatch[1]
+                .replace(/\\u0026/g, '&')
+                .replace(/\\\//g, '/');
+        }
+        
+        // Caption එක හොයන්න
+        const captionMatch = html.match(/"caption":"([^"]+)"/);
+        if (captionMatch) {
+            try {
+                caption = JSON.parse(`"${captionMatch[1]}"`);
+            } catch (e) {
+                caption = captionMatch[1];
+            }
+        }
+        
+        // Video URL එක හමු නොවුනොත්
+        if (!videoUrl) {
+            console.log('Embed page එකෙන් URL එක හමු නොවීය, alternative methods try කරමින්...');
             
-            // SaveClip.app API endpoint එක
-            const apiUrl = 'https://saveclip.app/api/download';
-            
-            // Form data එක හදන්න
-            const formData = new URLSearchParams();
-            formData.append('url', url);
-            formData.append('action', 'download');
-            
-            const response = await axios.post(apiUrl, formData, {
+            // Alternative: Try oEmbed API
+            const oembedUrl = `https://api.instagram.com/oembed/?url=${encodeURIComponent(url)}`;
+            const oembedResponse = await axios.get(oembedUrl, {
                 headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'Accept': 'application/json, text/plain, */*',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'Referer': 'https://saveclip.app/en8/instagram-reels-video-download',
-                    'Origin': 'https://saveclip.app'
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
                 },
-                timeout: 30000
+                timeout: 15000
             });
             
-            console.log('📦 API Response:', JSON.stringify(response.data).substring(0, 200));
-            
-            // Response එකෙන් download URL එක හොයන්න
-            let downloadUrl = null;
-            let thumbnail = '';
-            let title = '';
-            
-            // Different response formats handle කරන්න
-            if (response.data) {
-                // Direct URLs
-                downloadUrl = response.data.download_url || 
-                             response.data.downloadUrl ||
-                             response.data.video_url ||
-                             response.data.videoUrl ||
-                             response.data.url;
-                
-                thumbnail = response.data.thumbnail || response.data.thumb || '';
-                title = response.data.title || response.data.caption || '';
-                
-                // Medias array එකෙන්
-                if (!downloadUrl && response.data.medias && response.data.medias.length > 0) {
-                    downloadUrl = response.data.medias[0].url || response.data.medias[0].downloadUrl;
-                }
-                
-                // Data object එකෙන්
-                if (!downloadUrl && response.data.data) {
-                    const data = response.data.data;
-                    downloadUrl = data.download_url || data.video_url || data.url;
-                    thumbnail = data.thumbnail || thumbnail;
-                    title = data.title || title;
-                }
-                
-                // HTML response එකක් නම්
-                if (!downloadUrl && typeof response.data === 'string' && response.data.includes('<')) {
-                    const $ = cheerio.load(response.data);
-                    
-                    // Video sources
-                    $('video source').each((i, elem) => {
-                        const src = $(elem).attr('src');
-                        if (src && (src.includes('.mp4') || src.includes('.webm'))) {
-                            downloadUrl = src;
-                        }
-                    });
-                    
-                    // Download links
-                    if (!downloadUrl) {
-                        $('a[href*=".mp4"], a[href*=".webm"], a[href*="download"]').each((i, elem) => {
-                            const href = $(elem).attr('href');
-                            if (href && !downloadUrl) {
-                                downloadUrl = href.startsWith('http') ? href : 'https://saveclip.app' + href;
-                            }
-                        });
-                    }
-                    
-                    // Hidden inputs
-                    if (!downloadUrl) {
-                        $('input[type="hidden"]').each((i, elem) => {
-                            const value = $(elem).attr('value');
-                            if (value && (value.includes('mp4') || value.includes('video') || value.includes('cdn'))) {
-                                downloadUrl = value;
-                            }
-                        });
-                    }
-                }
+            if (oembedResponse.data && oembedResponse.data.thumbnail_url) {
+                thumbnailUrl = oembedResponse.data.thumbnail_url;
+                caption = oembedResponse.data.title || '';
             }
             
-            if (downloadUrl) {
-                console.log('✅ Download URL එක හමු විය');
-                resolve({
-                    success: true,
-                    downloadUrl: downloadUrl,
-                    thumbnail: thumbnail,
-                    title: title,
-                    method: 'SaveClip.app'
-                });
-            } else {
-                // Alternative: Try scraping the page directly
-                console.log('🔄 Alternative scraping method එක try කරමින්...');
-                
-                const pageResponse = await axios.get('https://saveclip.app/en8/instagram-reels-video-download', {
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                        'Accept': 'text/html'
-                    },
-                    timeout: 30000
-                });
-                
-                const $ = cheerio.load(pageResponse.data);
-                
-                // Form action එක හොයන්න
-                const formAction = $('#downloadForm').attr('action') || 
-                                  $('form').first().attr('action');
-                
-                if (formAction) {
-                    const fullActionUrl = formAction.startsWith('http') ? formAction : 'https://saveclip.app' + formAction;
-                    
-                    // Form data එක submit කරන්න
-                    const submitResponse = await axios.post(fullActionUrl, formData, {
-                        headers: {
-                            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                            'Content-Type': 'application/x-www-form-urlencoded',
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'Referer': 'https://saveclip.app/en8/instagram-reels-video-download'
-                        },
-                        timeout: 30000
-                    });
-                    
-                    // Response එකෙන් URL එක හොයන්න
-                    const responseData = submitResponse.data;
-                    
-                    if (typeof responseData === 'string') {
-                        const videoMatch = responseData.match(/https?:\/\/[^"'\s]+\.mp4[^"'\s]*/);
-                        if (videoMatch) {
-                            downloadUrl = videoMatch[0];
-                        }
-                    } else if (responseData && typeof responseData === 'object') {
-                        downloadUrl = responseData.download_url || responseData.url || responseData.video_url;
-                    }
-                }
-                
-                if (downloadUrl) {
-                    console.log('✅ Download URL එක හමු විය (Scraping method)');
-                    resolve({
-                        success: true,
-                        downloadUrl: downloadUrl,
-                        thumbnail: thumbnail,
-                        title: title,
-                        method: 'SaveClip.app (Scraping)'
-                    });
-                } else {
-                    reject(new Error('SaveClip.app එකෙන් download URL එක හමු නොවීය'));
-                }
-            }
+            // Alternative: Try direct Instagram API
+            const apiUrl = `https://www.instagram.com/graphql/query/?query_hash=2b0673e0dc4580674a88d426fe00ea90&variables=${encodeURIComponent(JSON.stringify({shortcode: shortcode}))}`;
             
-        } catch (error) {
-            console.error('❌ SaveClip.app error:', error.message);
-            reject(error);
-        }
-    });
-}
-
-// Alternative method: Instagram embed page එකෙන්
-async function downloadFromInstagramEmbed(url) {
-    return new Promise(async (resolve, reject) => {
-        try {
-            console.log('🔍 Instagram Embed method එක try කරමින්...');
-            
-            const shortcode = extractShortcode(url);
-            if (!shortcode) {
-                reject(new Error('Shortcode extract කළ නොහැක'));
-                return;
-            }
-            
-            // Embed page එක load කරන්න
-            const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/`;
-            const response = await axios.get(embedUrl, {
+            const apiResponse = await axios.get(apiUrl, {
                 headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-                    'Accept-Language': 'en-US,en;q=0.9',
-                    'Cache-Control': 'no-cache'
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json',
+                    'X-IG-App-ID': '936619743392459',
+                    'X-Requested-With': 'XMLHttpRequest'
                 },
-                timeout: 30000
+                timeout: 15000
             });
             
-            // Video URL එක හොයන්න
-            let videoUrl = null;
-            let thumbnail = '';
-            
-            // Try different patterns
-            const patterns = [
-                /"video_url":"(https?:\/\/[^"]+)"/,
-                /video_url":"(https?:\/\/[^"]+)"/,
-                /"videoUrl":"(https?:\/\/[^"]+)"/,
-                /<video[^>]+src="([^"]+)"/,
-                /"playable_url":"(https?:\/\/[^"]+)"/,
-                /content="(https?:\/\/[^"]+\.mp4[^"]*)"/
-            ];
-            
-            for (const pattern of patterns) {
-                const match = response.data.match(pattern);
-                if (match) {
-                    videoUrl = match[1].replace(/\\u0026/g, '&').replace(/\\\//g, '/');
-                    break;
+            if (apiResponse.data && apiResponse.data.data && apiResponse.data.data.shortcode_media) {
+                const media = apiResponse.data.data.shortcode_media;
+                
+                if (media.video_url) {
+                    videoUrl = media.video_url;
+                }
+                
+                if (media.display_url) {
+                    thumbnailUrl = media.display_url;
+                }
+                
+                if (media.edge_media_to_caption && media.edge_media_to_caption.edges.length > 0) {
+                    caption = media.edge_media_to_caption.edges[0].node.text;
                 }
             }
-            
-            // Thumbnail එක හොයන්න
-            const thumbMatch = response.data.match(/"thumbnail_url":"(https?:\/\/[^"]+)"/);
-            if (thumbMatch) {
-                thumbnail = thumbMatch[1].replace(/\\u0026/g, '&').replace(/\\\//g, '/');
-            }
-            
-            if (videoUrl) {
-                console.log('✅ Embed method එකෙන් URL එක හමු විය');
-                resolve({
-                    success: true,
-                    downloadUrl: videoUrl,
-                    thumbnail: thumbnail,
-                    title: '',
-                    method: 'Instagram Embed'
-                });
-            } else {
-                reject(new Error('Embed page එකෙන් video URL එක හමු නොවීය'));
-            }
-            
-        } catch (error) {
-            console.error('❌ Embed method error:', error.message);
-            reject(error);
         }
-    });
+        
+        if (!videoUrl) {
+            throw new Error('Video URL එක හමු නොවීය');
+        }
+        
+        console.log('✅ Video data හමු විය');
+        
+        return {
+            videoUrl: videoUrl,
+            thumbnailUrl: thumbnailUrl,
+            caption: caption,
+            shortcode: shortcode
+        };
+        
+    } catch (error) {
+        console.error('Instagram data fetch error:', error.message);
+        throw error;
+    }
 }
 
-// Main download function එක
-async function downloadInstagramReel(url, progressCallback = null) {
+// Video download කරන function එක
+async function downloadVideo(videoUrl, shortcode) {
     return new Promise(async (resolve, reject) => {
         try {
-            let downloadUrl = null;
-            let thumbnail = '';
-            let title = '';
-            let methodUsed = '';
-            
-            // Methods array එක - SaveClip first
-            const methods = [
-                { name: 'SaveClip.app', func: downloadFromSaveClip },
-                { name: 'Instagram Embed', func: downloadFromInstagramEmbed }
-            ];
-            
-            // Methods try කරන්න
-            for (const method of methods) {
-                try {
-                    const result = await method.func(url);
-                    
-                    if (result.success && result.downloadUrl) {
-                        downloadUrl = result.downloadUrl;
-                        thumbnail = result.thumbnail || '';
-                        title = result.title || '';
-                        methodUsed = result.method || method.name;
-                        console.log(`✅ ${method.name} method එක සාර්ථකයි`);
-                        break;
-                    }
-                } catch (error) {
-                    console.log(`❌ ${method.name} method එක fail විය: ${error.message}`);
-                    continue;
-                }
-            }
-            
-            if (!downloadUrl) {
-                reject(new Error('කිසිම method එකකින් download URL එක හමු නොවීය'));
-                return;
-            }
-            
-            // Shortcode එක extract කරන්න
-            const shortcode = extractShortcode(url);
-            
-            // File name එක හදන්න
             const timestamp = Date.now();
             const filename = `reel_${shortcode}_${timestamp}.mp4`;
             const filepath = path.join(downloadDir, filename);
             
-            console.log(`📥 Download කරමින්: ${downloadUrl.substring(0, 100)}...`);
+            console.log('📥 Video download කරමින්...');
             
-            // Video එක download කරන්න
             const writer = fs.createWriteStream(filepath);
             
-            const downloadResponse = await axios({
+            const response = await axios({
                 method: 'get',
-                url: downloadUrl,
+                url: videoUrl,
                 responseType: 'stream',
                 timeout: 120000,
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                     'Accept': '*/*',
                     'Accept-Language': 'en-US,en;q=0.9',
-                    'Referer': 'https://www.instagram.com/'
+                    'Referer': 'https://www.instagram.com/',
+                    'Origin': 'https://www.instagram.com'
                 }
             });
-
-            const totalSize = parseInt(downloadResponse.headers['content-length'] || '0');
+            
+            const totalSize = parseInt(response.headers['content-length'] || '0');
             let downloadedSize = 0;
-            let lastProgress = 0;
-
-            downloadResponse.data.on('data', (chunk) => {
+            
+            response.data.on('data', (chunk) => {
                 downloadedSize += chunk.length;
                 
-                if (progressCallback && totalSize > 0) {
+                if (totalSize > 0) {
                     const progress = (downloadedSize / totalSize) * 100;
-                    
-                    if (progress - lastProgress >= 10 || progress === 100) {
-                        lastProgress = progress;
-                        progressCallback({
-                            progress: progress,
-                            downloaded: downloadedSize,
-                            total: totalSize,
-                            bar: createProgressBar(downloadedSize, totalSize)
-                        });
+                    if (Math.floor(progress) % 20 === 0) {
+                        console.log(`📊 Download progress: ${progress.toFixed(1)}%`);
                     }
                 }
             });
-
-            downloadResponse.data.pipe(writer);
-
+            
+            response.data.pipe(writer);
+            
             writer.on('finish', () => {
                 writer.close();
                 
@@ -392,38 +267,27 @@ async function downloadInstagramReel(url, progressCallback = null) {
                     return;
                 }
                 
+                console.log('✅ Download complete');
+                
                 resolve({
                     success: true,
                     filename: filename,
                     filepath: filepath,
                     fileSize: fileSize,
-                    fileSizeFormatted: formatFileSize(fileSize),
-                    shortcode: shortcode,
-                    url: url,
-                    methodUsed: methodUsed,
-                    thumbnail: thumbnail,
-                    title: title
+                    fileSizeFormatted: formatFileSize(fileSize)
                 });
             });
-
+            
             writer.on('error', (err) => {
                 fs.unlink(filepath, () => {});
                 reject(err);
             });
-
+            
         } catch (error) {
+            console.error('Download error:', error.message);
             reject(error);
         }
     });
-}
-
-// Progress bar එක හදන්න
-function createProgressBar(progress, total = 100, length = 20) {
-    const filled = Math.round((progress / total) * length);
-    const empty = length - filled;
-    const bar = '█'.repeat(filled) + '░'.repeat(empty);
-    const percentage = ((progress / total) * 100).toFixed(1);
-    return `[${bar}] ${percentage}%`;
 }
 
 // INSTAGRAM REELS DOWNLOAD COMMAND - .ig2
@@ -441,7 +305,7 @@ async (conn, mek, m, { from, reply, q, sender }) => {
             return reply(`📸 *INSTAGRAM REELS DOWNLOADER*\n\n` +
                         `❌ *කරුණාකර Instagram Reel Link එක ලබාදෙන්න.*\n\n` +
                         `📝 *භාවිතය:* \n.ig2 <Instagram Reel URL>\n\n` +
-                        `📌 *උදාහරණ:* \n.ig2 https://www.instagram.com/reel/ABC123/\n\n` +
+                        `📌 *උදාහරණ:* \n.ig2 https://www.instagram.com/reel/Cxample123/\n\n` +
                         `🔗 *Support කරන Links:*\n` +
                         `• Instagram Reels\n` +
                         `• Instagram Videos\n` +
@@ -455,7 +319,7 @@ async (conn, mek, m, { from, reply, q, sender }) => {
         if (!isValidInstagramUrl(reelUrl)) {
             return reply(`❌ *වලංගු Instagram Link එකක් නොවේ!*\n\n` +
                         `කරුණාකර නිවැරදි Instagram Reel URL එකක් ලබාදෙන්න.\n\n` +
-                        `📝 *උදාහරණ:* \n.ig2 https://www.instagram.com/reel/ABC123/`);
+                        `📝 *උදාහරණ:* \n.ig2 https://www.instagram.com/reel/Cxample123/`);
         }
 
         // Initial message එක
@@ -464,49 +328,38 @@ async (conn, mek, m, { from, reply, q, sender }) => {
                                       `⏳ *කරුණාකර රැඳී සිටින්න...*\n` +
                                       `💡 *තත්පර කීපයක් ගත විය හැක*`);
 
-        // Download කරන්න
-        const result = await downloadInstagramReel(reelUrl);
+        // Instagram data ගන්න
+        const videoData = await getInstagramVideoData(reelUrl);
+        
+        // Video එක download කරන්න
+        const downloadResult = await downloadVideo(videoData.videoUrl, videoData.shortcode);
 
         // Success message එක
         await conn.sendMessage(from, {
             text: `✅ *Download Complete!*\n\n` +
-                  `📝 *File:* ${result.filename}\n` +
-                  `📦 *Size:* ${result.fileSizeFormatted}\n` +
-                  `🔧 *Method:* ${result.methodUsed}\n\n` +
+                  `📝 *File:* ${downloadResult.filename}\n` +
+                  `📦 *Size:* ${downloadResult.fileSizeFormatted}\n\n` +
                   `📤 *Video එක යවමින්...*`,
             edit: initialMsg.key
         });
 
-        // Thumbnail එකක් තියෙනවා නම් ඒකත් යවන්න (optional)
-        if (result.thumbnail) {
-            try {
-                await conn.sendMessage(from, {
-                    image: { url: result.thumbnail },
-                    caption: `📸 *Thumbnail*\n\n⚡ *Powered by ZETA MD*`
-                });
-            } catch (err) {
-                console.log('Thumbnail send error:', err.message);
-            }
-        }
-
         // Video එක send කරන්න
         await conn.sendMessage(from, {
-            video: { url: result.filepath },
+            video: { url: downloadResult.filepath },
             caption: `📸 *Instagram Download*\n\n` +
                     `✨ *Downloaded by ZETA MD*\n` +
-                    `📦 *Size:* ${result.fileSizeFormatted}\n` +
-                    `🔧 *Method:* ${result.methodUsed}\n` +
+                    `📦 *Size:* ${downloadResult.fileSizeFormatted}\n` +
                     `🔗 *URL:* ${reelUrl}\n\n` +
                     `⚡ *Powered by ZETA MD*`,
             mimetype: 'video/mp4',
-            fileName: result.filename
+            fileName: downloadResult.filename
         });
 
         // Temp file එක delete කරන්න
         setTimeout(() => {
-            fs.unlink(result.filepath, (err) => {
+            fs.unlink(downloadResult.filepath, (err) => {
                 if (err) console.error('File delete error:', err);
-                else console.log('Temp file deleted:', result.filename);
+                else console.log('Temp file deleted:', downloadResult.filename);
             });
         }, 120000);
 
@@ -515,7 +368,7 @@ async (conn, mek, m, { from, reply, q, sender }) => {
         
         let errorMessage = `❌ *Download Failed!*\n\n`;
         
-        if (error.message.includes('කිසිම method')) {
+        if (error.message.includes('Video URL එක හමු නොවීය')) {
             errorMessage += `🔍 *හේතු:*\n` +
                            `• Video එක Private හෝ Deleted වෙලා තියෙන්න පුළුවන්\n` +
                            `• Account එක Private නම් download කළ නොහැක\n` +
@@ -523,7 +376,11 @@ async (conn, mek, m, { from, reply, q, sender }) => {
                            `💡 *උපදෙස්:*\n` +
                            `• Link එක නැවත check කරන්න\n` +
                            `• Video එක Public ද කියා බලන්න\n` +
-                           `• වෙනත් Video එකක් try කරන්න`;
+                           `• වෙනත් Video එකක් try කරන්න\n\n` +
+                           `📌 *Test Link:* \n.ig2 https://www.instagram.com/reel/Cxample123/`;
+        } else if (error.message.includes('Shortcode හමු නොවීය')) {
+            errorMessage += `🔗 URL එකෙන් shortcode එක extract කළ නොහැක.\n` +
+                           `කරුණාකර නිවැරදි URL එකක් ලබාදෙන්න.`;
         } else {
             errorMessage += `⚠️ *Error:* ${error.message}\n\n` +
                            `කරුණාකර නැවත උත්සාහ කරන්න.`;
