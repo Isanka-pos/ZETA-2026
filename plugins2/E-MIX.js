@@ -2,18 +2,48 @@
 
 const { cmd } = require('../command');
 const axios = require('axios');
-const fs = require('fs'); // අලුතින් එකතු කළා
-const { tmpdir } = require('os'); // අලුතින් එකතු කළා
-const path = require('path'); // අලුතින් එකතු කළා
+const { generateWAMessageFromContent, proto } = require('@whiskeysockets/baileys');
 
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
 const API_BASE = 'https://emojik.vercel.app/s';
 
+// Help Menu එකට Button යැවීම සඳහා විශේෂ Function එක
+const sendButtonMessage = async (conn, jid, text, footer, buttons, quoted) => {
+    const buttonElements = buttons.map(btn => ({
+        name: "quick_reply",
+        buttonParamsJson: JSON.stringify({
+            display_text: btn.displayText,
+            id: btn.id
+        })
+    }));
+
+    const msg = generateWAMessageFromContent(jid, {
+        viewOnceMessage: {
+            message: {
+                messageContextInfo: {
+                    deviceListMetadata: {},
+                    deviceListMetadataVersion: 2
+                },
+                interactiveMessage: proto.Message.InteractiveMessage.create({
+                    body: proto.Message.InteractiveMessage.Body.create({ text: text }),
+                    footer: proto.Message.InteractiveMessage.Footer.create({ text: footer }),
+                    header: proto.Message.InteractiveMessage.Header.create({ title: "", hasMediaAttachment: false }),
+                    nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+                        buttons: buttonElements
+                    })
+                })
+            }
+        }
+    }, { quoted: quoted });
+
+    await conn.relayMessage(jid, msg.message, { messageId: msg.key.id });
+};
+
 cmd({
     pattern: 'emix',
-    desc: 'Merge two emojis into a sticker',
+    desc: 'Merge two emojis into an HD Image',
     category: 'fun',
     react: '🎨',
     filename: __filename
@@ -23,29 +53,31 @@ async (conn, mek, m, { from, reply, args }) => {
     try {
         const query = args.join(' ').trim();
 
+        // ============================================
+        // ===== NO ARGS (HELP MENU WITH BUTTONS) =====
+        // ============================================
         if (!query) {
-            const helpMessage = {
-                text: `🎨 *EMOJI STICKER MAKER*\n\nUsage:\n.emix <emoji1> <emoji2>\n.emix <emoji1>_<emoji2>\n\nExamples:\n.emix 🥹 😗\n.emix 🥹_😗\n\n⚡ Powered by ZETA MD`,
-                footer: 'ZETA MD',
-                buttons: [
-                    { buttonId: '.emix 🥹 😗', buttonText: { displayText: 'Try Example 1' }, type: 1 },
-                    { buttonId: '.emix 🥶 🥵', buttonText: { displayText: 'Try Example 2' }, type: 1 }
-                ],
-                headerType: 1
-            };
-            return await conn.sendMessage(from, helpMessage, { quoted: mek });
+            const helpText = `🎨 *EMOJI MIX MAKER (HD)* 🎨\n\n*🔹 Usage:*\n.emix <emoji1> <emoji2>\n.emix <emoji1>_<emoji2>\n\n*🔹 Examples:*\n.emix 🥹 😗\n.emix 🥶 🥵\n\n*⚡ Powered by ZETA MD*`;
+            const buttons = [
+                { displayText: 'Try Example 1', id: '.emix 🥹 😗' },
+                { displayText: 'Try Example 2', id: '.emix 🥶 🥵' }
+            ];
+            return await sendButtonMessage(conn, from, helpText, 'ZETA MD', buttons, mek);
         }
 
+        // ============================================
+        // ===== PARSE INPUT =====
+        // ============================================
         let emoji1 = '';
         let emoji2 = '';
-        let size = 512; 
+        let size = 1024; // HD Quality
 
         let cleanQuery = query;
         const sizeMatch = query.match(/size=(\d+)/i);
         if (sizeMatch) {
             size = parseInt(sizeMatch[1]);
             if (size < 16) size = 16;
-            if (size > 512) size = 512;
+            if (size > 2048) size = 2048;
             cleanQuery = query.replace(/\?size=\d+/i, '').trim();
         }
 
@@ -59,62 +91,49 @@ async (conn, mek, m, { from, reply, args }) => {
                 emoji1 = parts[0];
                 emoji2 = parts.slice(1).join(' ');
             } else {
-                return reply(`❌ Please provide two emojis.\n\nExamples:\n.emix 🥹 😗\n.emix 🥹_😗`);
+                return reply(`❌ *Please provide two emojis.*\n\n*Examples:*\n.emix 🥹 😗\n.emix 🥹_😗`);
             }
         }
 
         if (!emoji1 || !emoji2) {
-            return reply(`❌ Please provide two emojis.\n\nExamples:\n.emix 🥹 😗\n.emix 🥹_😗`);
+            return reply(`❌ *Please provide two emojis.*\n\n*Examples:*\n.emix 🥹 😗\n.emix 🥹_😗`);
         }
 
-        const loading = await conn.sendMessage(from, { text: `🎨 Creating Sticker: ${emoji1} + ${emoji2}...` }, { quoted: mek });
+        // ============================================
+        // ===== GENERATE HD IMAGE =====
+        // ============================================
+        const loading = await conn.sendMessage(from, { text: `*🎨 Creating HD Image: ${emoji1} + ${emoji2}...*` }, { quoted: mek });
 
         try {
             const encoded1 = encodeURIComponent(emoji1);
             const encoded2 = encodeURIComponent(emoji2);
             const imageUrl = `${API_BASE}/${encoded1}_${encoded2}?size=${size}`;
             
-            // Image එක Download කිරීම
+            // Image Download
             const res = await axios.get(imageUrl, { responseType: 'arraybuffer', timeout: 30000 });
             const buffer = Buffer.from(res.data, 'utf-8');
 
-            // --- STICKER යවන ක්‍රමය ---
-            
-            // ක්‍රමය 1: Bot Base එකේ Standard Sticker Function එක භාවිතා කිරීම (Zeta MD / Baileys වල ගොඩක් වෙලාවට මේක වැඩ)
-            if (conn.sendImageAsSticker) {
-                await conn.sendImageAsSticker(from, buffer, mek, { packname: 'Emoji Mix', author: 'Zeta MD' });
-            } 
-            else if (conn.downloadAndSaveMediaMessage) {
-                 // ක්‍රමය 2: Bot Base එකේ Sticker Function එක වෙනස් නම් කෙලින්ම Send කිරීම
-                 await conn.sendMessage(from, { sticker: buffer }, { quoted: mek });
-            }
-            else {
-                // ක්‍රමය 3: සාමාන්‍ය WebP යැවීමේ ක්‍රමය
-                await conn.sendMessage(from, { sticker: buffer, mimetype: 'image/webp' }, { quoted: mek });
-            }
+            // --- ලස්සනට Bold කරපු Caption එක ---
+            const successText = `🎨 *HD EMOJI MIX CREATED!* 🎨\n\n*🔀 Emojis :* ${emoji1} + ${emoji2}\n*📐 Size :* ${size}x${size}px\n*✨ Quality :* Ultra HD\n\n*⚡ Powered by ZETA MD*`;
 
-            // සාර්ථක වුණාම Button එකක් එක්ක Message එකක් යැවීම
-            const successMsg = {
-                text: `✅ *Sticker Created!*\n\n🔀 ${emoji1} + ${emoji2}\n\n⚡ Powered by ZETA MD`,
-                footer: 'ZETA MD',
-                buttons: [
-                    { buttonId: '.menu', buttonText: { displayText: 'Main Menu 📑' }, type: 1 }
-                ],
-                headerType: 1
-            };
-            
-            await conn.sendMessage(from, successMsg, { quoted: mek });
+            // --- HD PHOTO යැවීම ---
+            await conn.sendMessage(from, { 
+                image: buffer, 
+                caption: successText 
+            }, { quoted: mek });
+
+            // Loading Message Delete
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
         } catch (error) {
-            console.error('Emoji sticker error:', error);
+            console.error('Emoji mix error:', error);
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-            await reply(`❌ Failed to create sticker.\n\n💡 Make sure emojis are valid.`);
+            await reply(`❌ *Failed to create image.*\n\n*💡 Make sure emojis are valid.*`);
         }
 
     } catch (error) {
         console.error('❌ EMIX ERROR:', error);
-        return reply(`❌ Error: ${error.message}`);
+        return reply(`❌ *Error: ${error.message}*`);
     }
 });
 
