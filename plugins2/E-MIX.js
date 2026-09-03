@@ -9,38 +9,6 @@ const { generateWAMessageFromContent, proto } = require('@whiskeysockets/baileys
 // ============================================
 const API_BASE = 'https://emojik.vercel.app/s';
 
-// Help Menu එකට Button යැවීම සඳහා විශේෂ Function එක
-const sendButtonMessage = async (conn, jid, text, footer, buttons, quoted) => {
-    const buttonElements = buttons.map(btn => ({
-        name: "quick_reply",
-        buttonParamsJson: JSON.stringify({
-            display_text: btn.displayText,
-            id: btn.id
-        })
-    }));
-
-    const msg = generateWAMessageFromContent(jid, {
-        viewOnceMessage: {
-            message: {
-                messageContextInfo: {
-                    deviceListMetadata: {},
-                    deviceListMetadataVersion: 2
-                },
-                interactiveMessage: proto.Message.InteractiveMessage.create({
-                    body: proto.Message.InteractiveMessage.Body.create({ text: text }),
-                    footer: proto.Message.InteractiveMessage.Footer.create({ text: footer }),
-                    header: proto.Message.InteractiveMessage.Header.create({ title: "", hasMediaAttachment: false }),
-                    nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
-                        buttons: buttonElements
-                    })
-                })
-            }
-        }
-    }, { quoted: quoted });
-
-    await conn.relayMessage(jid, msg.message, { messageId: msg.key.id });
-};
-
 cmd({
     pattern: 'emix',
     desc: 'Merge two emojis into an HD Image',
@@ -54,15 +22,57 @@ async (conn, mek, m, { from, reply, args }) => {
         const query = args.join(' ').trim();
 
         // ============================================
-        // ===== NO ARGS (HELP MENU WITH BUTTONS) =====
+        // ===== NO ARGS (HELP MENU WITH 5 BUTTONS) ===
         // ============================================
         if (!query) {
             const helpText = `🎨 *EMOJI MIX MAKER (HD)* 🎨\n\n*🔹 Usage:*\n.emix <emoji1> <emoji2>\n.emix <emoji1>_<emoji2>\n\n*🔹 Examples:*\n.emix 🥹 😗\n.emix 🥶 🥵\n\n*⚡ Powered by ZETA MD*`;
-            const buttons = [
-                { displayText: 'Try Example 1', id: '.emix 🥹 😗' },
-                { displayText: 'Try Example 2', id: '.emix 🥶 🥵' }
-            ];
-            return await sendButtonMessage(conn, from, helpText, 'ZETA MD', buttons, mek);
+            
+            // අලුත් WhatsApp V2 Button ක්‍රමය
+            const msg = generateWAMessageFromContent(from, {
+                viewOnceMessage: {
+                    message: {
+                        messageContextInfo: {
+                            deviceListMetadata: {},
+                            deviceListMetadataVersion: 2
+                        },
+                        interactiveMessage: proto.Message.InteractiveMessage.create({
+                            body: proto.Message.InteractiveMessage.Body.create({ text: helpText }),
+                            footer: proto.Message.InteractiveMessage.Footer.create({ text: "⚡ Powered by ZETA MD" }),
+                            header: proto.Message.InteractiveMessage.Header.create({ 
+                                title: "", 
+                                subtitle: "",
+                                hasMediaAttachment: false 
+                            }),
+                            nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+                                buttons: [
+                                    {
+                                        name: "quick_reply",
+                                        buttonParamsJson: JSON.stringify({ display_text: "🎨 Example 1", id: ".emix 🥹 😗" })
+                                    },
+                                    {
+                                        name: "quick_reply",
+                                        buttonParamsJson: JSON.stringify({ display_text: "🔥 Example 2", id: ".emix 🥶 🥵" })
+                                    },
+                                    {
+                                        name: "quick_reply",
+                                        buttonParamsJson: JSON.stringify({ display_text: "😈 Example 3", id: ".emix 🤡 💩" })
+                                    },
+                                    {
+                                        name: "quick_reply",
+                                        buttonParamsJson: JSON.stringify({ display_text: "📑 Main Menu", id: ".menu" })
+                                    },
+                                    {
+                                        name: "quick_reply",
+                                        buttonParamsJson: JSON.stringify({ display_text: "📶 Ping", id: ".ping" })
+                                    }
+                                ]
+                            })
+                        })
+                    }
+                }
+            }, { quoted: mek });
+
+            return await conn.relayMessage(from, msg.message, { messageId: msg.key.id });
         }
 
         // ============================================
