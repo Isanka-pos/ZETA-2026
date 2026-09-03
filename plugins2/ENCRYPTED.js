@@ -42,10 +42,11 @@ async (conn, mek, m, { from, reply, q }) => {
 
         const encryptedCode = encryptText(q);
 
-        // Caption එක මුලින් සකසා ඇති අතර Code එක මත Touch කර පහසුවෙන් Copy කළ හැක
-        let resultText = `🔒 *Encrypted Code එක පහතින් දැක්වේ:*\n\n\`\`\`${encryptedCode}\`\`\``;
+        // 1. පළමු මැසේජ් එක: Caption එක
+        await reply(`🔒 *Encrypted Code එක පහත මැසේජ් එකෙන් යවන ලදී:*`);
 
-        return reply(resultText);
+        // 2. දෙවන මැසේජ් එක: Encrypted Code එක පමණක් (Copy කරගැනීමට පහසු ලෙස)
+        return await conn.sendMessage(from, { text: encryptedCode }, { quoted: mek });
 
     } catch (error) {
         console.error('Encrypt Error:', error);
@@ -70,13 +71,14 @@ async (conn, mek, m, { from, reply, q }) => {
 
         const decryptedText = decryptText(q.trim());
 
-        let resultText = `🔓 *Decrypted Message එක පහතින් දැක්වේ:*\n\n${decryptedText}`;
+        // 1. පළමු මැසේජ් එක: Caption එක
+        await reply(`🔓 *Decrypted Message එක පහත මැසේජ් එකෙන් යවන ලදී:*`);
 
-        return reply(resultText);
+        // 2. දෙවන මැසේජ් එක: Decrypted Text එක පමණක්
+        return await conn.sendMessage(from, { text: decryptedText }, { quoted: mek });
 
     } catch (error) {
         console.error('Decrypt Error:', error);
         return reply(`❌ Decrypt කිරීමට නොහැකි විය! ලබාදුන් Code එක වැරදි හෝ වෙනස් කරන ලද එකක් විය හැක.`);
     }
 });
-
