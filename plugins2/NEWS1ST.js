@@ -92,29 +92,9 @@ async function fetchNews(category = 'latest', limit = 5) {
                     if (isNewsLink && !seenUrls.has(href)) {
                         seenUrls.add(href);
                         
-                        // Parent element එක ගන්න
-                        const parent = $(elem).parent();
-                        const grandParent = parent.parent();
-                        
-                        // Image එක හොයන්න
-                        let imageUrl = '';
-                        const imgInParent = parent.find('img').first();
-                        const imgInGrandParent = grandParent.find('img').first();
-                        
-                        if (imgInParent.length > 0) {
-                            imageUrl = imgInParent.attr('src') || imgInParent.attr('data-src') || '';
-                        } else if (imgInGrandParent.length > 0) {
-                            imageUrl = imgInGrandParent.attr('src') || imgInGrandParent.attr('data-src') || '';
-                        }
-                        
-                        if (imageUrl && !imageUrl.startsWith('http')) {
-                            imageUrl = `${baseUrl}${imageUrl}`;
-                        }
-                        
                         newsItems.push({
                             title: text,
                             url: href.startsWith('http') ? href : `${baseUrl}${href}`,
-                            image: imageUrl,
                             date: '',
                             description: ''
                         });
@@ -159,17 +139,6 @@ async function fetchNews(category = 'latest', limit = 5) {
                     title = $elem.text().trim();
                 }
                 
-                // Image එක හොයන්න
-                let imageUrl = '';
-                const imgElem = $elem.find('img').first();
-                if (imgElem.length > 0) {
-                    imageUrl = imgElem.attr('src') || imgElem.attr('data-src') || '';
-                    
-                    if (imageUrl && !imageUrl.startsWith('http')) {
-                        imageUrl = `${baseUrl}${imageUrl}`;
-                    }
-                }
-                
                 // Date එක හොයන්න
                 let date = '';
                 const dateSelectors = ['.date', '.time', '.post-date', '.news-date', 'time', '.published'];
@@ -196,7 +165,6 @@ async function fetchNews(category = 'latest', limit = 5) {
                     newsItems.push({
                         title: title,
                         url: fullUrl,
-                        image: imageUrl,
                         date: date,
                         description: description,
                         category: category
@@ -250,21 +218,6 @@ async function fetchFullArticle(url) {
             title = $('.article-title').text().trim() || $('.post-title').text().trim();
         }
         
-        // Image එක
-        let image = '';
-        const ogImage = $('meta[property="og:image"]').attr('content');
-        if (ogImage) {
-            image = ogImage;
-        } else {
-            const img = $('.article-image img, .post-image img, article img').first();
-            if (img.length > 0) {
-                image = img.attr('src') || img.attr('data-src') || '';
-                if (image && !image.startsWith('http')) {
-                    image = `${baseUrl}${image}`;
-                }
-            }
-        }
-        
         // Content එක
         let content = '';
         const contentSelectors = [
@@ -295,9 +248,13 @@ async function fetchFullArticle(url) {
             content = paragraphs.join('\n\n');
         }
         
+        // Content එක 500 characters වලට limit කරන්න
+        if (content.length > 500) {
+            content = content.substring(0, 500) + '...';
+        }
+        
         return {
             title: title,
-            image: image,
             content: content,
             url: url
         };
@@ -308,7 +265,7 @@ async function fetchFullArticle(url) {
     }
 }
 
-// News message format කරන function එක
+// News message format කරන function එක - TEXT ONLY
 function formatNewsMessage(news, index, total) {
     let message = '';
     
@@ -430,24 +387,12 @@ async (conn, mek, m, { from, reply, q, sender }) => {
                         getCategoryList());
         }
         
-        // News items එවන්න
+        // News items එවන්න - TEXT ONLY
         for (let i = 0; i < newsItems.length; i++) {
             const news = newsItems[i];
             
-            // Image එකක් තියෙනවා නම් ඒකත් එක්ක එවන්න
-            if (news.image && news.image.length > 0) {
-                try {
-                    await conn.sendMessage(from, {
-                        image: { url: news.image },
-                        caption: formatNewsMessage(news, i, newsItems.length)
-                    });
-                } catch (imgError) {
-                    // Image send fail වුනොත් text only එවන්න
-                    await reply(formatNewsMessage(news, i, newsItems.length));
-                }
-            } else {
-                await reply(formatNewsMessage(news, i, newsItems.length));
-            }
+            // Text message එක විතරක් එවන්න
+            await reply(formatNewsMessage(news, i, newsItems.length));
             
             // Delay එකක් දාන්න
             if (i < newsItems.length - 1) {
