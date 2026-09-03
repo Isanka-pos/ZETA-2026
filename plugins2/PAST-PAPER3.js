@@ -27,13 +27,13 @@ function getPending(from) {
 }
 
 // ============================================
-// ===== API FUNCTIONS =====
+// ===== API FUNCTIONS - FIXED =====
 // ============================================
 
 async function searchPapers(query) {
     try {
         const url = `${API_BASE}?action=search&q=${encodeURIComponent(query)}`;
-        console.log('Search URL:', url);
+        console.log('📚 Search URL:', url);
         
         const res = await axios.get(url, {
             headers: {
@@ -43,19 +43,61 @@ async function searchPapers(query) {
             timeout: 30000
         });
 
-        console.log('Search Response:', JSON.stringify(res.data, null, 2));
+        console.log('📚 Search Response Status:', res.status);
+        console.log('📚 Search Response Data:', JSON.stringify(res.data, null, 2));
 
-        if (!res.data || !res.data.success) {
-            throw new Error(res.data?.message || 'Search failed');
+        // Check if response is valid
+        if (!res.data) {
+            throw new Error('Empty response from API');
         }
+
+        // Handle different response structures
+        let results = [];
+        let count = 0;
+
+        if (res.data.results && Array.isArray(res.data.results)) {
+            results = res.data.results;
+            count = res.data.count || results.length;
+        } else if (res.data.data && Array.isArray(res.data.data)) {
+            results = res.data.data;
+            count = res.data.count || results.length;
+        } else if (Array.isArray(res.data)) {
+            results = res.data;
+            count = results.length;
+        } else {
+            // Try to extract from any property
+            for (const key in res.data) {
+                if (Array.isArray(res.data[key])) {
+                    results = res.data[key];
+                    count = results.length;
+                    break;
+                }
+            }
+        }
+
+        if (results.length === 0) {
+            return {
+                success: true,
+                count: 0,
+                results: []
+            };
+        }
+
+        // Format results
+        const formattedResults = results.map(item => ({
+            title: item.title || item.name || 'Unknown Paper',
+            url: item.url || item.link || '',
+            thumbnail: item.thumbnail || item.image || item.thumb || '',
+            description: item.description || item.excerpt || ''
+        })).filter(item => item.url);
 
         return {
             success: true,
-            count: res.data.count || 0,
-            results: res.data.results || []
+            count: count,
+            results: formattedResults
         };
     } catch (error) {
-        console.error('Search error:', error);
+        console.error('📚 Search error:', error);
         throw new Error(`Search failed: ${error.message}`);
     }
 }
@@ -63,7 +105,7 @@ async function searchPapers(query) {
 async function getPaperInfo(url) {
     try {
         const apiUrl = `${API_BASE}?action=info&url=${encodeURIComponent(url)}`;
-        console.log('Info URL:', apiUrl);
+        console.log('📚 Info URL:', apiUrl);
         
         const res = await axios.get(apiUrl, {
             headers: {
@@ -73,23 +115,40 @@ async function getPaperInfo(url) {
             timeout: 30000
         });
 
-        console.log('Info Response:', JSON.stringify(res.data, null, 2));
+        console.log('📚 Info Response:', JSON.stringify(res.data, null, 2));
 
-        if (!res.data || !res.data.success) {
-            throw new Error(res.data?.message || 'Failed to get paper info');
+        if (!res.data) {
+            return {};
         }
 
-        return res.data.data || {};
+        // Handle different response structures
+        let data = {};
+        if (res.data.data) {
+            data = res.data.data;
+        } else if (res.data.result) {
+            data = res.data.result;
+        } else {
+            data = res.data;
+        }
+
+        return {
+            title: data.title || '',
+            year: data.year || '',
+            grade: data.grade || '',
+            subject: data.subject || '',
+            medium: data.medium || '',
+            description: data.description || ''
+        };
     } catch (error) {
-        console.error('Paper info error:', error);
-        throw new Error(`Failed to get paper info: ${error.message}`);
+        console.error('📚 Paper info error:', error);
+        return {};
     }
 }
 
 async function getDownloadLink(url) {
     try {
         const apiUrl = `${API_BASE}?action=download&url=${encodeURIComponent(url)}`;
-        console.log('Download URL:', apiUrl);
+        console.log('📚 Download URL:', apiUrl);
         
         const res = await axios.get(apiUrl, {
             headers: {
@@ -99,16 +158,36 @@ async function getDownloadLink(url) {
             timeout: 30000
         });
 
-        console.log('Download Response:', JSON.stringify(res.data, null, 2));
+        console.log('📚 Download Response:', JSON.stringify(res.data, null, 2));
 
-        if (!res.data || !res.data.success) {
-            throw new Error(res.data?.message || 'Failed to get download link');
+        if (!res.data) {
+            return '';
         }
 
-        return res.data.download_url || '';
+        // Handle different response structures
+        let downloadUrl = '';
+        if (res.data.download_url) {
+            downloadUrl = res.data.download_url;
+        } else if (res.data.url) {
+            downloadUrl = res.data.url;
+        } else if (res.data.link) {
+            downloadUrl = res.data.link;
+        } else if (res.data.download) {
+            downloadUrl = res.data.download;
+        } else {
+            // Try to find any URL in the response
+            for (const key in res.data) {
+                if (typeof res.data[key] === 'string' && res.data[key].startsWith('http')) {
+                    downloadUrl = res.data[key];
+                    break;
+                }
+            }
+        }
+
+        return downloadUrl;
     } catch (error) {
-        console.error('Download link error:', error);
-        throw new Error(`Failed to get download link: ${error.message}`);
+        console.error('📚 Download link error:', error);
+        return '';
     }
 }
 
@@ -123,7 +202,7 @@ async function downloadFile(url) {
                 'Accept': 'application/pdf, application/octet-stream, */*'
             },
             timeout: 180000,
-            maxContentLength: 100 * 1024 * 1024 // 100MB
+            maxContentLength: 100 * 1024 * 1024
         });
 
         return Buffer.from(res.data);
@@ -177,7 +256,7 @@ async function downloadPaper(from, idx, state, conn, mek, reply) {
     const loading = await reply(`⏳ Preparing: ${selected.title}`);
     
     try {
-        // Get paper info first
+        // Get paper info
         const info = await getPaperInfo(selected.url);
         
         // Get download link
@@ -237,7 +316,7 @@ ${subject ? `📖 Subject: ${subject}` : ''}
             }
 
         } catch (downloadError) {
-            console.error('Download error:', downloadError);
+            console.error('📚 Download error:', downloadError);
             await reply(`📥 Download Link:
 
 ${downloadUrl}
@@ -251,7 +330,7 @@ ${downloadUrl}
         pending.delete(from);
 
     } catch (error) {
-        console.error('Paper error:', error);
+        console.error('📚 Paper error:', error);
         await reply(`❌ Error: ${error.message}`);
     }
 }
@@ -395,11 +474,12 @@ Powered by ZETA MD`;
             }
 
         } catch (error) {
+            console.error('📚 PP2 Search Error:', error);
             await reply(`❌ Search failed: ${error.message}`);
         }
 
     } catch (error) {
-        console.error('❌ PP2 ERROR:', error);
+        console.error('📚 PP2 ERROR:', error);
         return reply(`❌ Error: ${error.message}`);
     }
 });
