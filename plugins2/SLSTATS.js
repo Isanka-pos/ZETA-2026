@@ -60,7 +60,6 @@ async (conn, mek, m, { from, reply }) => {
         resultText += `📅 *මේ වසරේ මුළු මරණ ගණන:* ${deathsPerYear}\n`;
         resultText += `☠️ *අද දවසේ මරණ ගණන (දෛනික සාමාන්‍යය):* ${deathsPerDay}\n\n`;
         
-        resultText += `> 📊 *Source:* IndexMundi\n`;
         resultText += `*⚡ Powered by ZETA MD*`;
         
         // ප්‍රතිඵලය යැවීම
