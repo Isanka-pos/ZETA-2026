@@ -42,10 +42,11 @@ async (conn, mek, m, { from, reply, q }) => {
 
         const encryptedCode = encryptText(q);
 
-        // Caption එක මුලින් සකසා ඇති අතර Code එක මත Touch කර පහසුවෙන් Copy කළ හැක
-        let resultText = `🔒 *Encrypted Code එක පහතින් දැක්වේ:*\n\n\`\`\`${encryptedCode}\`\`\``;
+        // Caption එක වෙනම message එකකින්
+        await reply(`🔒 *Encrypted Code එක පහතින් දැක්වේ:*`);
 
-        return reply(resultText);
+        // Encrypted code එක වෙනම message එකකින්
+        return reply(`\`\`\`${encryptedCode}\`\`\``);
 
     } catch (error) {
         console.error('Encrypt Error:', error);
@@ -70,9 +71,11 @@ async (conn, mek, m, { from, reply, q }) => {
 
         const decryptedText = decryptText(q.trim());
 
-        let resultText = `🔓 *Decrypted Message එක පහතින් දැක්වේ:*\n\n${decryptedText}`;
+        // Caption එක වෙනම message එකකින්
+        await reply(`🔓 *Decrypted Message එක පහතින් දැක්වේ:*`);
 
-        return reply(resultText);
+        // Decrypted message එක වෙනම message එකකින්
+        return reply(decryptedText);
 
     } catch (error) {
         console.error('Decrypt Error:', error);
