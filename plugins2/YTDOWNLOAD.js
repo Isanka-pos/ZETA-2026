@@ -5,8 +5,8 @@ const axios = require('axios');
 
 cmd({
     pattern: 'ytmp3',
-    alias: ['yta', 'song', 'play'],
-    desc: 'Download YouTube audio in MP3 format',
+    alias: ['song', 'play', 'yta'],
+    desc: 'Download YouTube audio using Hashu API',
     category: 'download',
     react: '🎵',
     filename: __filename
@@ -14,43 +14,50 @@ cmd({
 async (conn, mek, m, { from, reply, q }) => {
     try {
         if (!q) {
-            return reply(`❌ *කරුණාකර YouTube Link එකක් හෝ සෙවුම් නමක් ලබාදෙන්න.*\n\n*භාවිතය:* \n.ytmp3 <YouTube Link / Song Name>\n\n*උදාහරණ:* \n.ytmp3 https://youtu.be/example`);
+            return reply(`❌ *කරුණාකර YouTube Link එකක් හෝ සෙවුම් පදයක් ලබාදෙන්න.*\n\n*භාවිතය:* \n.ytmp3 <YouTube Link / Song Name>\n\n*උදාහරණ:* \n.ytmp3 https://youtu.be/gbXXqTcpJdE`);
         }
 
-        await reply(`⏳ *ඔබ ඉල්ලූ Audio එක සොයමින් Download කිරීමට සූදානම් වේ...*`);
+        await reply(`⏳ *ඔබ ඉල්ලූ Audio එක සකස් කරමින් පවතී...*`);
 
-        // YouTube Audio Extractor API
-        const apiUrl = `https://api.dreaded.site/api/ytdl/audio?url=${encodeURIComponent(q)}`;
-        const response = await axios.get(apiUrl);
+        const apiKey = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
+        const apiUrl = `https://hashu-apis-production.up.railway.app/api/song/file?apiKey=${apiKey}&text=${encodeURIComponent(q)}`;
 
-        if (!response.data || !response.data.result || !response.data.result.downloadUrl) {
-            return reply(`❌ *Audio එක ලබා ගැනීමට නොහැකි විය. ලබාදුන් Link එක පරීක්ෂා කර නැවත උත්සාහ කරන්න.*`);
+        // API එක පරීක්ෂා කිරීම
+        const response = await axios.get(apiUrl, { timeout: 30000 });
+
+        if (!response || response.status !== 200) {
+            return reply(`❌ *Audio එක ලබා ගැනීමට නොහැකි විය. API එකෙහි දෝෂයක් පවතී.*`);
         }
 
-        const data = response.data.result;
+        let downloadUrl = apiUrl;
+        let title = q;
 
-        let infoText = `🎵 *YOUTUBE AUDIO DOWNLOADER* 🎵\n\n`;
-        infoText += `📌 *Title:* ${data.title || 'YouTube Audio'}\n`;
-        infoText += `⏱️ *Duration:* ${data.duration || 'N/A'}\n\n`;
-        infoText += `*⚡ Powered by ZETA MD*`;
-
-        // Send Thumbnail with Details
-        if (data.thumbnail) {
-            await conn.sendMessage(from, { image: { url: data.thumbnail }, caption: infoText }, { quoted: mek });
-        } else {
-            await reply(infoText);
+        // API එකෙන් JSON response එකක් ආවහොත් direct link එක වෙන් කර ගැනීම
+        if (typeof response.data === 'object' && response.data !== null) {
+            if (response.data.result && response.data.result.downloadUrl) {
+                downloadUrl = response.data.result.downloadUrl;
+                title = response.data.result.title || title;
+            } else if (response.data.dl_url) {
+                downloadUrl = response.data.dl_url;
+                title = response.data.title || title;
+            } else if (response.data.url) {
+                downloadUrl = response.data.url;
+            }
         }
 
-        // Send Audio File
+        let infoText = `🎵 *YOUTUBE AUDIO DOWNLOADER* 🎵\n\n📌 *Title/Query:* ${title}\n\n*⚡ Powered by ZETA MD*`;
+
+        await reply(infoText);
+
+        // Audio File එක WhatsApp වෙත යැවීම
         await conn.sendMessage(from, {
-            audio: { url: data.downloadUrl },
+            audio: { url: downloadUrl },
             mimetype: 'audio/mp4',
-            fileName: `${data.title || 'audio'}.mp3`
+            fileName: `${title}.mp3`
         }, { quoted: mek });
 
     } catch (error) {
-        console.error('YTMP3 Error:', error);
-        return reply(`❌ *Audio එක Download කිරීමේදී දෝෂයක් සිදු විය. පසුව නැවත උත්සාහ කරන්න.*`);
+        console.error('Hashu API YTMP3 Error:', error);
+        return reply(`❌ *Audio එක Download කිරීමේදී දෝෂයක් සිදු විය. ලබාදුන් Link එක පරීක්ෂා කර නැවත උත්සාහ කරන්න.*`);
     }
 });
-
