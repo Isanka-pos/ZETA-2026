@@ -126,7 +126,7 @@ async (conn, mek, m, { from, reply, args, text }) => {
         }
 
         // ============================================
-        // ===== SEND PDF DIRECTLY TO WHATSAPP (NEW) =
+        // ===== SEND PDF DIRECTLY TO WHATSAPP =====
         // ============================================
         else if (subCommand === 'send' || subCommand === 'download') {
             if (!parameter) {
@@ -139,11 +139,12 @@ async (conn, mek, m, { from, reply, args, text }) => {
                 const response = await axios.get(`${API_BASE}?action=download&url=${encodeURIComponent(parameter)}`, { timeout: 30000 });
                 const downloadData = response.data;
 
-                const downloadLink = downloadData.downloadUrl || downloadData.link || downloadData.url;
+                // Enhanced check across possible properties returned by different API responses
+                const downloadLink = downloadData.downloadUrl || downloadData.link || downloadData.url || (typeof downloadData === 'string' ? downloadData : null);
 
                 if (!downloadLink) {
                     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                    return reply(`❌ *Could not retrieve download link for the given URL.*`);
+                    return reply(`❌ *Could not retrieve download link for the given URL.* \n\n*Debug Info:* The API response did not contain a valid file link. Make sure you are using a valid paper URL obtained from \`.pastpaper3 search\`.`);
                 }
 
                 // Send the PDF file directly to chat
