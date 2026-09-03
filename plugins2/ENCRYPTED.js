@@ -3,11 +3,9 @@
 const { cmd } = require('../command');
 const crypto = require('crypto');
 
-// Secret key එකක් සාදා ගැනීම (AES-256 සඳහා bytes 32 ක key එකක්)
 const SECRET_KEY = crypto.createHash('sha256').update('zeta-md-encryption-key').digest();
 const IV_LENGTH = 16;
 
-// Text එක Encrypt කරන ශ්‍රිතය
 function encryptText(text) {
     const iv = crypto.randomBytes(IV_LENGTH);
     const cipher = crypto.createCipheriv('aes-256-cbc', SECRET_KEY, iv);
@@ -16,7 +14,6 @@ function encryptText(text) {
     return iv.toString('hex') + ':' + encrypted;
 }
 
-// Encrypted Text එක Decrypt කරන ශ්‍රිතය
 function decryptText(text) {
     const textParts = text.split(':');
     if (textParts.length !== 2) throw new Error('Invalid code format');
@@ -40,22 +37,20 @@ cmd({
 async (conn, mek, m, { from, reply, q }) => {
     try {
         if (!q) {
-            return reply(`❌ *කරුණාකර Encrypt කිරීමට අවශ්‍ය වචනය හෝ පණිවිඩය ලබාදෙන්න.*\n\n*භාවිතය:* \n.encrypt <ඔබේ පණිවිඩය>\n\n*උදාහරණ:* \n.encrypt Hello World`);
+            return reply(`❌ කරුණාකර Encrypt කිරීමට අවශ්‍ය පණිවිඩය ලබාදෙන්න.\n\nඋදාහරණ: .encrypt Hello World`);
         }
 
         const encryptedCode = encryptText(q);
 
-        let resultText = `🔒 *ENCRYPTED MESSAGE* 🔒\n\n`;
-        resultText += `📝 *Original Text:* ${q}\n\n`;
-        resultText += `🔑 *Encrypted Code:*\n\`\`\`${encryptedCode}\`\`\`\n\n`;
-        resultText += `> 💡 *සටහන:* මෙම පණිවිඩය නැවත කියවීමට \`.decrypt ${encryptedCode}\` ලෙස යවන්න.\n\n`;
-        resultText += `*⚡ Powered by ZETA MD*`;
+        // 1. පළමු මැසේජ් එක: Caption එක
+        await reply(`🔒 *Encrypted Code එක පහත මැසේජ් එකෙන් යවන ලදී:*`);
 
-        return reply(resultText);
+        // 2. දෙවන මැසේජ් එක: Encrypted Code එක පමණක් (Copy කරගැනීමට පහසු ලෙස)
+        return await conn.sendMessage(from, { text: encryptedCode }, { quoted: mek });
 
     } catch (error) {
         console.error('Encrypt Error:', error);
-        return reply(`❌ *පණිවිඩය Encrypt කිරීමේදී දෝෂයක් සිදු විය.*`);
+        return reply(`❌ පණිවිඩය Encrypt කිරීමේදී දෝෂයක් සිදු විය.`);
     }
 });
 
@@ -71,19 +66,19 @@ cmd({
 async (conn, mek, m, { from, reply, q }) => {
     try {
         if (!q) {
-            return reply(`❌ *කරුණාකර Decrypt කිරීමට අවශ්‍ය Encrypted Code එක ලබාදෙන්න.*\n\n*භාවිතය:* \n.decrypt <Encrypted Code>\n\n*උදාහරණ:* \n.decrypt <code_here>`);
+            return reply(`❌ කරුණාකර Decrypt කිරීමට අවශ්‍ය Code එක ලබාදෙන්න.\n\nඋදාහරණ: .decrypt <code_here>`);
         }
 
         const decryptedText = decryptText(q.trim());
 
-        let resultText = `🔓 *DECRYPTED MESSAGE* 🔓\n\n`;
-        resultText += `🔑 *Decrypted Text:*\n*${decryptedText}*\n\n`;
-        resultText += `*⚡ Powered by ZETA MD*`;
+        // 1. පළමු මැසේජ් එක: Caption එක
+        await reply(`🔓 *Decrypted Message එක පහත මැසේජ් එකෙන් යවන ලදී:*`);
 
-        return reply(resultText);
+        // 2. දෙවන මැසේජ් එක: Decrypted Text එක පමණක්
+        return await conn.sendMessage(from, { text: decryptedText }, { quoted: mek });
 
     } catch (error) {
         console.error('Decrypt Error:', error);
-        return reply(`❌ *Decrypt කිරීමට නොහැකි විය! ලබාදුන් Code එක වැරදි හෝ වෙනස් කරන ලද එකක් විය හැක.*`);
+        return reply(`❌ Decrypt කිරීමට නොහැකි විය! ලබාදුන් Code එක වැරදි හෝ වෙනස් කරන ලද එකක් විය හැක.`);
     }
 });
