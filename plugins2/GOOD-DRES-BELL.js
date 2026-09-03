@@ -6,7 +6,7 @@ const cheerio = require('cheerio');
 
 cmd({
     pattern: 'goodreadsall',
-    desc: 'Scrape multiple pages of quotes from Goodreads by tag',
+    desc: 'Scrape multiple pages of quotes from Goodreads by tag with random mixing',
     category: 'search',
     react: '📚',
     filename: __filename
@@ -16,15 +16,14 @@ async (conn, mek, m, { from, reply, args }) => {
         const inputArg = args[0] ? args[0].toLowerCase() : 'wisdom';
         let targetTag = inputArg;
         
-        // If user types 'all', we default to 'life' or a popular tag and increase page limit
         if (inputArg === 'all') {
             targetTag = 'life';
         }
 
-        const loading = await reply(`*🔎 Scraping multiple pages of Goodreads quotes for tag "${targetTag}" (Please wait)...*`);
+        const loading = await reply(`*🔎 Fetching and mixing Goodreads quotes for tag "${targetTag}"...*`);
 
         let allQuotes = [];
-        const pagesToScrape = (inputArg === 'all') ? 5 : 3; // 'all' සඳහා වැඩිපුර පිටු ස්කෑන් කරයි
+        const pagesToScrape = (inputArg === 'all') ? 4 : 2;
 
         for (let page = 1; page <= pagesToScrape; page++) {
             let url = `https://www.goodreads.com/quotes/tag/${targetTag}`;
@@ -67,7 +66,6 @@ async (conn, mek, m, { from, reply, args }) => {
                             if (match) likes = parseInt(match[1]);
                         }
 
-                        // Duplicate වැළැක්වීම සඳහා පරීක්ෂා කිරීම
                         if (!allQuotes.some(q => q.quote === quoteText)) {
                             allQuotes.push({
                                 quote: quoteText,
@@ -89,10 +87,12 @@ async (conn, mek, m, { from, reply, args }) => {
             return reply(`❌ *No quotes found for tag:* "${targetTag}".`);
         }
 
-        let resultText = `📚 *GOODREADS ALL QUOTES* [Tag: #${targetTag}] 📚\n\n`;
+        // Shuffle quotes array so it gives a randomized mix every time
+        allQuotes.sort(() => Math.random() - 0.5);
 
-        // WhatsApp අක්ෂර සීමාව පාලනය කිරීමට උපරිම quotes 20ක් පෙන්වයි
-        const displayLimit = 20;
+        let resultText = `📚 *GOODREADS QUOTES* [Tag: #${targetTag}] 📚\n\n`;
+
+        const displayLimit = 15;
         allQuotes.slice(0, displayLimit).forEach((q, idx) => {
             resultText += `*${idx + 1}.* "${q.quote}"\n`;
             resultText += `👤 *Author:* ${q.author}\n`;
@@ -101,13 +101,14 @@ async (conn, mek, m, { from, reply, args }) => {
             resultText += `\n-----------------------------------\n\n`;
         });
 
-        resultText += `*Successfully Scraped:* ${allQuotes.length} total quotes (Showing first ${Math.min(allQuotes.length, displayLimit)})\n`;
+        resultText += `*Total Loaded:* ${allQuotes.length} quotes (Randomly Mixed)\n`;
         resultText += `*⚡ Powered by ZETA MD*`;
         
         return reply(resultText);
 
     } catch (error) {
         console.error('GoodreadsAll plugin error:', error);
-        return reply(`❌ *Failed to scrape quotes from Goodreads. Bot console එක පරීක්ෂා කරන්න.*`);
+        return reply(`❌ *Failed to fetch quotes from Goodreads.*`);
     }
 });
+
