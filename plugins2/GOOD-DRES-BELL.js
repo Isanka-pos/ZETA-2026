@@ -13,20 +13,18 @@ cmd({
 },
 async (conn, mek, m, { from, reply, args }) => {
     try {
-        const tag = args[0] ? args[0].toLowerCase() : 'wisdom';
-        // If user types 'all', we can scrape up to 5 pages (approx 150 quotes) or set a reasonable high limit
-        const maxPages = (args[0] && args[0].toLowerCase() === 'all') ? 1 ? 5 : 3 : 3; 
-        // Note: If you want 'all' as a keyword or tag, you can adjust. Usually people pass a tag like 'life' or type 'all' to fetch across multiple pages.
+        const inputArg = args[0] ? args[0].toLowerCase() : 'wisdom';
+        let targetTag = inputArg;
         
-        let targetTag = tag;
-        if (tag === 'all') {
-            targetTag = 'life'; // Default tag if 'all' is passed as the tag itself
+        // If user types 'all', we default to 'life' or a popular tag and increase page limit
+        if (inputArg === 'all') {
+            targetTag = 'life';
         }
 
         const loading = await reply(`*🔎 Scraping multiple pages of Goodreads quotes for tag "${targetTag}" (Please wait)...*`);
 
         let allQuotes = [];
-        const pagesToScrape = (tag === 'all' || args[1] === 'all') ? 5 : 3; // Scrape more pages if requested
+        const pagesToScrape = (inputArg === 'all') ? 5 : 3; // 'all' සඳහා වැඩිපුර පිටු ස්කෑන් කරයි
 
         for (let page = 1; page <= pagesToScrape; page++) {
             let url = `https://www.goodreads.com/quotes/tag/${targetTag}`;
@@ -69,7 +67,7 @@ async (conn, mek, m, { from, reply, args }) => {
                             if (match) likes = parseInt(match[1]);
                         }
 
-                        // Avoid duplicates
+                        // Duplicate වැළැක්වීම සඳහා පරීක්ෂා කිරීම
                         if (!allQuotes.some(q => q.quote === quoteText)) {
                             allQuotes.push({
                                 quote: quoteText,
@@ -91,10 +89,9 @@ async (conn, mek, m, { from, reply, args }) => {
             return reply(`❌ *No quotes found for tag:* "${targetTag}".`);
         }
 
-        // WhatsApp has message length limits, so we send them in chunks or display a solid batch (e.g., 20 quotes)
         let resultText = `📚 *GOODREADS ALL QUOTES* [Tag: #${targetTag}] 📚\n\n`;
 
-        // Displaying up to 20 quotes to prevent message truncation errors in WhatsApp
+        // WhatsApp අක්ෂර සීමාව පාලනය කිරීමට උපරිම quotes 20ක් පෙන්වයි
         const displayLimit = 20;
         allQuotes.slice(0, displayLimit).forEach((q, idx) => {
             resultText += `*${idx + 1}.* "${q.quote}"\n`;
@@ -109,9 +106,8 @@ async (conn, mek, m, { from, reply, args }) => {
         
         return reply(resultText);
 
-    } czyn (error) { // note: catch syntax fixed properly below
     } catch (error) {
         console.error('GoodreadsAll plugin error:', error);
-        return reply(`❌ *Failed to scrape quotes from Goodreads.*`);
+        return reply(`❌ *Failed to scrape quotes from Goodreads. Bot console එක පරීක්ෂා කරන්න.*`);
     }
 });
