@@ -22,42 +22,35 @@ async (conn, mek, m, { from, reply, q }) => {
         const apiKey = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
         const apiUrl = `https://hashu-apis-production.up.railway.app/api/song/file?apiKey=${apiKey}&text=${encodeURIComponent(q)}`;
 
-        // API එක පරීක්ෂා කිරීම
-        const response = await axios.get(apiUrl, { timeout: 30000 });
+        // Direct Buffer එකක් ලෙස Audio එක Download කිරීම
+        const response = await axios.get(apiUrl, {
+            responseType: 'arraybuffer',
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+            },
+            timeout: 60000
+        });
 
-        if (!response || response.status !== 200) {
-            return reply(`❌ *Audio එක ලබා ගැනීමට නොහැකි විය. API එකෙහි දෝෂයක් පවතී.*`);
+        if (!response.data || response.data.length === 0) {
+            return reply(`❌ *Audio ගොනුව ලබා ගැනීමට නොහැකි විය. API එකෙහි ගැටලුවක් පවතී.*`);
         }
 
-        let downloadUrl = apiUrl;
-        let title = q;
+        const audioBuffer = Buffer.from(response.data);
 
-        // API එකෙන් JSON response එකක් ආවහොත් direct link එක වෙන් කර ගැනීම
-        if (typeof response.data === 'object' && response.data !== null) {
-            if (response.data.result && response.data.result.downloadUrl) {
-                downloadUrl = response.data.result.downloadUrl;
-                title = response.data.result.title || title;
-            } else if (response.data.dl_url) {
-                downloadUrl = response.data.dl_url;
-                title = response.data.title || title;
-            } else if (response.data.url) {
-                downloadUrl = response.data.url;
-            }
-        }
-
-        let infoText = `🎵 *YOUTUBE AUDIO DOWNLOADER* 🎵\n\n📌 *Title/Query:* ${title}\n\n*⚡ Powered by ZETA MD*`;
+        let infoText = `🎵 *YOUTUBE AUDIO DOWNLOADER* 🎵\n\n📌 *Query:* ${q}\n\n*⚡ Powered by ZETA MD*`;
 
         await reply(infoText);
 
-        // Audio File එක WhatsApp වෙත යැවීම
+        // Buffer එකක් ලෙස Audio එක WhatsApp වෙත යැවීම
         await conn.sendMessage(from, {
-            audio: { url: downloadUrl },
+            audio: audioBuffer,
             mimetype: 'audio/mp4',
-            fileName: `${title}.mp3`
+            fileName: 'song.mp3',
+            ptt: false
         }, { quoted: mek });
 
     } catch (error) {
         console.error('Hashu API YTMP3 Error:', error);
-        return reply(`❌ *Audio එක Download කිරීමේදී දෝෂයක් සිදු විය. ලබාදුන් Link එක පරීක්ෂා කර නැවත උත්සාහ කරන්න.*`);
+        return reply(`❌ *Audio එක Download කිරීමේදී දෝෂයක් සිදු විය. පසුව නැවත උත්සාහ කරන්න.*`);
     }
 });
