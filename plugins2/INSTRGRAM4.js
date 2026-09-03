@@ -1,49 +1,44 @@
 // plugins/ig4.js
-// Instagram video/reel downloader plugin
-// Requires yt-dlp installed on the server: pip install yt-dlp
+// Instagram video/reel downloader plugin (no external binaries needed)
+// Requires only: axios  (npm install axios)
 //
-// Note: this only fetches content Instagram serves publicly (no login
-// bypass, no private-account access). Use it only for content you're
-// permitted to download/share.
+// How it works: fetches the public Instagram post page and reads the
+// og:video meta tag Instagram embeds for public posts. Only works on
+// public, non-restricted posts. If Instagram changes their page markup,
+// this may stop working and need an update.
 
 const { cmd } = require('../command');
-const { execFile } = require('child_process');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const crypto = require('crypto');
+const axios = require('axios');
 
 function isInstagramUrl(url) {
     return /instagram\.com\/(reel|p|tv)\//i.test(url);
 }
 
-function downloadInstagramVideo(url) {
-    return new Promise((resolve, reject) => {
-        const tmpDir = os.tmpdir();
-        const id = crypto.randomBytes(6).toString('hex');
-        const outputTemplate = path.join(tmpDir, `ig4_${id}.%(ext)s`);
-
-        const args = [
-            url,
-            '-f', 'best',
-            '--no-playlist',
-            '-o', outputTemplate,
-        ];
-
-        execFile('yt-dlp', args, { timeout: 60000 }, (error, stdout, stderr) => {
-            if (error) {
-                return reject(new Error(stderr || error.message));
-            }
-
-            // Find the actual downloaded file (extension may vary, usually mp4)
-            const files = fs.readdirSync(tmpDir).filter(f => f.startsWith(`ig4_${id}`));
-            if (files.length === 0) {
-                return reject(new Error('Download completed but file not found.'));
-            }
-
-            resolve(path.join(tmpDir, files[0]));
-        });
+async function getInstagramVideoUrl(postUrl) {
+    const { data: html } = await axios.get(postUrl, {
+        headers: {
+            'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+                '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        },
+        timeout: 15000,
     });
+
+    const match = html.match(/<meta property="og:video" content="([^"]+)"/);
+    if (!match) {
+        throw new Error('NO_VIDEO_FOUND');
+    }
+
+    // Decode HTML entities like &amp;
+    return match[1].replace(/&amp;/g, '&');
+}
+
+async function downloadVideoBuffer(videoUrl) {
+    const { data } = await axios.get(videoUrl, {
+        responseType: 'arraybuffer',
+        timeout: 30000,
+    });
+    return Buffer.from(data);
 }
 
 cmd({
@@ -55,7 +50,6 @@ cmd({
     filename: __filename
 },
 async (conn, mek, m, { from, reply, q }) => {
-    let filePath;
     try {
         if (!q) {
             return reply(
@@ -71,21 +65,20 @@ async (conn, mek, m, { from, reply, q }) => {
             return reply(`⚠️ *මේක Instagram reel/post link එකක් වගේ පේන්නේ නැහැ. නැවත පරීක්ෂා කරන්න.*`);
         }
 
-        await reply(`⏳ *Video එක download කරගනිමින්... පොඩ්ඩක් ඉන්න.*`);
+        await reply(`⏳ *Video එක සොයාගනිමින්... පොඩ්ඩක් ඉන්න.*`);
 
-        filePath = await downloadInstagramVideo(url);
+        const videoUrl = await getInstagramVideoUrl(url);
+        const buffer = await downloadVideoBuffer(videoUrl);
 
-        const stats = fs.statSync(filePath);
-        const maxSizeMB = 100; // WhatsApp-friendly cap; adjust to your bot's limits
-        if (stats.size > maxSizeMB * 1024 * 1024) {
-            fs.unlinkSync(filePath);
+        const maxSizeMB = 100;
+        if (buffer.length > maxSizeMB * 1024 * 1024) {
             return reply(`❌ *Video එක ${maxSizeMB}MB ට වඩා විශාලයි, යවන්න බැහැ.*`);
         }
 
         await conn.sendMessage(
             from,
             {
-                video: fs.readFileSync(filePath),
+                video: buffer,
                 mimetype: 'video/mp4',
                 caption: `✅ *Instagram Download Complete*\n\n*⚡ Powered by ZETA MD*`,
             },
@@ -93,15 +86,16 @@ async (conn, mek, m, { from, reply, q }) => {
         );
 
     } catch (error) {
-        console.error('IG4 Error:', error);
-        return reply(
-            `❌ *Video එක download කරගන්න බැරි වුනා.*\n\n` +
-            `Post එක private, delete වෙලා, හෝ yt-dlp update කරන්න ඕන කියලා පේනවා.\n` +
-            `Server එකේ: \`pip install -U yt-dlp\` run කරලා try කරන්න.`
-        );
-    } finally {
-        if (filePath && fs.existsSync(filePath)) {
-            try { fs.unlinkSync(filePath); } catch (_) {}
+        console.error('IG4 Error:', error.message);
+
+        if (error.message === 'NO_VIDEO_FOUND') {
+            return reply(
+                `❌ *Video එකක් හම්බුනේ නැහැ.*\n\n` +
+                `Post එක private, image-only, delete වෙලා, හෝ Instagram ගේ page structure ` +
+                `වෙනස් වෙලා ඇති.`
+            );
         }
+
+        return reply(`❌ *Video එක download කරගන්න බැරි වුනා. Link එක නැවත පරීක්ෂා කරන්න.*`);
     }
 });
