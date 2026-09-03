@@ -7,7 +7,7 @@ const API_BASE = 'https://wikipapers-apexz.vercel.app/api/pastpapers';
 
 cmd({
     pattern: 'pastpaper3',
-    desc: 'Search, view info, download, and send PDF past papers',
+    desc: 'Search, view info, and manage Sri Lankan past papers',
     category: 'education',
     react: '📚',
     filename: __filename
@@ -22,7 +22,6 @@ async (conn, mek, m, { from, reply, args, text }) => {
 *🔹 Core Commands:*
 • Search papers: \`.pastpaper3 search <query>\`
 • Paper details: \`.pastpaper3 info <url>\`
-• Send PDF directly: \`.pastpaper3 send <url>\`
 
 *🔹 Extra Options:*
 • \`.pastpaper3 random\` - Get a random past paper
@@ -33,7 +32,7 @@ async (conn, mek, m, { from, reply, args, text }) => {
 
 *🔹 Examples:*
 • \`.pastpaper3 search A/L Maths 2023\`
-• \`.pastpaper3 send <paper_url>\`
+• \`.pastpaper3 random\`
 
 *⚡ Powered by ZETA MD*`;
             return reply(helpText);
@@ -75,7 +74,7 @@ async (conn, mek, m, { from, reply, args, text }) => {
                     resultsText += `\n`;
                 });
 
-                resultsText += `*💡 Tip:* Copy a paper URL and use \`.pastpaper3 send <url>\` to get the PDF directly!\n*⚡ Powered by ZETA MD*`;
+                resultsText += `*💡 Tip:* Copy a paper URL and use \`.pastpaper3 info <url>\` to view specs!\n*⚡ Powered by ZETA MD*`;
 
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 return reply(resultsText);
@@ -110,8 +109,8 @@ async (conn, mek, m, { from, reply, args, text }) => {
                 infoText += `*📌 Title:* ${info.title || info.name || 'N/A'}\n`;
                 infoText += `*📁 Medium:* ${info.medium || 'N/A'}\n`;
                 infoText += `*📅 Year:* ${info.year || 'N/A'}\n`;
-                if (info.downloadUrl || info.url) {
-                    infoText += `*📥 Download Link:* ${info.downloadUrl || info.url}\n`;
+                if (info.url) {
+                    infoText += `*🔗 Link:* ${info.url}\n`;
                 }
                 infoText += `\n*⚡ Powered by ZETA MD*`;
 
@@ -122,45 +121,6 @@ async (conn, mek, m, { from, reply, args, text }) => {
                 console.error('Pastpaper3 info error:', error);
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 return reply(`❌ *Failed to fetch paper info from API.*`);
-            }
-        }
-
-        // ============================================
-        // ===== SEND PDF DIRECTLY TO WHATSAPP =====
-        // ============================================
-        else if (subCommand === 'send' || subCommand === 'download') {
-            if (!parameter) {
-                return reply(`❌ *Please provide a paper URL.*\n\n*Example:* \`.pastpaper3 send <url>\``);
-            }
-
-            const loading = await reply(`*⬇️ Downloading and preparing PDF file...*`);
-
-            try {
-                const response = await axios.get(`${API_BASE}?action=download&url=${encodeURIComponent(parameter)}`, { timeout: 30000 });
-                const downloadData = response.data;
-
-                // Enhanced check across possible properties returned by different API responses
-                const downloadLink = downloadData.downloadUrl || downloadData.link || downloadData.url || (typeof downloadData === 'string' ? downloadData : null);
-
-                if (!downloadLink) {
-                    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                    return reply(`❌ *Could not retrieve download link for the given URL.* \n\n*Debug Info:* The API response did not contain a valid file link. Make sure you are using a valid paper URL obtained from \`.pastpaper3 search\`.`);
-                }
-
-                // Send the PDF file directly to chat
-                await conn.sendMessage(from, {
-                    document: { url: downloadLink },
-                    mimetype: 'application/pdf',
-                    fileName: 'PastPaper.pdf',
-                    caption: `📚 *Here is your Past Paper!*\n\n*⚡ Powered by ZETA MD*`
-                }, { quoted: mek });
-
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-            } catch (error) {
-                console.error('Pastpaper3 send error:', error);
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                return reply(`❌ *Failed to download or send the PDF file. The link might be expired or unsupported.*`);
             }
         }
 
@@ -187,7 +147,7 @@ async (conn, mek, m, { from, reply, args, text }) => {
                 let randText = `🎲 *RANDOM PAST PAPER PICK* 🎲\n\n`;
                 randText += `*📌 Title:* ${randomPaper.title || randomPaper.name || 'Past Paper'}\n`;
                 if (randomPaper.url) randText += `🔗 *Link:* \`${randomPaper.url}\`\n\n`;
-                randText += `*💡 Use \`.pastpaper3 send <url>\` to get the PDF directly!.*\n*⚡ Powered by ZETA MD*`;
+                randText += `*💡 Use \`.pastpaper3 info <url>\` to view details.*\n*⚡ Powered by ZETA MD*`;
 
                 return reply(randText);
             } catch (error) {
@@ -216,7 +176,7 @@ async (conn, mek, m, { from, reply, args, text }) => {
         // ===== EXTRA OPTION: HELP =====
         // ============================================
         else if (subCommand === 'help') {
-            const helpMenu = `📖 *PASTPAPER3 COMMAND GUIDE* 📖\n\n1️⃣ \`.pastpaper3 search <query>\` - Find papers\n2️⃣ \`.pastpaper3 info <url>\` - View paper specs\n3️⃣ \`.pastpaper3 send <url>\` - Send PDF directly\n4️⃣ \`.pastpaper3 random\` - Get a random paper\n5️⃣ \`.pastpaper3 list\` - Popular subjects list\n6️⃣ \`.pastpaper3 stats\` - System archive status\n7️⃣ \`.pastpaper3 about\` - API information\n\n*⚡ Powered by ZETA MD*`;
+            const helpMenu = `📖 *PASTPAPER3 COMMAND GUIDE* 📖\n\n1️⃣ \`.pastpaper3 search <query>\` - Find papers\n2️⃣ \`.pastpaper3 info <url>\` - View paper specs\n3️⃣ \`.pastpaper3 random\` - Get a random paper\n4️⃣ \`.pastpaper3 list\` - Popular subjects list\n5️⃣ \`.pastpaper3 stats\` - System archive status\n6️⃣ \`.pastpaper3 about\` - API information\n\n*⚡ Powered by ZETA MD*`;
             return reply(helpMenu);
         }
 
@@ -224,7 +184,7 @@ async (conn, mek, m, { from, reply, args, text }) => {
         // ===== EXTRA OPTION: ABOUT =====
         // ============================================
         else if (subCommand === 'about') {
-            const aboutText = `ℹ️ *ABOUT WIKI PASTPAPERS API* ℹ️\n\n> Access Sri Lankan past papers easily with fast search, detailed paper information, and direct PDF delivery.\n\n*🌐 Website:* https://wikipapers-apexz.vercel.app/\n*🎯 Developer:* apexZ\n\n*⚡ Powered by ZETA MD*`;
+            const aboutText = `ℹ️ *ABOUT WIKI PASTPAPERS API* ℹ️\n\n> Access Sri Lankan past papers easily with fast search and detailed paper information.\n\n*🌐 Website:* https://wikipapers-apexz.vercel.app/\n*🎯 Developer:* apexZ\n\n*⚡ Powered by ZETA MD*`;
             return reply(aboutText);
         }
 
