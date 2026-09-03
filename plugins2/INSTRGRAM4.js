@@ -1,50 +1,36 @@
 // plugins/ig4.js
-// Instagram video/reel downloader plugin (no external binaries needed)
-// Requires only: axios  (npm install axios)
-//
-// How it works: fetches the public Instagram post page and reads the
-// og:video meta tag Instagram embeds for public posts. Only works on
-// public, non-restricted posts. If Instagram changes their page markup,
-// this may stop working and need an update.
+// Instagram video/image downloader plugin using ruhend-scraper
+// Requires: npm install ruhend-scraper
 
 const { cmd } = require('../command');
-const axios = require('axios');
+const { igdl } = require('ruhend-scraper');
 
 function isInstagramUrl(url) {
-    return /instagram\.com\/(reel|p|tv)\//i.test(url);
+    return /https?:\/\/(?:www\.)?(instagram\.com|instagr\.am)\//i.test(url);
 }
 
-async function getInstagramVideoUrl(postUrl) {
-    const { data: html } = await axios.get(postUrl, {
-        headers: {
-            'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-                '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        },
-        timeout: 15000,
-    });
+// Simple deduplication - remove exact URL duplicates
+function extractUniqueMedia(mediaData) {
+    const uniqueMedia = [];
+    const seenUrls = new Set();
 
-    const match = html.match(/<meta property="og:video" content="([^"]+)"/);
-    if (!match) {
-        throw new Error('NO_VIDEO_FOUND');
+    for (const media of mediaData) {
+        if (!media.url) continue;
+        if (!seenUrls.has(media.url)) {
+            seenUrls.add(media.url);
+            uniqueMedia.push(media);
+        }
     }
 
-    // Decode HTML entities like &amp;
-    return match[1].replace(/&amp;/g, '&');
+    return uniqueMedia;
 }
 
-async function downloadVideoBuffer(videoUrl) {
-    const { data } = await axios.get(videoUrl, {
-        responseType: 'arraybuffer',
-        timeout: 30000,
-    });
-    return Buffer.from(data);
-}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 cmd({
     pattern: 'ig4',
     alias: ['igdl', 'instagram'],
-    desc: 'Download a public Instagram video/reel',
+    desc: 'Download Instagram video/image (post, reel, or tv)',
     category: 'download',
     react: '📥',
     filename: __filename
@@ -62,40 +48,68 @@ async (conn, mek, m, { from, reply, q }) => {
         const url = q.trim();
 
         if (!isInstagramUrl(url)) {
-            return reply(`⚠️ *මේක Instagram reel/post link එකක් වගේ පේන්නේ නැහැ. නැවත පරීක්ෂා කරන්න.*`);
+            return reply(`⚠️ *මේක Instagram link එකක් වගේ පේන්නේ නැහැ. නැවත පරීක්ෂා කරන්න.*`);
         }
 
-        await reply(`⏳ *Video එක සොයාගනිමින්... පොඩ්ඩක් ඉන්න.*`);
+        await reply(`⏳ *Media සොයාගනිමින්... පොඩ්ඩක් ඉන්න.*`);
 
-        const videoUrl = await getInstagramVideoUrl(url);
-        const buffer = await downloadVideoBuffer(videoUrl);
+        const downloadData = await igdl(url);
 
-        const maxSizeMB = 100;
-        if (buffer.length > maxSizeMB * 1024 * 1024) {
-            return reply(`❌ *Video එක ${maxSizeMB}MB ට වඩා විශාලයි, යවන්න බැහැ.*`);
+        if (!downloadData || !downloadData.data || downloadData.data.length === 0) {
+            return reply(`❌ *මේ link එකෙන් media හම්බුනේ නැහැ. Post එක private විය හැක, හෝ link එක වැරදියි.*`);
         }
 
-        await conn.sendMessage(
-            from,
-            {
-                video: buffer,
-                mimetype: 'video/mp4',
-                caption: `✅ *Instagram Download Complete*\n\n*⚡ Powered by ZETA MD*`,
-            },
-            { quoted: mek }
-        );
+        const uniqueMedia = extractUniqueMedia(downloadData.data);
+        const mediaToDownload = uniqueMedia.slice(0, 20);
+
+        if (mediaToDownload.length === 0) {
+            return reply(`❌ *Download කරගන්න media තිබුනේ නැහැ.*`);
+        }
+
+        for (let i = 0; i < mediaToDownload.length; i++) {
+            try {
+                const media = mediaToDownload[i];
+                const mediaUrl = media.url;
+
+                const isVideo =
+                    /\.(mp4|mov|avi|mkv|webm)$/i.test(mediaUrl) ||
+                    media.type === 'video' ||
+                    url.includes('/reel/') ||
+                    url.includes('/tv/');
+
+                if (isVideo) {
+                    await conn.sendMessage(
+                        from,
+                        {
+                            video: { url: mediaUrl },
+                            mimetype: 'video/mp4',
+                            caption: `✅ *Instagram Download Complete*\n\n*⚡ Powered by ZETA MD*`,
+                        },
+                        { quoted: mek }
+                    );
+                } else {
+                    await conn.sendMessage(
+                        from,
+                        {
+                            image: { url: mediaUrl },
+                            caption: `✅ *Instagram Download Complete*\n\n*⚡ Powered by ZETA MD*`,
+                        },
+                        { quoted: mek }
+                    );
+                }
+
+                // Small delay between sends to avoid rate limiting
+                if (i < mediaToDownload.length - 1) {
+                    await sleep(1000);
+                }
+            } catch (mediaError) {
+                console.error(`IG4: error sending media ${i + 1}:`, mediaError);
+                // Continue with the next item if one fails
+            }
+        }
 
     } catch (error) {
-        console.error('IG4 Error:', error.message);
-
-        if (error.message === 'NO_VIDEO_FOUND') {
-            return reply(
-                `❌ *Video එකක් හම්බුනේ නැහැ.*\n\n` +
-                `Post එක private, image-only, delete වෙලා, හෝ Instagram ගේ page structure ` +
-                `වෙනස් වෙලා ඇති.`
-            );
-        }
-
-        return reply(`❌ *Video එක download කරගන්න බැරි වුනා. Link එක නැවත පරීක්ෂා කරන්න.*`);
+        console.error('IG4 Error:', error);
+        return reply(`❌ *Instagram request එක process කරගන්න බැරි වුනා. නැවත try කරන්න.*`);
     }
 });
