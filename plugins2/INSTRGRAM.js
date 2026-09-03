@@ -24,16 +24,6 @@ function extractUniqueMedia(mediaData) {
     return uniqueMedia;
 }
 
-// Function to validate media URL
-function isValidMediaUrl(url) {
-    if (!url || typeof url !== 'string') return false;
-    
-    // Accept any URL that looks like media
-    return url.includes('cdninstagram.com') || 
-           url.includes('instagram') || 
-           url.includes('http');
-}
-
 // Instagram Download Command
 cmd({
     pattern: 'ig4',
@@ -44,23 +34,28 @@ cmd({
 },
 async (conn, mek, m, { from, reply, q, sender }) => {
     try {
+        // Message ID එක ගන්න - different ways
+        const messageId = m?.key?.id || mek?.key?.id || mek?.id || m?.id;
+        
         // Check if message has already been processed
-        if (processedMessages.has(mek.key.id)) {
+        if (messageId && processedMessages.has(messageId)) {
             return;
         }
         
         // Add message ID to processed set
-        processedMessages.add(mek.key.id);
-        
-        // Clean up old message IDs after 5 minutes
-        setTimeout(() => {
-            processedMessages.delete(mek.key.id);
-        }, 5 * 60 * 1000);
+        if (messageId) {
+            processedMessages.add(messageId);
+            
+            // Clean up old message IDs after 5 minutes
+            setTimeout(() => {
+                processedMessages.delete(messageId);
+            }, 5 * 60 * 1000);
+        }
 
         const text = q;
         
         if (!text) {
-            return await reply("❌ *කරුණාකර Instagram Link එකක් ලබාදෙන්න.*\n\n📝 *භාවිතය:* \n.ig4 <Instagram URL>");
+            return await reply("❌ *කරුණාකර Instagram Link එකක් ලබාදෙන්න.*\n\n📝 *භාවිතය:* \n.ig4 <Instagram URL>\n\n📌 *උදාහරණ:* \n.ig4 https://www.instagram.com/reel/ABC123/");
         }
 
         // Check for various Instagram URL formats
@@ -78,11 +73,25 @@ async (conn, mek, m, { from, reply, q, sender }) => {
             return await reply("❌ *වලංගු Instagram Link එකක් නොවේ!*\n\nකරුණාකර නිවැරදි Instagram post, reel, හෝ video link එකක් ලබාදෙන්න.");
         }
 
-        await conn.sendMessage(from, {
-            react: { text: '🔄', key: mek.key }
-        });
+        // React with loading
+        try {
+            await conn.sendMessage(from, {
+                react: { text: '🔄', key: mek?.key || m?.key }
+            });
+        } catch (reactError) {
+            console.log('React error:', reactError.message);
+        }
 
-        const downloadData = await igdl(text);
+        // Send initial message
+        await reply("📥 *Instagram Download කරමින්...*\n\n⏳ *කරුණාකර රැඳී සිටින්න...*");
+
+        let downloadData;
+        try {
+            downloadData = await igdl(text);
+        } catch (scraperError) {
+            console.error('Scraper error:', scraperError);
+            return await reply("❌ *Download failed!*\n\nScraper service එකේ ගැටලුවක්.\nකරුණාකර නැවත උත්සාහ කරන්න.");
+        }
         
         if (!downloadData || !downloadData.data || downloadData.data.length === 0) {
             return await reply("❌ *No media found at the provided link.*\n\nThe post might be private or the link is invalid.");
@@ -100,11 +109,16 @@ async (conn, mek, m, { from, reply, q, sender }) => {
             return await reply("❌ *No valid media found to download.*\n\nThis might be a private post or the scraper failed.");
         }
 
-        // Download all media silently without status messages
+        // Download all media
+        let successCount = 0;
+        let failCount = 0;
+        
         for (let i = 0; i < mediaToDownload.length; i++) {
             try {
                 const media = mediaToDownload[i];
                 const mediaUrl = media.url;
+
+                if (!mediaUrl) continue;
 
                 // Check if URL ends with common video extensions
                 const isVideo = /\.(mp4|mov|avi|mkv|webm)$/i.test(mediaUrl) || 
@@ -117,27 +131,45 @@ async (conn, mek, m, { from, reply, q, sender }) => {
                         video: { url: mediaUrl },
                         mimetype: "video/mp4",
                         caption: "📸 *Instagram Download*\n\n✨ *Downloaded by ZETA MD*\n\n⚡ *Powered by ZETA MD*"
-                    }, { quoted: mek });
+                    }, { quoted: mek || m });
                 } else {
                     await conn.sendMessage(from, {
                         image: { url: mediaUrl },
                         caption: "📸 *Instagram Download*\n\n✨ *Downloaded by ZETA MD*\n\n⚡ *Powered by ZETA MD*"
-                    }, { quoted: mek });
+                    }, { quoted: mek || m });
                 }
                 
-                // Add small delay between downloads to prevent rate limiting
+                successCount++;
+                
+                // Add small delay between downloads
                 if (i < mediaToDownload.length - 1) {
                     await new Promise(resolve => setTimeout(resolve, 1000));
                 }
                 
             } catch (mediaError) {
-                console.error(`Error downloading media ${i + 1}:`, mediaError);
+                console.error(`Error downloading media ${i + 1}:`, mediaError.message);
+                failCount++;
                 // Continue with next media if one fails
             }
         }
 
+        // Final status message
+        if (successCount > 0) {
+            await reply(`✅ *Download Complete!*\n\n📊 *Successful:* ${successCount}\n${failCount > 0 ? `❌ *Failed:* ${failCount}\n` : ''}\n⚡ *Powered by ZETA MD*`);
+        } else {
+            await reply("❌ *All downloads failed!*\n\nකරුණාකර නැවත උත්සාහ කරන්න.");
+        }
+
     } catch (error) {
         console.error('Error in Instagram command:', error);
-        await reply("❌ *An error occurred while processing the Instagram request.*\n\nPlease try again.\n\n⚡ *Powered by ZETA MD*");
+        
+        // Error message එක reply කරන්න
+        try {
+            await reply("❌ *An error occurred while processing the Instagram request.*\n\n" + 
+                       "⚠️ *Error:* " + (error.message || 'Unknown error') + "\n\n" +
+                       "කරුණාකර නැවත උත්සාහ කරන්න.\n\n⚡ *Powered by ZETA MD*");
+        } catch (replyError) {
+            console.error('Reply error:', replyError);
+        }
     }
 });
