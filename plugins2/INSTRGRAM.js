@@ -9,55 +9,43 @@ function isValidIgUrl(url) {
     return pattern.test(url);
 }
 
-// Instagram වීඩියෝ Direct Download Link එක ලබාගන්නා ශ්‍රිතය
+// Instagram වීඩියෝ Link එක ලබාගන්නා ශ්‍රිතය (With Fallback Support)
 async function fetchInstagramVideo(url) {
     try {
-        const response = await axios.post('https://sssinstagram.com/api/v1/download', {
-            url: url,
-            type: 'instagram'
-        }, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Accept': 'application/json, text/plain, */*',
-                'Content-Type': 'application/json',
-                'Origin': 'https://sssinstagram.com',
-                'Referer': 'https://sssinstagram.com/',
-                'X-Requested-With': 'XMLHttpRequest'
-            },
+        // API 1: Primary API
+        const res1 = await axios.get(`https://api.maher-zubair.tech/download/instagram?url=${encodeURIComponent(url)}`, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
             timeout: 15000
         });
 
-        const data = response.data;
-        if (!data || !data.success) {
-            return { success: false, error: data?.message || 'වීඩියෝව සොයාගත නොහැකි විය.' };
+        if (res1.data && res1.data.status === 200 && res1.data.result && res1.data.result.length > 0) {
+            const media = res1.data.result[0];
+            const videoUrl = typeof media === 'string' ? media : (media.url || media.path);
+            if (videoUrl) return { success: true, downloadUrl: videoUrl };
         }
-
-        let downloadUrl = null;
-        if (data.medias && data.medias.length > 0) {
-            downloadUrl = data.medias[0].url;
-        } else if (data.download_url) {
-            downloadUrl = data.download_url;
-        } else if (data.video_url) {
-            downloadUrl = data.video_url;
-        }
-
-        if (!downloadUrl) {
-            return { success: false, error: 'Download Link එක ලබාගැනීමට නොහැකි විය.' };
-        }
-
-        return {
-            success: true,
-            title: data.title || '',
-            downloadUrl: downloadUrl
-        };
-    } catch (error) {
-        return { success: false, error: error.message };
+    } catch (e) {
+        console.log('Primary API failed, trying fallback API...');
     }
+
+    try {
+        // API 2: Fallback API (පළමු API එක අසාර්ථක වුවහොත්)
+        const res2 = await axios.get(`https://api.vkrdown.com/v2/instagram?url=${encodeURIComponent(url)}`, {
+            timeout: 15000
+        });
+
+        if (res2.data && res2.data.data && res2.data.data.url) {
+            return { success: true, downloadUrl: res2.data.data.url };
+        }
+    } catch (e) {
+        console.log('Fallback API failed.');
+    }
+
+    return { success: false, error: 'වීඩියෝ Direct Link එක සොයාගැනීමට නොහැකි විය.' };
 }
 
 // INSTAGRAM DOWNLOAD COMMAND (.ig2)
 cmd({
-    pattern: 'ig2',
+    pattern: 'ig4',
     desc: 'Download Instagram reels or videos',
     category: 'download',
     react: '📥',
@@ -84,9 +72,6 @@ async (conn, mek, m, { from, reply, q }) => {
         }
 
         let captionText = `📸 *INSTAGRAM DOWNLOADER* 📸\n\n`;
-        if (result.title) {
-            captionText += `📝 *Title:* ${result.title}\n\n`;
-        }
         captionText += `*⚡ Powered by ZETA MD*`;
 
         return await conn.sendMessage(from, {
@@ -100,4 +85,3 @@ async (conn, mek, m, { from, reply, q }) => {
         return reply(`❌ *වීඩියෝව Download කිරීමේදී දෝෂයක් සිදු විය.*`);
     }
 });
-
