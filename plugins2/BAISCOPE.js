@@ -1,147 +1,151 @@
+// plugins/baiscope.js
+
 const { cmd } = require('../command');
 const axios = require('axios');
 
 cmd({
-    pattern: 'baiscope',
-    desc: 'Search movies and download subtitles from Baiscope.lk',
-    category: 'download',
-    react: '🎬',
+    pattern: "baiscope",
+    desc: "Search and download movies/subtitles from Baiscopes.lk as Documents.",
+    category: "download",
+    react: "🎬",
     filename: __filename
 },
-async (conn, mek, m, { from, reply, q }) => {
+async (conn, mek, m, { from, q, reply }) => {
     try {
-        if (!q) {
-            return reply(`❌ *කරුණාකර Movie එකේ නම ලබාදෙන්න.*\n\n*උදාහරණ:* \n.baiscope Avatar`);
+        const sessionId = conn.sessionId || config.SESSION_ID || process.env.SESSION_ID || null;
+        const currentLang = await get_set('LANG', sessionId) || config.LANG || "SI";
+        const isSi = currentLang.toUpperCase() === "SI";
+
+        const TEXT = {
+            NEED_QUERY: isSi ? "*📍 කරුණාකර සෙවිය යුතු චිත්‍රපටයේ නම ලබා දෙන්න!*" : "*📍 Please provide a movie title to search!*",
+            NOT_FOUND: isSi ? "*📛 මට ඒ නමට අදාළ චිත්‍රපට සොයාගත නොහැකි විය.*" : "*📛 Could not find any movies matching your query.*",
+            FETCH_ERR: isSi ? "*❌ චිත්‍රපටයේ Download Links ලබා ගැනීමට නොහැකි විය!*" : "*❌ Failed to retrieve download links!*",
+            REPLY_MENU: isSi ? "`පහත අංකයකින් Reply කර Document එක ලබා ගන්න` 🔢" : "`Reply below number to get Document` 🔢",
+            INVALID: isSi ? "*⚠️ කරුණාකර මෙනුවේ ඇති නිවැරදි අංකයක් ලබා දෙන්න.*" : "*⚠️ Please reply with a valid option from the menu.*",
+            ERROR: isSi ? "*❌ දෝෂයක් සිදුවිය!*" : "*❌ An error occurred!*",
+            FOOTER: "*© 𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 𝗁𝖤𝖳𝖠 𝖬transaction* 🍭"
+        };
+
+        if (!q) return reply(TEXT.NEED_QUERY);
+
+        await conn.sendMessage(from, { react: { text: "🔍", key: mek.key } });
+
+        const apiKey = "slk_feb4c1b4888e42998f43b746336ca25e";
+        const searchUrl = `https://mizuki-md-api.netlify.app/api/movie/baiscopes/search?q=${encodeURIComponent(q)}&apiKey=${apiKey}`;
+
+        const searchRes = await axios.get(searchUrl, { timeout: 15000 });
+
+        if (!searchRes.data || !searchRes.data.status || !Array.isArray(searchRes.data.data)) {
+            await conn.sendMessage(from, { react: { text: "❌", key: mek.key } });
+            return reply(TEXT.NOT_FOUND);
         }
 
-        await reply(`⏳ *Baiscope වෙතින් "${q}" පිළිබඳ තොරතුරු සොයමින් පවතී...*`);
+        const validMovies = searchRes.data.data.map(v => ({
+            title: v.title || "🎬 Unknown Movie",
+            url: v.url || "",
+            image: v.image || "https://img2link.com/images/2026/08/02/982d34fbabec15c625245d735d33b71c.png",
+            rating: v.rating || "N/A",
+            year: v.year || "N/A"
+        })).filter(v => v.url);
 
-        // 1. Search Request
-        const searchApiUrl = `https://baiscope-lk.vercel.app/search?q=${encodeURIComponent(q)}`;
-        let searchRes;
-        
-        try {
-            searchRes = await axios.get(searchApiUrl, { timeout: 15000 });
-        } catch (err) {
-            return reply(`❌ *Search API එක සම්බන්ධ කරගැනීමට නොහැකි විය. පසුව නැවත උත්සාහ කරන්න.*`);
+        if (validMovies.length === 0) {
+            await conn.sendMessage(from, { react: { text: "❌", key: mek.key } });
+            return reply(TEXT.NOT_FOUND);
         }
 
-        const results = searchRes.data?.result || searchRes.data?.data || searchRes.data;
+        const maxCount = Math.min(validMovies.length, 12);
+        let menuText = `*🧚‍♂️⃝  BAISCOPE SEARCH 🩷⃟🧚‍♂️*\n\n`;
+        menuText += `*○ \`Search Query\` : -* ${q}\n`;
+        menuText += `*○ \`Total Results\` : -* ${validMovies.length}\n\n`;
+        menuText += `${TEXT.REPLY_MENU}\n\n`;
 
-        if (!Array.isArray(results) || results.length === 0) {
-            return reply(`❌ *"${q}" සඳහා කිසිදු තොරතුරක් හමු නොවීය.*`);
+        for (let i = 0; i < maxCount; i++) {
+            menuText += `*${i + 1} ||* 📁 Document File\n`;
+            menuText += `    ┕ 🎬 ${validMovies[i].title}\n`;
+            menuText += `    ┕ 📅 ${validMovies[i].year} | ⭐ ${validMovies[i].rating}\n\n`;
         }
 
-        const topResults = results.slice(0, 10);
-        let resultText = `🎬 *BAISCOPE MOVIE SEARCH* 🎬\n\n`;
+        menuText += `${TEXT.FOOTER}`;
 
-        topResults.forEach((item, index) => {
-            const title = item.title || item.name || 'Unknown Title';
-            resultText += `*${index + 1}.* ${title}\n`;
-        });
+        const sentMsg = await conn.sendMessage(from, { 
+            image: { url: validMovies[0].image },
+            caption: menuText 
+        }, { quoted: mek });
 
-        resultText += `\n───────────────────\n`;
-        resultText += `🔢 *Subtitle ZIP එක ලබා ගැනීමට අංකය (1-${topResults.length}) යවන්න.*\n\n`;
-        resultText += `*⚡ Powered by ZETA MD*`;
+        // REPLY HANDLING 
+        const listener = async (upsert) => {
+            try {
+                const rmsg = upsert.messages[0];
+                if (!rmsg || !rmsg.message) return;
 
-        await reply(resultText);
+                const text = rmsg.message.conversation || rmsg.message.extendedTextMessage?.text;
+                const isReplyToMe = rmsg.message.extendedTextMessage?.contextInfo?.stanzaId === sentMsg.key.id;
 
-        // User Selection Listener
-        const replyMsg = await new Promise((resolve) => {
-            let done = false;
-            const handler = (update) => {
-                const msg = update?.messages?.[0];
-                if (!msg || msg.key?.remoteJid !== from || msg.key?.fromMe) return;
+                if (isReplyToMe && text) {
+                    const index = parseInt(text.trim()) - 1;
 
-                const text = (
-                    msg.message?.conversation ||
-                    msg.message?.extendedTextMessage?.text ||
-                    ''
-                ).trim();
+                    if (!isNaN(index) && index >= 0 && index < maxCount) {
+                        const selectedMovie = validMovies[index];
 
-                const num = parseInt(text);
+                        await conn.sendMessage(from, { react: { text: "📥", key: rmsg.key } });
 
-                if (!isNaN(num) && num >= 1 && num <= topResults.length) {
-                    done = true;
-                    conn.ev.off('messages.upsert', handler);
-                    resolve({ msg, selectedIndex: num - 1 });
+                        const detailUrl = `https://mizuki-md-api.netlify.app/api/movie/baiscopes/movie?q=${encodeURIComponent(selectedMovie.url)}&apiKey=${apiKey}`;
+                        const detailRes = await axios.get(detailUrl, { timeout: 25000 });
+
+                        if (!detailRes.data || !detailRes.data.status || !detailRes.data.data?.dl_links || detailRes.data.data.dl_links.length === 0) {
+                            await conn.sendMessage(from, { react: { text: "❌", key: rmsg.key } });
+                            return reply(TEXT.FETCH_ERR);
+                        }
+
+                        const movieData = detailRes.data.data;
+                        const validDlLink = movieData.dl_links.find(l => l.direct && l.direct.startsWith('http')) || movieData.dl_links[0];
+
+                        if (!validDlLink || !validDlLink.direct) {
+                            await conn.sendMessage(from, { react: { text: "❌", key: rmsg.key } });
+                            return reply(TEXT.FETCH_ERR);
+                        }
+
+                        await conn.sendMessage(from, { react: { text: "⬆️", key: rmsg.key } });
+
+                        let docCaption = `*🧚‍♂️⃝  BAISCOPE DOWNLOADER 🩷⃟🧚‍♂️*\n\n`;
+                        docCaption += `*🎬 \`Title\` :* ${movieData.title || selectedMovie.title}\n`;
+                        docCaption += `*📅 \`Release\` :* ${movieData.release_date || selectedMovie.year}\n`;
+                        docCaption += `*⭐ \`IMDb\` :* ${movieData.imdb_rating || selectedMovie.rating}\n`;
+                        docCaption += `*⏱️ \`Duration\` :* ${movieData.duration || "N/A"}\n`;
+                        docCaption += `*📦 \`Size\` :* ${validDlLink.size ? validDlLink.size + " MB" : "N/A"}\n\n`;
+                        docCaption += `${TEXT.FOOTER}`;
+
+                        const downloadUrl = validDlLink.direct;
+                        const cleanFileName = (movieData.title || selectedMovie.title).replace(/[^a-zA-Z0-9]/g, "_");
+                        const fileName = `${cleanFileName}_ZETA_MD.mkv`;
+
+                        // Send strictly as Document
+                        await conn.sendMessage(from, { 
+                            document: { url: downloadUrl }, 
+                            mimetype: "application/octet-stream",
+                            fileName: fileName,
+                            caption: docCaption
+                        }, { quoted: rmsg });
+
+                        await conn.sendMessage(from, { react: { text: "✅", key: rmsg.key } });
+
+                    } else {
+                        await conn.sendMessage(from, { react: { text: "⚠️", key: rmsg.key } });
+                        await conn.sendMessage(from, { text: TEXT.INVALID }, { quoted: rmsg });
+                    }
                 }
-            };
+            } catch (err) {
+                console.error(err);
+                await conn.sendMessage(from, { react: { text: "❌", key: mek.key } });
+            }
+        };
 
-            conn.ev.on('messages.upsert', handler);
-            setTimeout(() => {
-                if (done) return;
-                conn.ev.off('messages.upsert', handler);
-                resolve(null);
-            }, 60000);
-        });
+        conn.ev.on('messages.upsert', listener);
 
-        if (!replyMsg) return;
-
-        const selectedMovie = topResults[replyMsg.selectedIndex];
-        const movieUrl = selectedMovie.url || selectedMovie.link;
-
-        if (!movieUrl) {
-            return reply(`❌ *තෝරාගත් චිත්‍රපටයට අදාළ Link එක හමු නොවීය.*`);
-        }
-
-        await reply(`⏳ *"${selectedMovie.title || 'Movie'}" සඳහා Subtitle Link එක ලබාගනිමින් පවතී...*`);
-
-        // 2. Download Request (Direct URL Parameter)
-        const dlApiUrl = `https://baiscope-lk.vercel.app/dl?url=${movieUrl}`;
-        let dlRes;
-
-        try {
-            dlRes = await axios.get(dlApiUrl, { timeout: 20000 });
-        } catch (dlErr) {
-            console.error('Baiscope DL API Error:', dlErr.message);
-            return reply(`❌ *Subtitle Zip එක ලබා ගැනීමට නොහැකි විය (Server Error 500).* Baiscope වෙබ් අඩවියේ හෝ API එකෙහි දෝෂයක් පවතී.`);
-        }
-
-        const data = dlRes.data;
-        if (!data) {
-            return reply(`❌ *Subtitle තොරතුරු ලබා ගැනීමට නොහැකි විය.*`);
-        }
-
-        const title = data.title || selectedMovie.title || 'Baiscope_Subtitle';
-        
-        let zipLink = data.dl_link || 
-                      data.zip_link || 
-                      data.subtitle_url || 
-                      data.dl_url || 
-                      data.sub_link || 
-                      data.download_link || 
-                      data.link || 
-                      data.url;
-
-        if (!zipLink && Array.isArray(data.dl_links) && data.dl_links.length > 0) {
-            zipLink = data.dl_links[0].link || data.dl_links[0].url;
-        }
-
-        if (!zipLink || typeof zipLink !== 'string') {
-            return reply(`❌ *Subtitle Zip Link එක සොයා ගැනීමට නොහැකි විය.*`);
-        }
-
-        const safeFileName = title.replace(/[^a-zA-Z0-9]/g, '_');
-
-        // Text Message එකක් ලෙස ZIP Link එක යැවීම
-        await reply(`🎬 *${title}*\n\n📥 *Direct ZIP Download Link:*\n${zipLink}\n\n*⚡ Powered by ZETA MD*`);
-
-        // Document එකක් ලෙස ZIP File එක Direct Send කිරීම
-        try {
-            await conn.sendMessage(from, {
-                document: { url: zipLink },
-                mimetype: 'application/zip',
-                fileName: `${safeFileName}_Subtitle.zip`,
-                caption: `📦 *${title} Subtitle ZIP File*`
-            }, { quoted: replyMsg.msg });
-        } catch (docErr) {
-            console.error('Direct Document Send Error:', docErr.message);
-        }
-
-    } catch (error) {
-        console.error('Baiscope General Error:', error);
-        return reply(`❌ *දෝෂයක් සිදු විය:* ${error.message}`);
+    } catch (e) {
+        console.error(e);
+        await conn.sendMessage(from, { react: { text: "❌", key: mek.key } });
+        reply(TEXT.ERROR);
     }
 });
 
