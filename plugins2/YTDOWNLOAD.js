@@ -8,7 +8,7 @@ const config = require('../config');
 // ===== CONFIGURATION =====
 // ============================================
 const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
-const API_BASE = 'https://hashu-apis-production.up.railway.app/api/song/file';
+const API_URL = 'https://hashu-apis-production.up.railway.app/api/song/file';
 
 // ============================================
 // ===== STATE MANAGEMENT =====
@@ -28,12 +28,114 @@ function getPending(from) {
 }
 
 // ============================================
+// ===== API FUNCTIONS =====
+// ============================================
+
+async function fetchSong(query) {
+    try {
+        const url = `${API_URL}?apiKey=${API_KEY}&text=${encodeURIComponent(query)}`;
+        console.log('HasHu API URL:', url);
+        
+        const res = await axios.get(url, {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'Accept': 'application/json'
+            },
+            timeout: 60000
+        });
+
+        console.log('HasHu API Response:', JSON.stringify(res.data, null, 2));
+
+        if (!res.data) {
+            throw new Error('Empty response from HasHu API');
+        }
+
+        // Extract song data
+        let songUrl = '';
+        let title = 'Song';
+        let artist = '';
+        let duration = '';
+
+        // Check response structure
+        if (res.data.downloadUrl || res.data.download_url) {
+            songUrl = res.data.downloadUrl || res.data.download_url;
+            title = res.data.title || 'Song';
+            artist = res.data.artist || '';
+            duration = res.data.duration || '';
+        } else if (res.data.data && res.data.data.downloadUrl) {
+            songUrl = res.data.data.downloadUrl;
+            title = res.data.data.title || 'Song';
+            artist = res.data.data.artist || '';
+            duration = res.data.data.duration || '';
+        } else if (res.data.result && res.data.result.downloadUrl) {
+            songUrl = res.data.result.downloadUrl;
+            title = res.data.result.title || 'Song';
+            artist = res.data.result.artist || '';
+            duration = res.data.result.duration || '';
+        } else if (res.data.song && res.data.song.url) {
+            songUrl = res.data.song.url;
+            title = res.data.song.title || 'Song';
+            artist = res.data.song.artist || '';
+        } else if (res.data.url) {
+            songUrl = res.data.url;
+            title = res.data.title || 'Song';
+        } else if (res.data.link) {
+            songUrl = res.data.link;
+            title = res.data.title || 'Song';
+        }
+
+        // If no song URL found, try to find any URL in response
+        if (!songUrl) {
+            const responseStr = JSON.stringify(res.data);
+            const urlMatch = responseStr.match(/https?:\/\/[^\s"']+\.(?:mp3|m4a|aac|ogg|wav)/i);
+            if (urlMatch) {
+                songUrl = urlMatch[0];
+                title = res.data.title || res.data.name || 'Song';
+            }
+        }
+
+        if (!songUrl) {
+            throw new Error('No download link found in HasHu API response');
+        }
+
+        // Clean URL
+        songUrl = songUrl.replace(/\\/g, '');
+
+        return {
+            songUrl,
+            title,
+            artist,
+            duration
+        };
+    } catch (error) {
+        console.error('HasHu API error:', error);
+        throw new Error(`HasHu API failed: ${error.message}`);
+    }
+}
+
+// ============================================
+// ===== HELPER FUNCTIONS =====
+// ============================================
+
+function getFileExtension(url) {
+    if (!url) return 'mp3';
+    const ext = url.split('.').pop().split('?')[0];
+    const validExts = ['mp3', 'm4a', 'aac', 'ogg', 'wav', 'mp4'];
+    return validExts.includes(ext) ? ext : 'mp3';
+}
+
+function cleanTitle(title) {
+    if (!title) return 'Song';
+    return title.replace(/[^a-zA-Z0-9\u0D80-\u0DFF\s]/g, '').trim() || 'Song';
+}
+
+// ============================================
 // ===== MAIN COMMAND: .ytmp3 =====
 // ============================================
 
 cmd({
     pattern: 'ytmp3',
-    desc: 'Download YouTube songs as MP3',
+    desc: 'Download YouTube songs via HasHu API',
     category: 'download',
     react: '🎵',
     filename: __filename
@@ -53,15 +155,13 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             const choice = parseInt(query);
             const format = choice === 1 ? 'document' : 'voice';
             
-            // Clear pending
             if (state.timeout) clearTimeout(state.timeout);
             pending.delete(from);
 
-            // Process download with selected format
             const loading = await reply(`🎵 Downloading: ${state.title}`);
             
             try {
-                // Download the song
+                // Download from HasHu API URL
                 const songRes = await axios({
                     method: 'get',
                     url: state.songUrl,
@@ -74,19 +174,18 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 });
 
                 const fileBuffer = Buffer.from(songRes.data);
+                
+                if (fileBuffer.length < 10000) {
+                    throw new Error('File too small - invalid audio from HasHu API');
+                }
+
                 const fileSize = (fileBuffer.length / 1024 / 1024).toFixed(2);
                 const title = state.title || 'Song';
                 const artist = state.artist || '';
                 const duration = state.duration || '';
 
-                // Get file extension
-                let ext = 'mp3';
-                if (state.songUrl.includes('.m4a')) ext = 'm4a';
-                else if (state.songUrl.includes('.aac')) ext = 'aac';
-                else if (state.songUrl.includes('.ogg')) ext = 'ogg';
-                else if (state.songUrl.includes('.wav')) ext = 'wav';
-
-                const fileName = `${title.replace(/[^a-zA-Z0-9]/g, '_')}.${ext}`;
+                const ext = getFileExtension(state.songUrl);
+                const fileName = `${cleanTitle(title)}.${ext}`;
 
                 const caption = `🎵 SONG DOWNLOADED
 
@@ -95,13 +194,11 @@ ${artist ? `🎤 ${artist}` : ''}
 ${duration ? `⏱️ ${duration}` : ''}
 📦 ${fileSize} MB
 📤 Format: ${format === 'document' ? '📄 Document' : '🎤 Voice Clip'}
+🔗 Source: HasHu API
 
-💡 Downloaded successfully!
 ⚡ Powered by ZETA MD`;
 
-                // Send in selected format
                 if (format === 'document') {
-                    // Send as document
                     await conn.sendMessage(from, {
                         document: fileBuffer,
                         mimetype: 'audio/mpeg',
@@ -109,13 +206,12 @@ ${duration ? `⏱️ ${duration}` : ''}
                         caption: caption
                     }, { quoted: mek });
                 } else {
-                    // Send as voice clip
                     await conn.sendMessage(from, {
                         audio: fileBuffer,
                         mimetype: 'audio/mpeg',
                         fileName: fileName,
                         caption: caption,
-                        ptt: true // Voice message
+                        ptt: true
                     }, { quoted: mek });
                 }
 
@@ -123,7 +219,7 @@ ${duration ? `⏱️ ${duration}` : ''}
 
             } catch (error) {
                 console.error('Download error:', error);
-                await reply(`❌ Download failed: ${error.message}`);
+                await reply(`❌ HasHu API download failed: ${error.message}`);
             }
             return;
         }
@@ -132,7 +228,7 @@ ${duration ? `⏱️ ${duration}` : ''}
         // ===== NO ARGS =====
         // ============================================
         if (!query) {
-            return reply(`🎵 YOUTUBE MP3 DOWNLOADER
+            return reply(`🎵 YOUTUBE MP3 DOWNLOADER (HasHu API)
 
 Usage:
 ${prefix}ytmp3 <youtube_url>
@@ -143,10 +239,10 @@ ${prefix}ytmp3 https://youtu.be/gbXXqTcpJdE
 ${prefix}ytmp3 Shape of You
 
 Features:
-📥 Download MP3
+📥 Download MP3 via HasHu API
 📄 Send as Document
 🎤 Send as Voice Clip
-⚡ Fast download
+⚡ Fast & reliable
 
 Powered by ZETA MD`);
         }
@@ -154,93 +250,38 @@ Powered by ZETA MD`);
         // ============================================
         // ===== PROCESS SONG REQUEST =====
         // ============================================
-        const loading = await reply(`🎵 Searching: ${query}`);
+        const loading = await reply(`🎵 Searching via HasHu API: ${query}`);
 
         try {
-            // Build API URL
-            const apiUrl = `${API_BASE}?apiKey=${API_KEY}&text=${encodeURIComponent(query)}`;
-            console.log('API URL:', apiUrl);
+            const songData = await fetchSong(query);
 
-            // Fetch from API
-            const res = await axios.get(apiUrl, {
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-                },
-                timeout: 60000
-            });
-
-            console.log('API Response:', JSON.stringify(res.data, null, 2));
-
-            if (!res.data) {
-                return reply(`❌ No response from API.`);
-            }
-
-            // Extract song data
-            let songUrl = '';
-            let title = 'Song';
-            let artist = '';
-            let duration = '';
-
-            // Check different response structures
-            if (res.data.downloadUrl || res.data.download_url) {
-                songUrl = res.data.downloadUrl || res.data.download_url;
-                title = res.data.title || 'Song';
-                artist = res.data.artist || '';
-                duration = res.data.duration || '';
-            } else if (res.data.data && res.data.data.downloadUrl) {
-                songUrl = res.data.data.downloadUrl;
-                title = res.data.data.title || 'Song';
-                artist = res.data.data.artist || '';
-                duration = res.data.data.duration || '';
-            } else if (res.data.result && res.data.result.downloadUrl) {
-                songUrl = res.data.result.downloadUrl;
-                title = res.data.result.title || 'Song';
-                artist = res.data.result.artist || '';
-                duration = res.data.result.duration || '';
-            } else if (res.data.url) {
-                songUrl = res.data.url;
-                title = res.data.title || 'Song';
-            } else if (res.data.link) {
-                songUrl = res.data.link;
-                title = res.data.title || 'Song';
-            }
-
-            // If no song URL found, try to find any URL in response
-            if (!songUrl) {
-                const responseStr = JSON.stringify(res.data);
-                const urlMatch = responseStr.match(/https?:\/\/[^\s"']+\.(?:mp3|m4a|aac|ogg|wav)/i);
-                if (urlMatch) {
-                    songUrl = urlMatch[0];
-                    title = res.data.title || res.data.name || 'Song';
-                }
-            }
-
-            if (!songUrl) {
-                return reply(`❌ No download link found for: ${query}
+            if (!songData || !songData.songUrl) {
+                return reply(`❌ HasHu API returned no download link for: ${query}
 
 💡 Try:
 • Check the URL
 • Try a different song
-• Make sure the song exists`);
+• Make sure the song exists on YouTube`);
             }
 
-            // Store song data and ask for format
             setPending(from, {
                 type: 'format_select',
-                songUrl: songUrl,
-                title: title,
-                artist: artist,
-                duration: duration
+                songUrl: songData.songUrl,
+                title: songData.title || 'Song',
+                artist: songData.artist || '',
+                duration: songData.duration || ''
             });
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-            // Ask user for format preference
-            await reply(`🎵 SONG FOUND
+            const title = songData.title || 'Song';
+            const artist = songData.artist || '';
+
+            await reply(`🎵 SONG FOUND (HasHu API)
 
 📌 ${title}
 ${artist ? `🎤 ${artist}` : ''}
-${duration ? `⏱️ ${duration}` : ''}
+${songData.duration ? `⏱️ ${songData.duration}` : ''}
 
 📤 Select format:
 
@@ -253,13 +294,13 @@ Reply with number: 1 or 2
 ⚡ Powered by ZETA MD`);
 
         } catch (error) {
-            console.error('Song search error:', error);
-            await reply(`❌ Search failed: ${error.message}
+            console.error('HasHu API error:', error);
+            await reply(`❌ HasHu API error: ${error.message}
 
 💡 Tips:
-• Try a different URL
-• Make sure the song exists
-• Check your internet connection`);
+• Check your internet connection
+• The API may be temporarily down
+• Try again in a few minutes`);
         }
 
     } catch (error) {
