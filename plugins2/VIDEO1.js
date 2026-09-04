@@ -1,12 +1,12 @@
 const { cmd } = require("../command");
 const axios = require("axios");
 
-const API_KEY = "Charukalk_7f32878075234df1ac7ed5e38b77f475";
-const API_URL = "https://mizuki-md-api.netlify.app/api/download/youtube/mp4";
+const API_TOKEN = "aWK0z4";
+const API_URL = "https://whiteshadow-x-api.onrender.com/api/download/yt";
 
 cmd({
-    pattern: "video1",
-    desc: "Download YouTube videos with details",
+    pattern: "youtube1",
+    desc: "Download YouTube video using WhiteShadow API",
     category: "download",
     react: "🎬",
     filename: __filename
@@ -18,14 +18,14 @@ async (conn, mek, m, {
 }) => {
     try {
         if (!q || !q.trim()) {
-            return await reply("🎬 *කරුණාකර YouTube Video Link එකක් ලබාදෙන්න.*\n\n*උදාහරණය:* `.video1 https://youtu.be/...`");
+            return await reply("🎬 *කරුණාකර YouTube Video Link එකක් ලබාදෙන්න.*\n\n*උදාහරණය:* `.youtube1 https://www.youtube.com/watch?v=5Q6XWLsDwpk`");
         }
 
         await conn.sendMessage(from, { react: { text: "⏳", key: mek.key } }).catch(() => {});
 
-        const url = `${API_URL}?url=${encodeURIComponent(q.trim())}&apikey=${API_KEY}`;
-        const res = await axios.get(url, { 
-            timeout: 30000,
+        const requestUrl = `${API_URL}?url=${encodeURIComponent(q.trim())}&apitoken=${API_TOKEN}`;
+        const res = await axios.get(requestUrl, { 
+            timeout: 35000,
             validateStatus: () => true 
         });
 
@@ -38,36 +38,31 @@ async (conn, mek, m, {
             }
         }
 
-        const videoData = data?.result || data?.data || data;
-        const downloadUrl = videoData?.downloadUrl || videoData?.dl_url || videoData?.link || videoData?.url;
-
-        // Extract extra fields from response
-        const title = videoData?.title || "N/A";
-        const channel = videoData?.author?.name || videoData?.channel || videoData?.author || "N/A";
-        const duration = videoData?.duration || videoData?.timestamp || "N/A";
-        const views = videoData?.views || "N/A";
-        const quality = videoData?.quality || "720p";
-
-        if (!data || (!data.status && !data.success) || !downloadUrl) {
+        if (!data || data.success !== true || !data.result?.video_url) {
             await conn.sendMessage(from, { react: { text: "❌", key: mek.key } }).catch(() => {});
             return await reply("❌ *වීඩියෝ එක Download කිරීමට නොහැකි විය. Link එක පරීක්ෂා කර නැවත උත්සාහ කරන්න.*");
         }
+
+        const metadata = data.metadata || {};
+        const title = metadata.title || "YouTube Video";
+        const author = metadata.author || "N/A";
+        const views = metadata.views ? metadata.views.toLocaleString() : "N/A";
+        const videoUrl = data.result.video_url;
 
         const caption = 
 `╭━━〔 *🎬 YOUTUBE DOWNLOADER* 〕━━⬣
 ┃
 ┃ 📝 *Title:* ${title}
-┃ 👤 *Channel:* ${channel}
-┃ ⏱️ *Duration:* ${duration}
+┃ 👤 *Channel:* ${author}
 ┃ 👁️ *Views:* ${views}
-┃ ⚡ *Quality:* ${quality}
+┃ 👤 *Creator:* ${data.creator || "WhiteShadow"}
 ┃
 ╰━━━━━━━━━━━━━━━━━━⬣`;
 
         await conn.sendMessage(from, { react: { text: "⬆️", key: mek.key } }).catch(() => {});
 
         await conn.sendMessage(from, {
-            video: { url: downloadUrl },
+            video: { url: videoUrl },
             caption: caption,
             mimetype: "video/mp4"
         }, { quoted: mek });
@@ -75,9 +70,8 @@ async (conn, mek, m, {
         await conn.sendMessage(from, { react: { text: "✅", key: mek.key } }).catch(() => {});
 
     } catch (e) {
-        console.error("YT MP4 Command Error:", e);
+        console.error("YouTube1 Command Error:", e);
         await conn.sendMessage(from, { react: { text: "❌", key: mek.key } }).catch(() => {});
         await reply("❌ *සර්වර් දෝෂයක් සිදු විය. කරුණාකර පසුව නැවත උත්සාහ කරන්න.*").catch(() => {});
     }
 });
-
