@@ -43,7 +43,7 @@ async (conn, mek, m, { from, q, reply }) => {
         const validMovies = searchRes.data.data.map(v => ({
             title: v.title || "🎬 Unknown Movie",
             url: v.url || "",
-            image: v.image || "https://img2link.com/images/2026/08/02/982d34fbabec15c625245d735d33b71c.png",
+            image: v.image || "https://files.catbox.moe/rtv1a4.jpg",
             rating: v.rating || "N/A",
             year: v.year || "N/A"
         })).filter(v => v.url);
