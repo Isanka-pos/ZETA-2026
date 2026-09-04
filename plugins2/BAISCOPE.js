@@ -3,10 +3,9 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 
-// 1. SEARCH COMMAND
 cmd({
     pattern: 'baiscope',
-    desc: 'Search movies and get subtitles from Baiscope.lk',
+    desc: 'Search movies and download subtitles from Baiscope.lk',
     category: 'download',
     react: '🎬',
     filename: __filename
@@ -28,65 +27,75 @@ async (conn, mek, m, { from, reply, q }) => {
             return reply(`❌ *"${q}" සඳහා කිසිදු තොරතුරක් හමු නොවීය.*`);
         }
 
+        const topResults = results.slice(0, 10);
         let resultText = `🎬 *BAISCOPE MOVIE SEARCH* 🎬\n\n`;
 
-        const topResults = results.slice(0, 10);
         topResults.forEach((item, index) => {
             const title = item.title || item.name || 'Unknown Title';
-            const url = item.url || item.link || 'N/A';
-            resultText += `*${index + 1}.* ${title}\n🔗 ${url}\n\n`;
+            resultText += `*${index + 1}.* ${title}\n`;
         });
 
-        resultText += `───────────────────\n`;
-        resultText += `🔢 *Subtitle ZIP සහ Download Links ලබාගැනීමට මෙම පණිවිඩයට අදාළ අංකය (1-${topResults.length}) Reply කරන්න.*\n\n`;
+        resultText += `\n───────────────────\n`;
+        resultText += `🔢 *Subtitle ZIP සහ Download Links ලබා ගැනීමට අංකය (1-${topResults.length}) යවන්න.* (තත්පර 60ක් ඇතුළත)\n\n`;
         resultText += `*⚡ Powered by ZETA MD*`;
 
-        return await reply(resultText);
+        await reply(resultText);
 
-    } catch (error) {
-        console.error('Baiscope Search Error:', error);
-        return reply(`❌ *සෙවීම අතරතුර දෝෂයක් සිදු විය.*`);
-    }
-});
+        // alive.js හි ආකාරයටම Event Listener එක හරහා Reply Number එක ලබා ගැනීම
+        const replyMsg = await new Promise((resolve) => {
+            let done = false;
 
-// 2. NUMBER REPLY HANDLER
-cmd({
-    on: 'text'
-},
-async (conn, mek, m, { from, reply, body, isCmd }) => {
-    try {
-        if (isCmd || !m.quoted) return;
+            const handler = (update) => {
+                const msg = update?.messages?.[0];
+                if (!msg) return;
+                if (msg.key?.remoteJid !== from) return;
+                if (msg.key?.fromMe) return;
 
-        // Quoted Text එක විවිධ ආකාරවලින් ලබා ගැනීම
-        const quotedText = m.quoted.text || m.quoted.caption || m.quoted.conversation || m.quoted.body || '';
+                const text = (
+                    msg.message?.conversation ||
+                    msg.message?.extendedTextMessage?.text ||
+                    ''
+                ).trim();
 
-        if (!quotedText.includes('BAISCOPE MOVIE SEARCH')) return;
+                const num = parseInt(text);
 
-        const selectedIndex = parseInt(body.trim());
-        if (isNaN(selectedIndex) || selectedIndex < 1) return;
+                if (!isNaN(num) && num >= 1 && num <= topResults.length) {
+                    done = true;
+                    conn.ev.off('messages.upsert', handler);
+                    resolve({ msg, selectedIndex: num - 1 });
+                }
+            };
 
-        // Message එකෙන් URL Extract කිරීම
-        const urlRegex = /(https?:\/\/[^\s]+)/g;
-        const extractedUrls = quotedText.match(urlRegex);
+            conn.ev.on('messages.upsert', handler);
 
-        if (!extractedUrls || !extractedUrls[selectedIndex - 1]) {
-            return reply(`❌ *නොවැරදි අංකයකි. කරුණාකර ලැයිස්තුවේ ඇති අංකයක් (1-10) Reply කරන්න.*`);
+            setTimeout(() => {
+                if (done) return;
+                conn.ev.off('messages.upsert', handler);
+                resolve(null);
+            }, 60000);
+        });
+
+        if (!replyMsg) return;
+
+        const selectedMovie = topResults[replyMsg.selectedIndex];
+        const selectedUrl = selectedMovie.url || selectedMovie.link;
+
+        if (!selectedUrl) {
+            return reply(`❌ *තෝරාගත් චිත්‍රපටයට අදාළ Link එක හමු නොවීය.*`);
         }
 
-        const selectedUrl = extractedUrls[selectedIndex - 1];
-
-        await reply(`⏳ *අංක ${selectedIndex} සඳහා Subtitle Zip සහ Download Links ලබාගනිමින් පවතී...*`);
+        await reply(`⏳ *"${selectedMovie.title || 'Movie'}" සඳහා Subtitle සහ Download Links ලබාගනිමින් පවතී...*`);
 
         // Subtitle සහ Links ලබා ගැනීම
-        const apiUrl = `https://baiscope-lk.vercel.app/dl?url=${encodeURIComponent(selectedUrl)}`;
-        const response = await axios.get(apiUrl, { timeout: 20000 });
+        const dlApiUrl = `https://baiscope-lk.vercel.app/dl?url=${encodeURIComponent(selectedUrl)}`;
+        const dlResponse = await axios.get(dlApiUrl, { timeout: 20000 });
 
-        if (!response.data) {
+        if (!dlResponse.data) {
             return reply(`❌ *තොරතුරු ලබා ගැනීමට නොහැකි විය.*`);
         }
 
-        const data = response.data;
-        const title = data.title || data.name || 'Baiscope Subtitle';
+        const data = dlResponse.data;
+        const title = data.title || selectedMovie.title || 'Baiscope Subtitle';
         const dlLinks = data.dl_links || data.download_links || data.links || [];
         const zipLink = data.zip_link || data.subtitle_url || data.dl_url || data.link || data.url;
 
@@ -106,7 +115,7 @@ async (conn, mek, m, { from, reply, body, isCmd }) => {
 
         await reply(captionText);
 
-        // Subtitle ZIP File එක යැවීම
+        // Subtitle ZIP File එක Download කර යැවීම
         if (zipLink && typeof zipLink === 'string' && zipLink.startsWith('http')) {
             try {
                 const zipResponse = await axios.get(zipLink, {
@@ -123,15 +132,17 @@ async (conn, mek, m, { from, reply, body, isCmd }) => {
                     mimetype: 'application/zip',
                     fileName: `${safeFileName}_Subtitle.zip`,
                     caption: `📦 *${title} Sinhala Subtitle Zip*`
-                }, { quoted: mek });
+                }, { quoted: replyMsg.msg });
 
             } catch (dlError) {
                 console.error('ZIP Download Error:', dlError);
-                return reply(`⚠️ *Subtitle Zip එක යැවීමට නොහැකි විය. Link එක භාවිතා කරන්න.*`);
+                return reply(`⚠️ *Subtitle Zip එක යැවීමට නොහැකි විය. ලබාදී ඇති Link එක භාවිත කරන්න.*`);
             }
         }
 
     } catch (error) {
-        console.error('Number Reply Error:', error);
+        console.error('Baiscope Error:', error);
+        return reply(`❌ *ක්‍රියාවලිය අතරතුර දෝෂයක් සිදු විය.*`);
     }
 });
+
