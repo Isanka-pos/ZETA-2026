@@ -1,61 +1,60 @@
-// plugins/instagram.js
+// plugins/igdl.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
 
+const API_BASE = 'https://whiteshadow-x-api.onrender.com/api/download/ig';
+const API_TOKEN = 'aWK0z4';
+
 cmd({
-    pattern: 'instra',
-    desc: 'Download Instagram Videos & Reels',
-    category: 'download',
+    pattern: 'igdl',
+    desc: 'Download Instagram video/reel/post using URL',
+    category: 'downloader',
     react: '📥',
     filename: __filename
 },
 async (conn, mek, m, { from, reply, q }) => {
     try {
         if (!q) {
-            return reply(`❌ *කරුණාකර Instagram Link එක ලබාදෙන්න.*\n\n*භාවිතය:* \n.instra <Instagram Link>\n\n*උදාහරණ:* \n.instra https://www.instagram.com/p/CxyzAbcdEfG/`);
+            return reply(`❌ *කරුණාකර Instagram Post/Reel URL එකක් ලබාදෙන්න.*\n\n*භාවිතය:* \n.igdl <URL>\n\n*උදාහරණ:* \n.igdl https://www.instagram.com/p/DYXNVTNE04J/`);
         }
 
         if (!q.includes('instagram.com')) {
-            return reply(`❌ *කරුණාකර නිවැරදි Instagram Link එකක් ඇතුළත් කරන්න.*`);
+            return reply(`❌ *කරුණාකර වලංගු Instagram URL එකක් ලබාදෙන්න.*`);
         }
 
-        await reply(`⏳ *ඔබගේ Video එක Download වෙමින් පවතී. කරුණාකර මොහොතක් රැඳී සිටින්න...*`);
+        await reply(`⏳ *කරුණාකර මඳක් රැඳී සිටින්න... Video එක Download කරමින් පවතී.*`);
 
-        // RapidAPI Request එක යැවීම
-        const options = {
-            method: 'GET',
-            url: 'https://instagram-post-reels-stories-downloader-api.p.rapidapi.com/instagram/',
-            params: { url: q.trim() },
-            headers: {
-                'Content-Type': 'application/json',
-                'x-rapidapi-host': 'instagram-post-reels-stories-downloader-api.p.rapidapi.com',
-                'x-rapidapi-key': '8ae8619283msh5aef4cd808698b3p108d37jsne2f5c1389739'
-            }
-        };
+        const apiUrl = `${API_BASE}?url=${encodeURIComponent(q)}&apitoken=${API_TOKEN}`;
+        const { data } = await axios.get(apiUrl, { timeout: 30000 });
 
-        const response = await axios.request(options);
-        const data = response.data;
-
-        if (!data || !data.status || !data.result || data.result.length === 0) {
-            return reply(`❌ *Video එක ලබාගැනීමට නොහැකි විය. Link එක නිවැරදිදැයි නැවත පරීක්ෂා කරන්න.*`);
+        if (!data || !data.success || !data.result || data.result.length === 0) {
+            return reply(`❌ *මෙම Link එකෙන් Media සොයාගත නොහැකි විය. Link එක නැවත පරීක්ෂා කරන්න.*`);
         }
 
         const media = data.result[0];
-        const videoUrl = media.url;
 
-        let caption = `📥 *INSTAGRAM DOWNLOADER* 📥\n\n`;
-        caption += `*⚡ Powered by ZETA MD*`;
+        if (!media.url) {
+            return reply(`❌ *Media URL එක ලබාගැනීමට නොහැකි විය.*`);
+        }
 
-        // Video එක WhatsApp හරහා Send කිරීම
-        await conn.sendMessage(from, {
-            video: { url: videoUrl },
-            caption: caption,
-            mimetype: 'video/mp4'
-        }, { quoted: mek });
+        const isVideo = media.type && media.type.includes('video');
+        const caption = `📥 *INSTAGRAM DOWNLOADER* 📥\n\n📦 *Type:* ${media.type || 'unknown'}\n\n*⚡ Powered by ZETA MD*`;
+
+        if (isVideo) {
+            await conn.sendMessage(from, {
+                video: { url: media.url },
+                caption: caption
+            }, { quoted: mek });
+        } else {
+            await conn.sendMessage(from, {
+                image: { url: media.url },
+                caption: caption
+            }, { quoted: mek });
+        }
 
     } catch (error) {
-        console.error('Instagram DL Error:', error);
-        return reply(`❌ *Video එක Download කිරීමේදී දෝෂයක් සිදු විය. API Key එක හෝ සේවාව පරීක්ෂා කරන්න.*`);
+        console.error('Instagram Download Error:', error);
+        return reply(`❌ *Video/Post එක Download කිරීමේදී දෝෂයක් සිදු විය.*\n\nError: ${error.message}`);
     }
 });
