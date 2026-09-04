@@ -3,18 +3,37 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 
+// Config ලබා ගැනීම
+let config;
+try {
+    config = require('../config');
+} catch (e) {
+    config = {};
+}
+
 cmd({
     pattern: "baiscope",
-    desc: "Search and download movies/subtitles from Baiscopes.lk as Documents.",
+    desc: "Search and download movies from Baiscopes.lk",
     category: "download",
     react: "🎬",
     filename: __filename
 },
 async (conn, mek, m, { from, q, reply }) => {
     try {
-        const sessionId = conn.sessionId || config.SESSION_ID || process.env.SESSION_ID || null;
-        const currentLang = await get_set('LANG', sessionId) || config.LANG || "SI";
-        const isSi = currentLang.toUpperCase() === "SI";
+        const sessionId = conn.sessionId || config?.SESSION_ID || process.env.SESSION_ID || null;
+        
+        // Language පරික්ෂාවේදී සිදුවන Error වැළැක්වීම
+        let currentLang = config?.LANG || "SI";
+        try {
+            if (typeof get_set === 'function') {
+                const lang = await get_set('LANG', sessionId);
+                if (lang) currentLang = lang;
+            }
+        } catch (e) {
+            currentLang = "SI";
+        }
+
+        const isSi = String(currentLang).toUpperCase() === "SI";
 
         const TEXT = {
             NEED_QUERY: isSi ? "*📍 කරුණාකර සෙවිය යුතු චිත්‍රපටයේ නම ලබා දෙන්න!*" : "*📍 Please provide a movie title to search!*",
@@ -23,7 +42,7 @@ async (conn, mek, m, { from, q, reply }) => {
             REPLY_MENU: isSi ? "`පහත අංකයකින් Reply කර Document එක ලබා ගන්න` 🔢" : "`Reply below number to get Document` 🔢",
             INVALID: isSi ? "*⚠️ කරුණාකර මෙනුවේ ඇති නිවැරදි අංකයක් ලබා දෙන්න.*" : "*⚠️ Please reply with a valid option from the menu.*",
             ERROR: isSi ? "*❌ දෝෂයක් සිදුවිය!*" : "*❌ An error occurred!*",
-            FOOTER: "*© 𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 𝗁𝖤𝖳𝖠 𝖬transaction* 🍭"
+            FOOTER: "*© 𝐏𝙾𝚆𝙴𝚁𝙳 𝐁𝚈 𝗭𝗘𝗧𝗔 𝗠𝗗* 🍭"
         };
 
         if (!q) return reply(TEXT.NEED_QUERY);
@@ -54,7 +73,7 @@ async (conn, mek, m, { from, q, reply }) => {
         }
 
         const maxCount = Math.min(validMovies.length, 12);
-        let menuText = `*🧚‍♂️⃝  BAISCOPE SEARCH 🩷⃟🧚‍♂️*\n\n`;
+        let menuText = `*🧚‍♂️⃝ 𝗭𝗘𝗧𝗔 𝗠𝗗 BAISCOPE SEARCH 🩷⃟🧚‍♂️*\n\n`;
         menuText += `*○ \`Search Query\` : -* ${q}\n`;
         menuText += `*○ \`Total Results\` : -* ${validMovies.length}\n\n`;
         menuText += `${TEXT.REPLY_MENU}\n\n`;
@@ -107,7 +126,7 @@ async (conn, mek, m, { from, q, reply }) => {
 
                         await conn.sendMessage(from, { react: { text: "⬆️", key: rmsg.key } });
 
-                        let docCaption = `*🧚‍♂️⃝  BAISCOPE DOWNLOADER 🩷⃟🧚‍♂️*\n\n`;
+                        let docCaption = `*🧚‍♂️⃝ 𝗭𝗘𝗧𝗔 𝗠𝗗 BAISCOPE DOWNLOADER 🩷⃟🧚‍♂️*\n\n`;
                         docCaption += `*🎬 \`Title\` :* ${movieData.title || selectedMovie.title}\n`;
                         docCaption += `*📅 \`Release\` :* ${movieData.release_date || selectedMovie.year}\n`;
                         docCaption += `*⭐ \`IMDb\` :* ${movieData.imdb_rating || selectedMovie.rating}\n`;
@@ -119,7 +138,6 @@ async (conn, mek, m, { from, q, reply }) => {
                         const cleanFileName = (movieData.title || selectedMovie.title).replace(/[^a-zA-Z0-9]/g, "_");
                         const fileName = `${cleanFileName}_ZETA_MD.mkv`;
 
-                        // Send strictly as Document
                         await conn.sendMessage(from, { 
                             document: { url: downloadUrl }, 
                             mimetype: "application/octet-stream",
@@ -143,7 +161,7 @@ async (conn, mek, m, { from, q, reply }) => {
         conn.ev.on('messages.upsert', listener);
 
     } catch (e) {
-        console.error(e);
+        console.error("Baiscope Error:", e);
         await conn.sendMessage(from, { react: { text: "❌", key: mek.key } });
         reply(TEXT.ERROR);
     }
