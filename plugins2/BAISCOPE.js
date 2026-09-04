@@ -16,9 +16,15 @@ async (conn, mek, m, { from, reply, q }) => {
 
         await reply(`⏳ *Baiscope වෙතින් "${q}" පිළිබඳ තොරතුරු සොයමින් පවතී...*`);
 
-        // 1. Search Request (https://baiscope-lk.vercel.app/search?q=avatar)
+        // 1. Search Request
         const searchApiUrl = `https://baiscope-lk.vercel.app/search?q=${encodeURIComponent(q)}`;
-        const searchRes = await axios.get(searchApiUrl, { timeout: 15000 });
+        let searchRes;
+        
+        try {
+            searchRes = await axios.get(searchApiUrl, { timeout: 15000 });
+        } catch (err) {
+            return reply(`❌ *Search API එක සම්බන්ධ කරගැනීමට නොහැකි විය. පසුව නැවත උත්සාහ කරන්න.*`);
+        }
 
         const results = searchRes.data?.result || searchRes.data?.data || searchRes.data;
 
@@ -40,7 +46,7 @@ async (conn, mek, m, { from, reply, q }) => {
 
         await reply(resultText);
 
-        // User Choice Listener
+        // User Selection Listener
         const replyMsg = await new Promise((resolve) => {
             let done = false;
             const handler = (update) => {
@@ -79,11 +85,18 @@ async (conn, mek, m, { from, reply, q }) => {
             return reply(`❌ *තෝරාගත් චිත්‍රපටයට අදාළ Link එක හමු නොවීය.*`);
         }
 
-        await reply(`⏳ *"${selectedMovie.title || 'Movie'}" සඳහා Subtitle Download කරමින් පවතී...*`);
+        await reply(`⏳ *"${selectedMovie.title || 'Movie'}" සඳහා Subtitle Link එක ලබාගනිමින් පවතී...*`);
 
-        // 2. Download Info Request (https://baiscope-lk.vercel.app/dl?url=...)
-        const dlApiUrl = `https://baiscope-lk.vercel.app/dl?url=${encodeURIComponent(movieUrl)}`;
-        const dlRes = await axios.get(dlApiUrl, { timeout: 20000 });
+        // 2. Download Request (Direct URL Parameter)
+        const dlApiUrl = `https://baiscope-lk.vercel.app/dl?url=${movieUrl}`;
+        let dlRes;
+
+        try {
+            dlRes = await axios.get(dlApiUrl, { timeout: 20000 });
+        } catch (dlErr) {
+            console.error('Baiscope DL API Error:', dlErr.message);
+            return reply(`❌ *Subtitle Zip එක ලබා ගැනීමට නොහැකි විය (Server Error 500).* Baiscope වෙබ් අඩවියේ හෝ API එකෙහි දෝෂයක් පවතී.`);
+        }
 
         const data = dlRes.data;
         if (!data) {
@@ -92,7 +105,6 @@ async (conn, mek, m, { from, reply, q }) => {
 
         const title = data.title || selectedMovie.title || 'Baiscope_Subtitle';
         
-        // ZIP Link Extraction
         let zipLink = data.dl_link || 
                       data.zip_link || 
                       data.subtitle_url || 
@@ -113,9 +125,9 @@ async (conn, mek, m, { from, reply, q }) => {
         const safeFileName = title.replace(/[^a-zA-Z0-9]/g, '_');
 
         // Text Message එකක් ලෙස ZIP Link එක යැවීම
-        await reply(`🎬 *${title}*\n\n📥 *Direct Download Link:*\n${zipLink}\n\n*⚡ Powered by ZETA MD*`);
+        await reply(`🎬 *${title}*\n\n📥 *Direct ZIP Download Link:*\n${zipLink}\n\n*⚡ Powered by ZETA MD*`);
 
-        // Document (ZIP File) එක ලෙස Direct Send කිරීම
+        // Document එකක් ලෙස ZIP File එක Direct Send කිරීම
         try {
             await conn.sendMessage(from, {
                 document: { url: zipLink },
@@ -128,7 +140,7 @@ async (conn, mek, m, { from, reply, q }) => {
         }
 
     } catch (error) {
-        console.error('Baiscope Error:', error);
+        console.error('Baiscope General Error:', error);
         return reply(`❌ *දෝෂයක් සිදු විය:* ${error.message}`);
     }
 });
