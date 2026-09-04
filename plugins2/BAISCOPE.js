@@ -3,7 +3,7 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 
-// 1. SEARCH COMMAND (.baiscope)
+// 1. SEARCH COMMAND
 cmd({
     pattern: 'baiscope',
     desc: 'Search movies and get subtitles from Baiscope.lk',
@@ -34,7 +34,7 @@ async (conn, mek, m, { from, reply, q }) => {
         topResults.forEach((item, index) => {
             const title = item.title || item.name || 'Unknown Title';
             const url = item.url || item.link || 'N/A';
-            resultText += `*${index + 1}.* ${title}\n🔗 Link: ${url}\n\n`;
+            resultText += `*${index + 1}.* ${title}\n🔗 ${url}\n\n`;
         });
 
         resultText += `───────────────────\n`;
@@ -49,30 +49,31 @@ async (conn, mek, m, { from, reply, q }) => {
     }
 });
 
-// 2. NUMBER REPLY HANDLER (ලැබෙන අංකයට ප්‍රතිචාර දැක්වීම)
+// 2. NUMBER REPLY HANDLER
 cmd({
     on: 'text'
 },
 async (conn, mek, m, { from, reply, body, isCmd }) => {
     try {
-        if (isCmd) return;
+        if (isCmd || !m.quoted) return;
 
-        // Message එක Quoted එකක්ද සහ එය Baiscope Search Message එකක්දැයි පරීක්ෂා කිරීම
-        const isQuoted = m.quoted && m.quoted.text && m.quoted.text.includes('BAISCOPE MOVIE SEARCH');
-        if (!isQuoted) return;
+        // Quoted Text එක විවිධ ආකාරවලින් ලබා ගැනීම
+        const quotedText = m.quoted.text || m.quoted.caption || m.quoted.conversation || m.quoted.body || '';
+
+        if (!quotedText.includes('BAISCOPE MOVIE SEARCH')) return;
 
         const selectedIndex = parseInt(body.trim());
-        if (isNaN(selectedIndex) || selectedIndex < 1 || selectedIndex > 10) return;
+        if (isNaN(selectedIndex) || selectedIndex < 1) return;
 
-        // Quoted Message එකෙන් Links වෙන් කර ගැනීම
-        const quotedText = m.quoted.text;
-        const linkMatches = quotedText.match(/🔗 Link: (https?:\/\/[^\s]+)/g);
+        // Message එකෙන් URL Extract කිරීම
+        const urlRegex = /(https?:\/\/[^\s]+)/g;
+        const extractedUrls = quotedText.match(urlRegex);
 
-        if (!linkMatches || !linkMatches[selectedIndex - 1]) {
-            return reply(`❌ *තෝරාගත් අංකයට අදාළ Link එක සොයාගත නොහැකි විය.*`);
+        if (!extractedUrls || !extractedUrls[selectedIndex - 1]) {
+            return reply(`❌ *නොවැරදි අංකයකි. කරුණාකර ලැයිස්තුවේ ඇති අංකයක් (1-10) Reply කරන්න.*`);
         }
 
-        const selectedUrl = linkMatches[selectedIndex - 1].replace('🔗 Link: ', '').trim();
+        const selectedUrl = extractedUrls[selectedIndex - 1];
 
         await reply(`⏳ *අංක ${selectedIndex} සඳහා Subtitle Zip සහ Download Links ලබාගනිමින් පවතී...*`);
 
@@ -105,16 +106,12 @@ async (conn, mek, m, { from, reply, body, isCmd }) => {
 
         await reply(captionText);
 
-        // Subtitle ZIP File එකක් ඇත්නම් Download කර WhatsApp Document එකක් ලෙස යැවීම
+        // Subtitle ZIP File එක යැවීම
         if (zipLink && typeof zipLink === 'string' && zipLink.startsWith('http')) {
             try {
-                await reply(`⏳ *Subtitle ZIP File එක Download කර යවමින් පවතී...*`);
-
                 const zipResponse = await axios.get(zipLink, {
                     responseType: 'arraybuffer',
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
-                    },
+                    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
                     timeout: 30000
                 });
 
@@ -130,7 +127,7 @@ async (conn, mek, m, { from, reply, body, isCmd }) => {
 
             } catch (dlError) {
                 console.error('ZIP Download Error:', dlError);
-                return reply(`⚠️ *Subtitle Zip File එක Direct යැවීමට නොහැකි විය. කරුණාකර ඉහත ලබාදී ඇති Link එක භාවිත කරන්න.*`);
+                return reply(`⚠️ *Subtitle Zip එක යැවීමට නොහැකි විය. Link එක භාවිතා කරන්න.*`);
             }
         }
 
