@@ -1,5 +1,3 @@
-// plugins/baiscope.js
-
 const { cmd } = require('../command');
 const axios = require('axios');
 
@@ -16,12 +14,13 @@ async (conn, mek, m, { from, reply, q }) => {
             return reply(`❌ *කරුණාකර Movie එකේ නම ලබාදෙන්න.*\n\n*උදාහරණ:* \n.baiscope Avatar`);
         }
 
-        await reply(`⏳ *Baiscope.lk වෙතින් "${q}" පිළිබඳ තොරතුරු සොයමින් පවතී...*`);
+        await reply(`⏳ *Baiscope වෙතින් "${q}" පිළිබඳ තොරතුරු සොයමින් පවතී...*`);
 
-        const apiUrl = `https://baiscope-lk.vercel.app/search?q=${encodeURIComponent(q)}`;
-        const response = await axios.get(apiUrl, { timeout: 15000 });
+        // 1. Search Request (https://baiscope-lk.vercel.app/search?q=avatar)
+        const searchApiUrl = `https://baiscope-lk.vercel.app/search?q=${encodeURIComponent(q)}`;
+        const searchRes = await axios.get(searchApiUrl, { timeout: 15000 });
 
-        const results = response.data.result || response.data.data || response.data;
+        const results = searchRes.data?.result || searchRes.data?.data || searchRes.data;
 
         if (!Array.isArray(results) || results.length === 0) {
             return reply(`❌ *"${q}" සඳහා කිසිදු තොරතුරක් හමු නොවීය.*`);
@@ -36,15 +35,14 @@ async (conn, mek, m, { from, reply, q }) => {
         });
 
         resultText += `\n───────────────────\n`;
-        resultText += `🔢 *Subtitle ZIP ලබා ගැනීමට අංකය (1-${topResults.length}) යවන්න.* (තත්පර 60ක් ඇතුළත)\n\n`;
+        resultText += `🔢 *Subtitle ZIP එක ලබා ගැනීමට අංකය (1-${topResults.length}) යවන්න.*\n\n`;
         resultText += `*⚡ Powered by ZETA MD*`;
 
         await reply(resultText);
 
-        // User Selection Listener
+        // User Choice Listener
         const replyMsg = await new Promise((resolve) => {
             let done = false;
-
             const handler = (update) => {
                 const msg = update?.messages?.[0];
                 if (!msg || msg.key?.remoteJid !== from || msg.key?.fromMe) return;
@@ -65,7 +63,6 @@ async (conn, mek, m, { from, reply, q }) => {
             };
 
             conn.ev.on('messages.upsert', handler);
-
             setTimeout(() => {
                 if (done) return;
                 conn.ev.off('messages.upsert', handler);
@@ -76,68 +73,63 @@ async (conn, mek, m, { from, reply, q }) => {
         if (!replyMsg) return;
 
         const selectedMovie = topResults[replyMsg.selectedIndex];
-        const selectedUrl = selectedMovie.url || selectedMovie.link;
+        const movieUrl = selectedMovie.url || selectedMovie.link;
 
-        if (!selectedUrl) {
+        if (!movieUrl) {
             return reply(`❌ *තෝරාගත් චිත්‍රපටයට අදාළ Link එක හමු නොවීය.*`);
         }
 
         await reply(`⏳ *"${selectedMovie.title || 'Movie'}" සඳහා Subtitle Download කරමින් පවතී...*`);
 
-        // Subtitle Info ලබා ගැනීම
-        const dlApiUrl = `https://baiscope-lk.vercel.app/dl?url=${encodeURIComponent(selectedUrl)}`;
-        const dlResponse = await axios.get(dlApiUrl, { timeout: 20000 });
+        // 2. Download Info Request (https://baiscope-lk.vercel.app/dl?url=...)
+        const dlApiUrl = `https://baiscope-lk.vercel.app/dl?url=${encodeURIComponent(movieUrl)}`;
+        const dlRes = await axios.get(dlApiUrl, { timeout: 20000 });
 
-        if (!dlResponse.data) {
-            return reply(`❌ *තොරතුරු ලබා ගැනීමට නොහැකි විය.*`);
+        const data = dlRes.data;
+        if (!data) {
+            return reply(`❌ *Subtitle තොරතුරු ලබා ගැනීමට නොහැකි විය.*`);
         }
 
-        const data = dlResponse.data;
         const title = data.title || selectedMovie.title || 'Baiscope_Subtitle';
         
-        // Zip Link එක සොයා ගැනීම
-        const zipLink = data.dl_link || data.zip_link || data.subtitle_url || data.dl_url || data.link || data.url;
+        // ZIP Link Extraction
+        let zipLink = data.dl_link || 
+                      data.zip_link || 
+                      data.subtitle_url || 
+                      data.dl_url || 
+                      data.sub_link || 
+                      data.download_link || 
+                      data.link || 
+                      data.url;
 
-        // Subtitle Zip File එක Download කර යැවීම
-        if (zipLink && typeof zipLink === 'string' && zipLink.startsWith('http')) {
-            try {
-                const zipResponse = await axios.get(zipLink, {
-                    responseType: 'arraybuffer',
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36',
-                        'Referer': 'https://www.baiscope.lk/',
-                        'Accept': '*/*'
-                    },
-                    timeout: 30000
-                });
+        if (!zipLink && Array.isArray(data.dl_links) && data.dl_links.length > 0) {
+            zipLink = data.dl_links[0].link || data.dl_links[0].url;
+        }
 
-                const zipBuffer = Buffer.from(zipResponse.data);
+        if (!zipLink || typeof zipLink !== 'string') {
+            return reply(`❌ *Subtitle Zip Link එක සොයා ගැනීමට නොහැකි විය.*`);
+        }
 
-                // Download වූ File එක Valid Zip එකක්දැයි පරීක්ෂා කිරීම (HTML Error page එකක් නොවන බව තහවුරු කරගැනීම)
-                if (zipBuffer.toString('utf8', 0, 15).includes('<!DOCTYPE html>')) {
-                    throw new Error('Received HTML response instead of ZIP file');
-                }
+        const safeFileName = title.replace(/[^a-zA-Z0-9]/g, '_');
 
-                const safeFileName = title.replace(/[^a-zA-Z0-9]/g, '_');
+        // Text Message එකක් ලෙස ZIP Link එක යැවීම
+        await reply(`🎬 *${title}*\n\n📥 *Direct Download Link:*\n${zipLink}\n\n*⚡ Powered by ZETA MD*`);
 
-                await conn.sendMessage(from, {
-                    document: zipBuffer,
-                    mimetype: 'application/zip',
-                    fileName: `${safeFileName}_Subtitle.zip`,
-                    caption: `📦 *${title} Sinhala Subtitle Zip*\n\n*⚡ Powered by ZETA MD*`
-                }, { quoted: replyMsg.msg });
-
-            } catch (dlError) {
-                console.error('ZIP Download Error:', dlError.message);
-                return reply(`⚠️ *Subtitle Zip එක Direct Download කිරීමට නොහැකි විය.*\n\n🔗 *Direct Link:* ${zipLink}`);
-            }
-        } else {
-            return reply(`❌ *Subtitle Zip Link එක හමු නොවීය.*`);
+        // Document (ZIP File) එක ලෙස Direct Send කිරීම
+        try {
+            await conn.sendMessage(from, {
+                document: { url: zipLink },
+                mimetype: 'application/zip',
+                fileName: `${safeFileName}_Subtitle.zip`,
+                caption: `📦 *${title} Subtitle ZIP File*`
+            }, { quoted: replyMsg.msg });
+        } catch (docErr) {
+            console.error('Direct Document Send Error:', docErr.message);
         }
 
     } catch (error) {
-        console.error('Baiscope Error:', error.message);
-        return reply(`❌ *ක්‍රියාවලිය අතරතුර දෝෂයක් සිදු විය.*`);
+        console.error('Baiscope Error:', error);
+        return reply(`❌ *දෝෂයක් සිදු විය:* ${error.message}`);
     }
 });
 
