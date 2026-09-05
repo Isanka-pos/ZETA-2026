@@ -73,46 +73,6 @@ const SessionSchema = new mongoose.Schema({
 });
 const Session = mongoose.model('Session', SessionSchema);
 
-// ── AUTO-CLEANUP: CORRUPTED (BAD MAC) SESSIONS ──
-// Methana danna number(s) walata kalin "Bad MAC Error" session corruption ekak
-// una nisa, meya (pair.js) aluත් deploy karaddi e number(s) ge Session (auth/
-// key) data witharak Mongo eken auto-delete karala, aye clean widihata pair
-// karaganna one widihata hadanawa. UserSettings / Newsletter / UserAuth
-// (password) wenas wenne na — settings okkoma e widihatama thiyenawa.
-// AutoCleanupLog eke record ekak una gමන් aye run wenne na — e nisa hama
-// redeploy/dyno restart ekakma aye aye number eka clear karanne na (session
-// eka aye pair kala dawasata passe e number ekම mehema methanata thiyenna
-// puluwan, aye clean wenne na).
-const AUTO_CLEAN_NUMBERS = ['94765901096']; // Bad MAC dunna number(s) methanata danna (danna ekak nathnam [] karanna)
-
-const AutoCleanupLogSchema = new mongoose.Schema({
-    number: { type: String, unique: true, required: true },
-    cleanedAt: { type: Date, default: Date.now }
-});
-const AutoCleanupLog = mongoose.models.AutoCleanupLog || mongoose.model('AutoCleanupLog', AutoCleanupLogSchema);
-
-async function autoCleanBadMacSessions() {
-    for (const rawNumber of AUTO_CLEAN_NUMBERS) {
-        const number = String(rawNumber).replace(/[^0-9]/g, '');
-        if (!number) continue;
-        try {
-            const already = await AutoCleanupLog.findOne({ number });
-            if (already) continue; // meka kalinma clean karala ivarai, aye karanna epa
-
-            const sessionId = `dina_${number}`;
-            const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
-
-            await Session.deleteMany({ sessionId });
-            await fs.remove(sessionPath).catch(() => {});
-            await AutoCleanupLog.create({ number });
-
-            console.log(`🧹 Auto-cleaned corrupted (Bad MAC) session for ${number} — WhatsApp eken aye pair karaganna one.`);
-        } catch (e) {
-            console.error(`❌ Auto-cleanup failed for ${number}:`, e.message);
-        }
-    }
-}
-
 // ── USER SETTINGS DATABASE SCHEMA ──
 const SettingsSchema = new mongoose.Schema({
     jid: { type: String, unique: true, required: true }, 
@@ -139,11 +99,7 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
-    ALWAYS_ONLINE: { type: Boolean, default: false },  // owner-only .alwaysonline on/off — default OFF for everyone
-    // 🛑 .shutdown / .start eken methana toggle wenawa. ON unama, mee session eka
-    // .start command eka authorized number ekenma athuluwa anith siyalුම message/
-    // command ignore karanawa (bot "nawathila" innawa widihata).
-    BOT_SHUTDOWN: { type: Boolean, default: false }
+    ALWAYS_ONLINE: { type: Boolean, default: false }  // owner-only .alwaysonline on/off — default OFF for everyone
 }, { id: false, autoIndex: true }); 
 
 const UserSettings = mongoose.models.UserSettings || mongoose.model('UserSettings', SettingsSchema);
@@ -737,29 +693,6 @@ async function Pair(number, res = null) {
         await fs.ensureDir(sessionPath);
 
         const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
-
-        // 🛠️ FIX (Bad MAC Error / session desync):
-        // Baileys writes session / sender-key / pre-key files straight to
-        // sessionPath on almost EVERY incoming or outgoing message (not just
-        // when creds.json changes). Before this fix we only backed those
-        // files up to MongoDB inside the 'creds.update' handler and once on
-        // connection 'open' — so most key updates never reached Mongo.
-        // Heroku wipes the local disk on every dyno restart / redeploy, so
-        // restoreSession() would bring back an outdated session snapshot.
-        // The phone's WhatsApp had already moved its ratchet/counter forward,
-        // so decrypting new messages against the stale restored session
-        // fails with "Bad MAC Error" until Baileys force-resets the session
-        // (the "Closing open session in favor of incoming prekey bundle"
-        // line you see in the logs) — during that storm the bot drops
-        // messages and looks like it "stopped working".
-        // Now every keys.set() also queues a debounced Mongo backup, so the
-        // Mongo copy never drifts far from what's on disk.
-        const originalKeysSet = state.keys.set.bind(state.keys);
-        state.keys.set = async (data) => {
-            await originalKeysSet(data);
-            debouncedSaveSession(sessionId, sessionPath);
-        };
-
         const { version } = await fetchLatestBaileysVersion();
         const logger = pino({ level: 'silent' });
 
@@ -1229,30 +1162,18 @@ async function Pair(number, res = null) {
                 const botNumber    = sock.user.id.split(':')[0];
                 const pushname     = mek.pushName || 'User';
                 const isMe         = botNumber.includes(senderNumber);
-                const configOwner  = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
-                const configOwnerLid = (config.OWNER_LID || '').replace(/[^0-9]/g, '');
 
-                // isOwner eka: (1) bot eke session ekma owner karana number eka (xnumber),
-                // (2) config.OWNER_NUMBER — meka danna nam, e number ekata *hama* deploy
-                // karapu session ekakama* full owner command access + guaranteed react
-                // ekk thiyenawa (multi-bot udanma control karanna), (3) config.OWNER_LID —
-                // WhatsApp aluth accounts @lid widihata sender eka evana nisa, phone
-                // number eken witharak check kalama owner commands samahara welawata
-                // fail wenawa — LID eka danna nam eka backup widihata check wenawa.
-                // Wena kisima hardcoded "backdoor" number ekak dan nathi — ownership
-                // 100% oyage OWNER_NUMBER/OWNER_LID ekata witharai.
-                const isOwner      = isMe || (xnumber === senderNumber) || (configOwner && configOwner === senderNumber) || (configOwnerLid && configOwnerLid === senderNumber);
-
-                // 🛑 BOT SHUTDOWN MODE — .shutdown command eken (94765901096 witharak)
-                // methana ON karanawa. ON welawe .start command eka SAME authorized
-                // number ekenma awoth witharak process karanawa — anith siyaluම
-                // messages/commands silently ignore karanawa (bot "nawathila" widihata).
-                const SHUTDOWN_AUTHORIZED_NUMBER = "94765901096";
-                if (currentSettings.BOT_SHUTDOWN) {
-                    const isAuthorizedStart = isCmd && command === 'start' && senderNumber === SHUTDOWN_AUTHORIZED_NUMBER;
-                    if (!isAuthorizedStart) return;
-                }
-
+                // ⚠️ SECURITY FIX: kalin methana config.OWNER_NUMBER / config.OWNER_LID eka
+                // "master key" widihata dala thibba — e number ekata *hama* deploy karapu
+                // session ekakama (hama customer ekekuge bot ekema) full owner/settings
+                // control ekk thibba (multi-bot centrally control karanna kiyala).
+                // Eka ekk security bug ekk — e number danna ekkenekuta oyage bot eke
+                // .autoreply/.antilink/.welcome wage okkoma settings wenas karanna puluwan
+                // unaa, oyata witharak nemei. Dan eka ain kala — meම bot eka pair kara
+                // number eka (xnumber) witharak owner widihata treat wenne, e session ekatama
+                // sීmaa wela.
+                const isOwner      = isMe || (xnumber === senderNumber);
+                
                 const isReact      = m.message?.reactionMessage ? true : false;
                 const quoted       = type === 'extendedTextMessage' &&
                     mek.message.extendedTextMessage.contextInfo != null
@@ -2168,7 +2089,6 @@ const memoryMonitor = () => {
 app.listen(PORT, async () => {
     console.log(`Server running on port ${PORT}`);
     await fs.ensureDir(SESSION_BASE_PATH);
-    await autoCleanBadMacSessions();
     await restoreAllSessions();
     keepAliveServer();
     memoryMonitor();
