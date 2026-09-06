@@ -214,17 +214,16 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         // ===== NO ARGS =====
         // ============================================
         if (!query) {
-            return reply(`💻 **CODE GENERATOR AI**
+            return reply(`💻 *CODE GENERATOR AI { Zeta }*
 
-**Usage:**
+*Usage:*
 ${prefix}code <programming task>
-
-**Examples:**
+*Examples:*
 ${prefix}code Write a Python function to reverse a string
 ${prefix}code Create a JavaScript function to add two numbers
 ${prefix}code Write HTML for a login form
 
-**Features:**
+*Features:*
 🧠 Powered by Wolvarex AI
 📝 Generates code with explanations
 🔍 Detects programming language
