@@ -1,3 +1,19 @@
+// plugins/csong.js
+
+const { cmd } = require('../command');
+const axios = require('axios');
+const yts = require('yt-search');
+const fs = require('fs');
+const path = require('path');
+const ffmpeg = require('fluent-ffmpeg');
+const ffmpegPath = require('ffmpeg-static');
+ffmpeg.setFfmpegPath(ffmpegPath);
+
+// Wolvarex API configuration
+const API_KEY = 'wxa_f_03e5081bed';
+const SEARCH_API = 'https://apix.wolvarex.com/api/music/ytmp3-search';
+const DOWNLOAD_API = 'https://apix.wolvarex.com/api/music/ytmp3-download';
+
 async function sendNewsletterMedia(sock, jid, media, type, caption = '', options = {}) {
     const {
         generateWAMessage,
@@ -80,25 +96,16 @@ async function sendNewsletterMedia(sock, jid, media, type, caption = '', options
     }
 }
 
-module.exports = {
-    name: "csong",
-    aliases: ["cs"],
-    async execute({ conn, mek, m, from, sender, isOwner, isGroup, reply, quoted, q, args, body, pushname, botNumber, ownerNumber, readEnvSync, adhiqmini, GQCAP, prefix, runtime, os }) {
-
+cmd({
+    pattern: 'csong',
+    alias: ['cs'],
+    desc: 'Send a song to a WhatsApp newsletter channel',
+    category: 'music',
+    react: '🎵',
+    filename: __filename
+},
+async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
     try {
-        const axios   = require('axios');
-        const yts     = require('yt-search');
-        const fs      = require('fs');
-        const path    = require('path');
-        const ffmpeg  = require('fluent-ffmpeg');
-        const ffmpegPath = require('ffmpeg-static');
-        ffmpeg.setFfmpegPath(ffmpegPath);
-
-        // Wolvarex API configuration
-        const API_KEY = 'wxa_f_03e5081bed';
-        const SEARCH_API = 'https://apix.wolvarex.com/api/music/ytmp3-search';
-        const DOWNLOAD_API = 'https://apix.wolvarex.com/api/music/ytmp3-download';
-
         if (!args || args.length < 2) {
             return reply(
                 `╭─❀───────────❀─╮\n` +
@@ -110,7 +117,7 @@ module.exports = {
         }
 
         const channelJid = args[0];
-        const songQuery  = args.slice(1).join(' ');
+        const songQuery = args.slice(1).join(' ');
 
         if (!channelJid.endsWith('@newsletter')) {
             return reply(`🌙 𝑰𝒏𝒗𝒂𝒍𝒊𝒅 𝒄𝒉𝒂𝒏𝒏𝒆𝒍 𝑱𝑰𝑫!\n\n 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : 120363409995383814@newsletter`);
@@ -122,8 +129,8 @@ module.exports = {
 
         await reply(`🔍 𝑺𝒆𝒂𝒓𝒄𝒉𝒊𝒏𝒈 𝒇𝒐𝒓 *${songQuery}*... 🍃`);
 
-        // Search song using Wolvarex API
-        let searchResults = [];
+        // Search using Wolvarex API
+        let video = null;
         try {
             const searchResp = await axios.get(SEARCH_API, {
                 params: {
@@ -136,60 +143,51 @@ module.exports = {
 
             const data = searchResp.data;
             if (data && data.status && data.data && data.data.length > 0) {
-                searchResults = data.data;
-            } else if (data && data.data && data.data.length > 0) {
-                searchResults = data.data;
-            } else {
-                // Fallback to yt-search if API fails
-                const fallbackSearch = await yts(songQuery);
-                if (fallbackSearch.videos.length) {
-                    const video = fallbackSearch.videos[0];
-                    searchResults = [{
-                        id: video.videoId,
-                        title: video.title,
-                        duration: video.timestamp,
-                        thumbnail: video.thumbnail,
-                        views: video.views,
-                        author: video.author?.name || 'Unknown',
-                        ago: video.ago || '',
-                        url: video.url
-                    }];
-                }
+                const result = data.data[0];
+                video = {
+                    videoId: result.id || result.videoId,
+                    title: result.title,
+                    timestamp: result.duration || result.timestamp || 'Unknown',
+                    thumbnail: result.thumbnail || result.thumbnailUrl || '',
+                    views: result.views || 0,
+                    author: { name: result.author || 'Unknown' },
+                    ago: result.ago || '',
+                    url: result.url || `https://music.youtube.com/watch?v=${result.id}`
+                };
             }
         } catch (e) {
             console.log('[csong] Search API error:', e.message);
-            // Fallback to yt-search
-            const fallbackSearch = await yts(songQuery);
-            if (fallbackSearch.videos.length) {
-                const video = fallbackSearch.videos[0];
-                searchResults = [{
-                    id: video.videoId,
-                    title: video.title,
-                    duration: video.timestamp,
-                    thumbnail: video.thumbnail,
-                    views: video.views,
-                    author: video.author?.name || 'Unknown',
-                    ago: video.ago || '',
-                    url: video.url
-                }];
+        }
+
+        // Fallback to yt-search if API fails
+        if (!video) {
+            const searchResult = await yts(songQuery);
+            if (!searchResult.videos.length) {
+                return reply(`🌙 𝑵𝒐 𝒓𝒆𝒔𝒖𝒍𝒕𝒔 𝒇𝒐𝒖𝒏𝒅!`);
             }
+            const v = searchResult.videos[0];
+            video = {
+                videoId: v.videoId,
+                title: v.title,
+                timestamp: v.timestamp,
+                thumbnail: v.thumbnail,
+                views: v.views,
+                author: { name: v.author?.name || 'Unknown' },
+                ago: v.ago || '',
+                url: v.url
+            };
         }
 
-        if (!searchResults.length) {
-            return reply(`🌙 𝑵𝒐 𝒓𝒆𝒔𝒖𝒍𝒕𝒔 𝒇𝒐𝒖𝒏𝒅!`);
-        }
-
-        const video = searchResults[0];
-        const videoId = video.id || video.videoId;
+        const videoId = video.videoId;
         const title = video.title;
-        const duration = video.duration || video.timestamp || 'Unknown';
-        const thumbnail = video.thumbnail || video.thumbnailUrl || '';
-        const views = video.views || 0;
-        const author = video.author || 'Unknown';
+        const duration = video.timestamp;
+        const thumbnail = video.thumbnail;
+        const views = video.views;
+        const author = video.author?.name || 'Unknown';
         const ago = video.ago || '';
-        const videoUrl = video.url || `https://music.youtube.com/watch?v=${videoId}`;
+        const videoUrl = video.url;
 
-        // Download audio using Wolvarex API
+        // Download using Wolvarex API
         let downloadUrl = null;
         try {
             const downloadResp = await axios.get(DOWNLOAD_API, {
@@ -213,7 +211,6 @@ module.exports = {
             }
         } catch (e) {
             console.log('[csong] Download API error:', e.message);
-            return reply(`🌙 𝑫𝒐𝒘𝒏𝒍𝒐𝒂𝒅 𝒍𝒊𝒏𝒌 𝒏𝒐𝒕 𝒇𝒐𝒖𝒏𝒅!`);
         }
 
         if (!downloadUrl) {
@@ -222,17 +219,16 @@ module.exports = {
 
         await reply(`🌸 𝑭𝒐𝒖𝒏𝒅! 𝑪𝒐𝒏𝒗𝒆𝒓𝒕𝒊𝒏𝒈 & 𝒔𝒆𝒏𝒅𝒊𝒏𝒈 𝒕𝒐 𝒄𝒉𝒂𝒏𝒏𝒆𝒍... 🎵`);
 
-        // Download and process audio
-        const unique  = Date.now();
+        const unique = Date.now();
         const tempDir = path.join(__dirname, 'temp');
         if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
 
-        const mp3Path   = path.join(tempDir, `csong_${unique}.mp3`);
+        const mp3Path = path.join(tempDir, `csong_${unique}.mp3`);
         const introPath = path.join(tempDir, `intro_${unique}.mp3`);
-        const mixPath   = path.join(tempDir, `mix_${unique}.mp3`);
-        const opusPath  = path.join(tempDir, `csong_${unique}.opus`);
+        const mixPath = path.join(tempDir, `mix_${unique}.mp3`);
+        const opusPath = path.join(tempDir, `csong_${unique}.opus`);
 
-        // Download audio file
+        // Download audio
         const audioResponse = await axios.get(downloadUrl, {
             responseType: 'arraybuffer',
             timeout: 120000,
@@ -242,14 +238,13 @@ module.exports = {
         });
         fs.writeFileSync(mp3Path, Buffer.from(audioResponse.data));
 
-        // Get config for intro text
         const cfg = readEnvSync(ownerNumber);
 
         // Generate TTS intro
         let hasIntro = false;
         try {
             const introText = (cfg && cfg.CSONG_INTRO_TEXT) ? cfg.CSONG_INTRO_TEXT : "Powered by ANU MD WhatsApp Bot";
-            const ttsUrl    = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(introText)}&tl=en&client=tw-ob`;
+            const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(introText)}&tl=en&client=tw-ob`;
             const introResp = await axios.get(ttsUrl, {
                 responseType: 'arraybuffer',
                 timeout: 15000
@@ -260,7 +255,7 @@ module.exports = {
             console.log('[csong] TTS intro skip:', e.message);
         }
 
-        // Mix audio with intro
+        // Mix audio
         await new Promise((resolve, reject) => {
             if (hasIntro) {
                 ffmpeg()
@@ -326,7 +321,7 @@ module.exports = {
         await sendNewsletterMedia(
             conn,
             channelJid,
-            { url: thumbnail || require('../image').IBB_LOGO },
+            { url: thumbnail || 'https://i.ibb.co/2s5Z5YF/logo.png' },
             "image",
             cuteMsg
         );
@@ -343,12 +338,11 @@ module.exports = {
             { ptt: true }
         );
 
-        // Cleanup temp files
+        // Cleanup
         [mp3Path, introPath, mixPath, opusPath].forEach(f => {
             try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (e) {}
         });
 
-        // React and reply
         await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
         reply(
             `╭─❀───────────❀─╮\n` +
@@ -371,6 +365,4 @@ module.exports = {
         }
         reply(errorMsg);
     }
-
-    }
-};
+});
