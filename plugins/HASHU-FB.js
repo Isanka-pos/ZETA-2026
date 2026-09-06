@@ -1,255 +1,170 @@
-const { cmd } = require("../command");
-const axios = require("axios");
+// plugins/fb.js
 
-const API_TOKEN = "aWK0z4";
-const API_BASE = "https://whiteshadow-x-api.onrender.com/api/download/fb";
-const MAX_WA_BYTES = 60 * 1024 * 1024; // WhatsApp practical limit
+const { cmd } = require('../command');
+const axios = require('axios');
+const config = require('../config');
 
-function isFbUrl(text) {
-  return /facebook\.com|fb\.watch|fb\.com|fburl\.com/i.test(text);
-}
+// ============================================
+// ===== CONFIGURATION =====
+// ============================================
+const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
+const API_URL = 'https://hashu-apis-production.up.railway.app/api/fb/dl';
 
-function extractUrl(text) {
-  const m = String(text || "").match(
-    /https?:\/\/(?:www\.)?(?:facebook\.com|fb\.watch|fb\.com|m\.facebook\.com|web\.facebook\.com)[^\s]*/i
-  );
-  return m ? m[0].replace(/[)\]>,.]+$/, "") : null;
-}
-
-function pickVideoUrl(data) {
-  if (!data || typeof data !== "object") return null;
-
-  // WhiteShadow API shape: { Result: [ { Type, Url, Quality: "SD"/"HD", Size }, ... ] }
-  // Handle both capitalized and lowercase key variants defensively.
-  const list = data.Result || data.result || data.data || data.medias || data.links;
-
-  if (Array.isArray(list)) {
-    const sorted = [...list].sort((a, b) => {
-      const qa = String(a.Quality || a.quality || a.type || a.resolution || "").toLowerCase();
-      const qb = String(b.Quality || b.quality || b.type || b.resolution || "").toLowerCase();
-      const score = (q) => (q.includes("hd") || q.includes("1080") || q.includes("720") ? 2 : 1);
-      return score(qb) - score(qa);
-    });
-    for (const item of sorted) {
-      const u = item?.Url || item?.url || item?.link || item?.download || item?.video;
-      if (typeof u === "string" && /^https?:\/\//i.test(u)) return u;
-    }
-  }
-
-  // Fallback: other common shapes
-  const candidates = [
-    data.hd,
-    data.sd,
-    data.video,
-    data.videoUrl,
-    data.video_url,
-    data.url,
-    data.download,
-    data.download_url,
-    data.link,
-    data.Result?.hd,
-    data.result?.hd,
-    data.result?.sd,
-    data.result?.video,
-    data.result?.url,
-    data.result?.download,
-    data.data?.hd,
-    data.data?.sd,
-    data.data?.video,
-    data.data?.url,
-  ];
-
-  for (const c of candidates) {
-    if (typeof c === "string" && /^https?:\/\//i.test(c)) return c;
-  }
-
-  return null;
-}
-
-function pickTitle(data, fallback) {
-  return (
-    data?.title ||
-    data?.Title ||
-    data?.result?.title ||
-    data?.data?.title ||
-    data?.caption ||
-    data?.Caption ||
-    data?.result?.caption ||
-    fallback ||
-    "Facebook Video"
-  );
-}
-
-function pickThumb(data) {
-  return (
-    data?.thumbnail ||
-    data?.thumb ||
-    data?.image ||
-    data?.result?.thumbnail ||
-    data?.result?.thumb ||
-    data?.data?.thumbnail ||
-    null
-  );
-}
+// ============================================
+// ===== MAIN COMMAND: .fb =====
+// ============================================
 
 cmd({
-    pattern: "fb",
-    alias: ["facebook", "fbdl", "fbdown"],
-    react: "📘",
-    desc: "Download Facebook video / reel",
-    category: "download",
+    pattern: 'fb',
+    desc: 'Download Facebook videos',
+    category: 'download',
+    react: '📱',
     filename: __filename
 },
-async (conn, mek, m, { from, q, reply }) => {
+async (conn, mek, m, { from, reply, args, sender }) => {
 
-    const raw = (q || "").trim();
-
-    if (!raw) {
-        return reply(
-`*Fb විඩියෝ ලින්ක් එක දාපන් 😏*`
-        );
-    }
-
-    const url = extractUrl(raw) || (isFbUrl(raw) ? raw : null);
-
-    if (!url) {
-        return reply(`❌ Valid Facebook link එකක් නොවේ.\n\n💡 *Example:*\n.fb https://fb.watch/xxxxx`);
-    }
-
-    let loading;
     try {
-        loading = await conn.sendMessage(from, { text: "📥 *Facebook video ලබාගනිමින්...*" }, { quoted: mek });
+        const prefix = config.PREFIX || '.';
+        const query = args.join(' ').trim();
 
-        const apiUrl = `${API_BASE}?url=${encodeURIComponent(url)}&apitoken=${API_TOKEN}`;
+        // ============================================
+        // ===== NO ARGS =====
+        // ============================================
+        if (!query) {
+            return reply(`📱 FACEBOOK VIDEO DOWNLOADER
 
-        console.log("[FB] Requesting API:", apiUrl);
+Usage:
+${prefix}fb <facebook_video_url>
 
-        let apiRes;
+Examples:
+${prefix}fb https://www.facebook.com/share/r/1D7ZBVmJUP/
+${prefix}fb https://www.facebook.com/watch?v=123456789
+
+Features:
+📥 Download HD & SD quality
+🎬 Video with title
+⚡ Fast download
+
+Powered by ZETA MD`);
+        }
+
+        // ============================================
+        // ===== CHECK IF URL IS VALID =====
+        // ============================================
+        if (!query.includes('facebook.com') && !query.includes('fb.watch')) {
+            return reply(`❌ Invalid Facebook URL
+
+Please provide a valid Facebook video URL.
+
+Example:
+${prefix}fb https://www.facebook.com/share/r/1D7ZBVmJUP/`);
+        }
+
+        // ============================================
+        // ===== PROCESS DOWNLOAD =====
+        // ============================================
+        const loading = await reply(`📱 Fetching video...\n⏳ Please wait...`);
+
         try {
-            apiRes = await axios.get(apiUrl, {
-                timeout: 120000, // increased 90s -> 120s, some FB scrapes are slow
-                validateStatus: () => true,
+            // Build API URL
+            const apiUrl = `${API_URL}?apiKey=${API_KEY}&text=${encodeURIComponent(query)}`;
+            console.log('API URL:', apiUrl);
+
+            const res = await axios.get(apiUrl, {
                 headers: {
-                    "User-Agent":
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json'
                 },
+                timeout: 30000
             });
-        } catch (reqErr) {
-            // This catches network-level failures (DNS, timeout, connection refused, etc.)
-            console.error("[FB] API request threw an error:", reqErr.code, reqErr.message);
-            if (reqErr.response) {
-                console.error("[FB] API error response status:", reqErr.response.status);
-                console.error("[FB] API error response data:", JSON.stringify(reqErr.response.data)?.slice(0, 800));
+
+            console.log('API Response:', JSON.stringify(res.data, null, 2));
+
+            if (!res.data || !res.data.success) {
+                throw new Error(res.data?.message || 'API returned error');
             }
-            return reply(`❌ API server එකට connect වෙන්න බැරි වුණා.\n\n\`${reqErr.code || reqErr.message}\`\n\n💡 ටිකකින් නැවත try කරන්න.`);
-        }
 
-        const data = apiRes.data;
+            const results = res.data.results || {};
+            const title = results.title || 'Facebook Video';
+            const sdLink = results.sd_link || '';
+            const hdLink = results.hd_link || '';
 
-        // Always log status + raw payload so we can actually see what's wrong
-        console.log("[FB] API status:", apiRes.status);
-        console.log("[FB] API raw data:", JSON.stringify(data)?.slice(0, 1000));
+            if (!sdLink && !hdLink) {
+                return reply(`❌ No download links found for this video.
 
-        if (apiRes.status !== 200 || !data) {
-            return reply(
-                `❌ API එකෙන් valid response ආවේ නැහැ.\n\n` +
-                `*Status:* ${apiRes.status}\n` +
-                `*Body:* \`${JSON.stringify(data)?.slice(0, 200) || "empty"}\`\n\n` +
-                `💡 ටිකකින් නැවත try කරන්න.`
-            );
-        }
+💡 Try:
+• Make sure the video is public
+• Check if the URL is correct
+• Try a different video`);
+            }
 
-        if (
-            data.status === false ||
-            data.Status === false ||
-            data.success === false ||
-            (data.msg && /not found|invalid|error|fail|maintenance/i.test(String(data.msg))) ||
-            (data.message && /not found|invalid|error|fail|maintenance/i.test(String(data.message)))
-        ) {
-            const reason = data.msg || data.message || data.error || "Video හමු නොවීය";
-            return reply(`❌ Download fail වුණා.\n\n\`${reason}\`\n\n💡 Public video/reel link එකක් දීලා try කරන්න.`);
-        }
+            // Choose best quality (HD > SD)
+            const videoUrl = hdLink || sdLink;
+            const quality = hdLink ? 'HD' : 'SD';
 
-        const videoUrl = pickVideoUrl(data);
-        if (!videoUrl) {
-            console.error("[FB] Unexpected payload, could not find video URL:", JSON.stringify(data).slice(0, 1000));
-            return reply("❌ Video link එක හොයාගන්න බැරි වුණා.\n💡 වෙන link එකක් try කරන්න හෝ public video එකක් දෙන්න.");
-        }
+            // Download video
+            await conn.sendMessage(from, {
+                text: `📥 Downloading ${quality} video...\n📌 ${title.slice(0, 50)}${title.length > 50 ? '...' : ''}`,
+                edit: loading.key
+            }).catch(() => {});
 
-        const title = pickTitle(data, "Facebook Video");
-        const thumb = pickThumb(data);
-
-        console.log("[FB] Downloading video from:", videoUrl);
-
-        let mediaRes;
-        try {
-            mediaRes = await axios.get(videoUrl, {
-                responseType: "arraybuffer",
-                timeout: 300000, // increased 180s -> 300s for large/slow video downloads
-                maxContentLength: MAX_WA_BYTES + 5 * 1024 * 1024,
-                maxBodyLength: MAX_WA_BYTES + 5 * 1024 * 1024,
+            const videoRes = await axios({
+                method: 'get',
+                url: videoUrl,
+                responseType: 'arraybuffer',
                 headers: {
-                    "User-Agent":
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    Referer: "https://www.facebook.com/",
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Referer': 'https://www.facebook.com/'
                 },
-                validateStatus: () => true,
+                timeout: 60000
             });
-        } catch (dlErr) {
-            console.error("[FB] Video download threw an error:", dlErr.code, dlErr.message);
-            return reply(`❌ Video download කරන අතරතුර දෝෂයක්.\n\n\`${dlErr.code || dlErr.message}\`\n\n💡 ආයෙත් try කරන්න.`);
-        }
 
-        const contentType = String(mediaRes.headers?.["content-type"] || "").toLowerCase();
-        console.log("[FB] Media response status:", mediaRes.status, "content-type:", contentType);
+            const videoBuffer = Buffer.from(videoRes.data);
+            const fileSize = (videoBuffer.length / 1024 / 1024).toFixed(2);
 
-        if (
-            mediaRes.status !== 200 ||
-            contentType.includes("text/html") ||
-            contentType.includes("application/json")
-        ) {
-            return reply(`❌ Video file එක ලබාගන්න බැරි වුණා (link expired / blocked).\n\n*Status:* ${mediaRes.status}\n*Type:* ${contentType}\n\n💡 ආයෙත් try කරන්න.`);
-        }
-
-        const buffer = Buffer.from(mediaRes.data);
-        if (!buffer.length || buffer.length < 5000) {
-            return reply("❌ Video file එක empty / invalid.");
-        }
-
-        const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
-        if (buffer.length > MAX_WA_BYTES) {
-            return reply(`❌ File එක ගොඩක් ලොකුයි (*${sizeMB} MB*).\nWhatsApp limit එක ~60MB.\n💡 කෙටි video එකක් try කරන්න.`);
-        }
-
-        const caption = `
-╭───「 📘 *𝑭𝑩 𝑫𝑶𝑾𝑵𝑳𝑶𝑨𝑫* 」
-│
-│  📌 *𝑻𝒊𝒕𝒍𝒆*   ›  ${String(title).slice(0, 80)}
-│  📦 *𝑺𝒊𝒛𝒆*    ›  ${sizeMB} 𝑴𝒃
-│  🔗 *𝑺𝒐𝒖𝒓𝒄𝒆*  ›  𝑭𝒂𝒄𝒆𝒃𝒐𝒐𝒌
-│  ✅ *𝑺𝒕𝒂𝒕𝒖𝒔*  ›  𝑫𝒐𝒏𝒆
-│ 🫶 *𝑷𝒂𝒊𝒓 𝑵𝒐𝒘 : https://zeta-f5a11857789d.herokuapp.com/*
-╰────────────────`.trim();
-
-        try {
+            // Send video
             await conn.sendMessage(from, {
-                video: buffer,
-                mimetype: "video/mp4",
-                caption,
-                fileName: "facebook.mp4",
+                video: videoBuffer,
+                caption: `📱 Facebook Video Downloaded
+
+📌 ${title}
+📦 Size: ${fileSize} MB
+🎬 Quality: ${quality}
+📥 Downloaded successfully!
+
+⚡ Powered by ZETA MD`,
+                mimetype: 'video/mp4',
+                fileName: `facebook_video_${Date.now()}.mp4`
             }, { quoted: mek });
-        } catch (sendErr) {
-            console.error("[FB] Video send failed, falling back to document:", sendErr.message);
-            await conn.sendMessage(from, {
-                document: buffer,
-                mimetype: "video/mp4",
-                fileName: "facebook.mp4",
-                caption: caption + "\n\n📁 _Sent as document_",
-            }, { quoted: mek });
+
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+        } catch (error) {
+            console.error('❌ FB ERROR:', error);
+            
+            const errMsg = `❌ Download Failed
+
+${error.message}
+
+💡 Tips:
+• Make sure the URL is correct
+• Try a different video
+• The video might be private
+
+⚡ Powered by ZETA MD`;
+
+            try {
+                await conn.sendMessage(from, {
+                    text: errMsg,
+                    edit: loading?.key
+                });
+            } catch (_) {
+                await reply(errMsg);
+            }
         }
 
-    } catch (err) {
-        console.error("[FB] Unhandled Download Error:", err.stack || err.message);
-        reply(`❌ දෝෂයක් ඇතිවිය.\n\n\`${err.message}\`\n\n💡 ආයෙත් \`.fb <link>\` කරලා try කරන්න.`);
+    } catch (error) {
+        console.error('❌ FB ERROR:', error);
+        return reply(`❌ Error: ${error.message}`);
     }
 });
