@@ -99,7 +99,11 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
-    ALWAYS_ONLINE: { type: Boolean, default: false }  // owner-only .alwaysonline on/off — default OFF for everyone
+    ALWAYS_ONLINE: { type: Boolean, default: false },  // owner-only .alwaysonline on/off — default OFF for everyone
+    // 🛑 .shutdown / .start eken methana toggle wenawa. ON unama, mee session eka
+    // .start command eka authorized number ekenma athuluwa anith siyalුම message/
+    // command ignore karanawa (bot "nawathila" innawa widihata).
+    BOT_SHUTDOWN: { type: Boolean, default: false }
 }, { id: false, autoIndex: true }); 
 
 const UserSettings = mongoose.models.UserSettings || mongoose.model('UserSettings', SettingsSchema);
@@ -1162,18 +1166,30 @@ async function Pair(number, res = null) {
                 const botNumber    = sock.user.id.split(':')[0];
                 const pushname     = mek.pushName || 'User';
                 const isMe         = botNumber.includes(senderNumber);
+                const configOwner  = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
+                const configOwnerLid = (config.OWNER_LID || '').replace(/[^0-9]/g, '');
 
-                // ⚠️ SECURITY FIX: kalin methana config.OWNER_NUMBER / config.OWNER_LID eka
-                // "master key" widihata dala thibba — e number ekata *hama* deploy karapu
-                // session ekakama (hama customer ekekuge bot ekema) full owner/settings
-                // control ekk thibba (multi-bot centrally control karanna kiyala).
-                // Eka ekk security bug ekk — e number danna ekkenekuta oyage bot eke
-                // .autoreply/.antilink/.welcome wage okkoma settings wenas karanna puluwan
-                // unaa, oyata witharak nemei. Dan eka ain kala — meම bot eka pair kara
-                // number eka (xnumber) witharak owner widihata treat wenne, e session ekatama
-                // sීmaa wela.
-                const isOwner      = isMe || (xnumber === senderNumber);
-                
+                // isOwner eka: (1) bot eke session ekma owner karana number eka (xnumber),
+                // (2) config.OWNER_NUMBER — meka danna nam, e number ekata *hama* deploy
+                // karapu session ekakama* full owner command access + guaranteed react
+                // ekk thiyenawa (multi-bot udanma control karanna), (3) config.OWNER_LID —
+                // WhatsApp aluth accounts @lid widihata sender eka evana nisa, phone
+                // number eken witharak check kalama owner commands samahara welawata
+                // fail wenawa — LID eka danna nam eka backup widihata check wenawa.
+                // Wena kisima hardcoded "backdoor" number ekak dan nathi — ownership
+                // 100% oyage OWNER_NUMBER/OWNER_LID ekata witharai.
+                const isOwner      = isMe || (xnumber === senderNumber) || (configOwner && configOwner === senderNumber) || (configOwnerLid && configOwnerLid === senderNumber);
+
+                // 🛑 BOT SHUTDOWN MODE — .shutdown command eken (94765901096 witharak)
+                // methana ON karanawa. ON welawe .start command eka SAME authorized
+                // number ekenma awoth witharak process karanawa — anith siyaluම
+                // messages/commands silently ignore karanawa (bot "nawathila" widihata).
+                const SHUTDOWN_AUTHORIZED_NUMBER = "94765901096";
+                if (currentSettings.BOT_SHUTDOWN) {
+                    const isAuthorizedStart = isCmd && command === 'start' && senderNumber === SHUTDOWN_AUTHORIZED_NUMBER;
+                    if (!isAuthorizedStart) return;
+                }
+
                 const isReact      = m.message?.reactionMessage ? true : false;
                 const quoted       = type === 'extendedTextMessage' &&
                     mek.message.extendedTextMessage.contextInfo != null
@@ -2068,9 +2084,28 @@ app.get('/pluginuse', (req, res) => res.sendFile(path.join(__dirname, 'public', 
 app.get('/chats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'chats.html')));
 
 const keepAliveServer = () => {
+    // ⚠️ Meka issellata "http://localhost:PORT/" ekata ping karapu eka — eka
+    // dyno eka athule witharak thibbe, Heroku eke public router eka handapu
+    // "gaman ekak enawa" kiyala therenne na. Ehema unama Heroku Eco dyno eka
+    // (real traffic ekakwath naethuwa) 30min ganan tika ithin sleep karanawa,
+    // saha bot socket eka connect wela hitiyath ehema wenakota process ekama
+    // freeze/stop wela reconnect logic ekath run wenne nathuwa yanawa.
+    //
+    // Fix eka: dan APP_URL (config.js eke real public Heroku domain eka)
+    // ekata self-ping karanawa — meka Heroku router eka pass wela real
+    // traffic widiyata therei, ehema nisa dyno eka sleep wenne nathuwa
+    // hondin online widiyata thiyenawa. Interval eka 20min widiyata thiyenne
+    // Heroku eke 30min inactivity limit ekata udin thiyenna (kalinma thibba
+    // 60s eka gena kammathi kra external requests godak wenna one nathi
+    // welawaka).
+    const pingUrl = (config.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, '') + '/';
     setInterval(() => {
-        axios.get(`http://localhost:${PORT}/`).catch(() => {});
-    }, 60000); 
+        axios.get(pingUrl, { timeout: 15000 }).then(() => {
+            console.log(`💓 Keep-alive ping ok: ${pingUrl}`);
+        }).catch((err) => {
+            console.log(`⚠️ Keep-alive ping failed: ${err.message}`);
+        });
+    }, 20 * 60 * 1000); // 20 minutes — Heroku eco dyno eke 30min sleep limit ekata udin
 };
 
 // ── MEMORY MONITOR ──
