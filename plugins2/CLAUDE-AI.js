@@ -7,9 +7,12 @@ const axios = require('axios');
 const API_TOKEN = 'aWK0z4';
 const BASE_URL = 'https://whiteshadow-x-api.onrender.com/api/ai/claude-haiku';
 
+// පිළිතුර සමඟ යවන Photo URL එක
+const AI_IMAGE_URL = 'https://files.catbox.moe/rtv1a4.jpg';
+
 cmd({
     pattern: 'claude',
-    desc: 'Ask anything from Claude Haiku AI with real-time web search support',
+    desc: 'Ask anything from Claude Haiku AI with real-time web search support and photo response',
     category: 'ai',
     react: '🧠',
     filename: __filename
@@ -29,7 +32,7 @@ async (conn, mek, m, { from, reply, q, prefix, pushname }) => {
         const response = await axios.get(apiUrl, { timeout: 60000 });
         const resData = response.data;
 
-        // Parse response from API
+        // Parse response from API safely
         let answer = null;
 
         if (resData) {
@@ -52,18 +55,21 @@ async (conn, mek, m, { from, reply, q, prefix, pushname }) => {
         }
 
         // Stylish Caption Template
-        let messageText = `╭━━━〔 *CLAUDE HAIKU AI* 〕━━━╮\n`;
-        messageText += `┃ 👤 *Asked by:* ${pushname || 'User'}\n`;
-        messageText += `┃ 🔍 *Query:* ${q}\n`;
-        messageText += `╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n`;
-        messageText += `📝 *Answer:*\n\n${answer.trim()}\n\n`;
-        messageText += `> ⚡ *Powered by ZETA MD*`;
+        let messageCaption = `╭━━━〔 *CLAUDE HAIKU AI* 〕━━━╮\n`;
+        messageCaption += `┃ 👤 *Asked by:* ${pushname || 'User'}\n`;
+        messageCaption += `┃ 🔍 *Query:* ${q}\n`;
+        messageCaption += `╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n`;
+        messageCaption += `📝 *Answer:*\n\n${answer.trim()}\n\n`;
+        messageCaption += `> ⚡ *Powered by ZETA MD*`;
+
+        // Send Image with formatted answer caption
+        await conn.sendMessage(from, {
+            image: { url: AI_IMAGE_URL },
+            caption: messageCaption
+        }, { quoted: mek });
 
         // React with success
-        await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
-
-        // Send formatted reply
-        return await reply(messageText);
+        return await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
 
     } catch (error) {
         console.error('Claude AI Error:', error.message || error);
@@ -71,4 +77,3 @@ async (conn, mek, m, { from, reply, q, prefix, pushname }) => {
         return reply(`❌ *Claude AI සමඟ සම්බන්ධ වීමේදී දෝෂයක් සිදු විය:* ${error.message || 'API Error'}`);
     }
 });
-
