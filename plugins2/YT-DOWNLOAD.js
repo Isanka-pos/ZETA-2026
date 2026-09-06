@@ -3,8 +3,6 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
-const fs = require('fs');
-const path = require('path');
 
 // ============================================
 // ===== CONFIGURATION =====
@@ -49,10 +47,10 @@ Features:
 ⚡ Fast downloads
 
 Supported formats:
-• Video: MP4 with 240p
+• Video: MP4 240p
 • Audio: MP3 (coming soon)
 
-Powered by ZANTA-MD`);
+Powered by ZETA-MD`);
         }
 
         // ===== Parse arguments =====
@@ -130,15 +128,29 @@ ${videoData.direct_link}
 
 ⚠️ File is larger than 100MB (WhatsApp limit)
 💡 Open in browser to download
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
             }
 
-            // ===== Send file =====
-            if (type === 'mp4') {
-                // Send as video
-                await conn.sendMessage(from, {
-                    video: fileBuffer,
-                    caption: `✅ *Video Downloaded!*
+            // ===== Get thumbnail =====
+            let thumbnailBuffer = null;
+            if (videoData.thumbnail) {
+                try {
+                    const thumbRes = await axios({
+                        method: 'get',
+                        url: videoData.thumbnail,
+                        responseType: 'arraybuffer',
+                        timeout: 10000
+                    });
+                    thumbnailBuffer = Buffer.from(thumbRes.data);
+                } catch (e) {
+                    console.log('Thumbnail fetch failed:', e.message);
+                }
+            }
+
+            // ===== Send video =====
+            await conn.sendMessage(from, {
+                video: fileBuffer,
+                caption: `✅ *Video Downloaded!*
 
 📌 ${videoData.title || 'Video'}
 📦 Size: ${formatFileSize(fileSize)}
@@ -146,25 +158,9 @@ ${videoData.direct_link}
 🎥 Quality: ${videoData.quality || '240p'}
 👤 Uploader: ${videoData.uploader || 'Unknown'}
 
-⚡ Powered by ZANTA-MD`,
-                    thumbnail: await getThumbnail(videoData.thumbnail)
-                }, { quoted: mek });
-            } else {
-                // Send as audio (if supported)
-                await conn.sendMessage(from, {
-                    audio: fileBuffer,
-                    mimetype: 'audio/mpeg',
-                    fileName: `${videoData.title || 'audio'}.mp3`,
-                    caption: `✅ *Audio Downloaded!*
-
-📌 ${videoData.title || 'Audio'}
-📦 Size: ${formatFileSize(fileSize)}
-⏱️ Duration: ${videoData.duration || 'Unknown'}
-👤 Uploader: ${videoData.uploader || 'Unknown'}
-
-⚡ Powered by ZANTA-MD`
-                }, { quoted: mek });
-            }
+⚡ Powered by ZETA-MD`,
+                thumbnail: thumbnailBuffer
+            }, { quoted: mek });
 
             // ===== Delete loading message =====
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
@@ -179,7 +175,7 @@ ${videoData.direct_link}
 ${error.message}
 
 Please try again or use a different video.
-⚡ Powered by ZANTA-MD`);
+⚡ Powered by ZETA-MD`);
         }
 
     } catch (error) {
@@ -212,25 +208,9 @@ async function downloadFile(url) {
     }
 }
 
-async function getThumbnail(url) {
-    try {
-        if (!url) return null;
-        const res = await axios({
-            method: 'get',
-            url: url,
-            responseType: 'arraybuffer',
-            timeout: 10000
-        });
-        return Buffer.from(res.data);
-    } catch (error) {
-        console.log('Thumbnail fetch failed:', error.message);
-        return null;
-    }
-}
-
 function formatFileSize(bytes) {
     if (bytes === 0) return 'Unknown';
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
     return (bytes / Math.pow(1024, i)).toFixed(2) + ' ' + sizes[i];
-                      }
+}
