@@ -98,8 +98,7 @@ async function sendNewsletterMedia(sock, jid, media, type, caption = '', options
 
 cmd({
     pattern: 'csong',
-    alias: ['cs'],
-    desc: 'Send a song to a WhatsApp newsletter channel',
+    desc: '🎵 Send song to WhatsApp Newsletter Channel',
     category: 'music',
     react: '🎵',
     filename: __filename
@@ -109,10 +108,11 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         if (!args || args.length < 2) {
             return reply(
                 `╭─❀───────────❀─╮\n` +
-                `   🍃 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 𝑺𝒐𝒏𝒈 🍃\n` +
-                `╰─❀───────────❀─╮\n\n` +
-                ` 📌 𝑼𝒔𝒂𝒈𝒆   : .csong <channel_jid> <song name>\n` +
-                ` 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : .csong 120363409995383814@newsletter Shape of You`
+                `   🎵 𝑪𝑺𝑶𝑵𝑮 🎵\n` +
+                `╰─❀───────────❀─╯\n\n` +
+                `▸ 📌 *Usage* : .csong <channel> <song>\n` +
+                `▸ 📌 *Example* : .csong 120363409995383814@newsletter Shape of You\n\n` +
+                `╰─❀───────────❀─╯`
             );
         }
 
@@ -120,14 +120,31 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         const songQuery = args.slice(1).join(' ');
 
         if (!channelJid.endsWith('@newsletter')) {
-            return reply(`🌙 𝑰𝒏𝒗𝒂𝒍𝒊𝒅 𝒄𝒉𝒂𝒏𝒏𝒆𝒍 𝑱𝑰𝑫!\n\n 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : 120363409995383814@newsletter`);
+            return reply(
+                `╭─❀───────────❀─╮\n` +
+                `   ❌ 𝑰𝒏𝒗𝒂𝒍𝒊𝒅 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 ❌\n` +
+                `╰─❀───────────❀─╯\n\n` +
+                `▸ 📌 *Example* : 120363409995383814@newsletter`
+            );
         }
 
         if (!songQuery) {
-            return reply(`🌙 𝑷𝒍𝒆𝒂𝒔𝒆 𝒑𝒓𝒐𝒗𝒊𝒅𝒆 𝒂 𝒔𝒐𝒏𝒈 𝒏𝒂𝒎𝒆!\n\n 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : .csong 120363409995383814@newsletter Shape of You`);
+            return reply(
+                `╭─❀───────────❀─╮\n` +
+                `   ❌ 𝑵𝒐 𝑺𝒐𝒏𝒈 𝑵𝒂𝒎𝒆 ❌\n` +
+                `╰─❀───────────❀─╯\n\n` +
+                `▸ 📌 *Example* : .csong 120363409995383814@newsletter Shape of You`
+            );
         }
 
-        await reply(`🔍 𝑺𝒆𝒂𝒓𝒄𝒉𝒊𝒏𝒈 𝒇𝒐𝒓 *${songQuery}*... 🍃`);
+        await reply(
+            `╭─❀───────────❀─╮\n` +
+            `   🔍 𝑺𝒆𝒂𝒓𝒄𝒉𝒊𝒏𝒈 🔍\n` +
+            `╰─❀───────────❀─╯\n\n` +
+            `▸ 🎵 *Song* : ${songQuery}\n` +
+            `▸ 📢 *Channel* : ${channelJid}\n\n` +
+            `▸ ⏳ Please wait...`
+        );
 
         // Search using Wolvarex API
         let video = null;
@@ -163,7 +180,12 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         if (!video) {
             const searchResult = await yts(songQuery);
             if (!searchResult.videos.length) {
-                return reply(`🌙 𝑵𝒐 𝒓𝒆𝒔𝒖𝒍𝒕𝒔 𝒇𝒐𝒖𝒏𝒅!`);
+                return reply(
+                    `╭─❀───────────❀─╮\n` +
+                    `   ❌ 𝑵𝒐 𝑹𝒆𝒔𝒖𝒍𝒕𝒔 ❌\n` +
+                    `╰─❀───────────❀─╯\n\n` +
+                    `▸ No songs found for "${songQuery}"`
+                );
             }
             const v = searchResult.videos[0];
             video = {
@@ -214,10 +236,23 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         }
 
         if (!downloadUrl) {
-            return reply(`🌙 𝑫𝒐𝒘𝒏𝒍𝒐𝒂𝒅 𝒍𝒊𝒏𝒌 𝒏𝒐𝒕 𝒇𝒐𝒖𝒏𝒅!`);
+            return reply(
+                `╭─❀───────────❀─╮\n` +
+                `   ❌ 𝑫𝒐𝒘𝒏𝒍𝒐𝒂𝒅 𝑬𝒓𝒓𝒐𝒓 ❌\n` +
+                `╰─❀───────────❀─╯\n\n` +
+                `▸ Could not get download link!`
+            );
         }
 
-        await reply(`🌸 𝑭𝒐𝒖𝒏𝒅! 𝑪𝒐𝒏𝒗𝒆𝒓𝒕𝒊𝒏𝒈 & 𝒔𝒆𝒏𝒅𝒊𝒏𝒈 𝒕𝒐 𝒄𝒉𝒂𝒏𝒏𝒆𝒍... 🎵`);
+        await reply(
+            `╭─❀───────────❀─╮\n` +
+            `   🎵 𝑭𝒐𝒖𝒏𝒅! 🎵\n` +
+            `╰─❀───────────❀─╯\n\n` +
+            `▸ 🎵 *Title* : ${title}\n` +
+            `▸ ⏱️ *Duration* : ${duration}\n` +
+            `▸ 👤 *Artist* : ${author}\n\n` +
+            `▸ ⏳ Converting & Sending...`
+        );
 
         const unique = Date.now();
         const tempDir = path.join(__dirname, 'temp');
@@ -243,7 +278,7 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         // Generate TTS intro
         let hasIntro = false;
         try {
-            const introText = (cfg && cfg.CSONG_INTRO_TEXT) ? cfg.CSONG_INTRO_TEXT : "Powered by ANU MD WhatsApp Bot";
+            const introText = (cfg && cfg.CSONG_INTRO_TEXT) ? cfg.CSONG_INTRO_TEXT : "🌟 Powered by ZETA MD";
             const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(introText)}&tl=en&client=tw-ob`;
             const introResp = await axios.get(ttsUrl, {
                 responseType: 'arraybuffer',
@@ -292,20 +327,20 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         // Prepare message
         const defaultCsongMsg =
 `╭─❀───────────❀─╮
-   🍃 𝑵𝒐𝒘 𝑷𝒍𝒂𝒚𝒊𝒏𝒈 🍃
-╰─❀───────────❀─╮
+   🎵 𝑵𝒐𝒘 𝑷𝒍𝒂𝒚𝒊𝒏𝒈 🎵
+╰─❀───────────❀─╯
 
- 🌸 𝑻𝒊𝒕𝒍𝒆    : {title}
- 🫧 𝑫𝒖𝒓𝒂𝒕𝒊𝒐𝒏 : {duration}
- 🧊 𝑽𝒊𝒆𝒘𝒔    : {views}
- 🦋 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : {author}
- 🛰️ 𝑼𝒑𝒍𝒐𝒂𝒅𝒆𝒅 : {ago}
+▸ 🎵 *Title* : {title}
+▸ ⏱️ *Duration* : {duration}
+▸ 👁️ *Views* : {views}
+▸ 👤 *Artist* : {author}
+▸ 🕐 *Uploaded* : {ago}
 
- 🔗 {videoUrl}
+▸ 🔗 *Link* : {videoUrl}
 
-┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
-   🕊️ 𝑬𝒏𝒋𝒐𝒚 𝒚𝒐𝒖𝒓 𝒎𝒖𝒔𝒊𝒄
-┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈`;
+╰─❀───────────❀─╯
+   🕊️ 𝑬𝒏𝒋𝒐𝒚 𝒕𝒉𝒆 𝑴𝒖𝒔𝒊𝒄 🕊️
+╰─❀───────────❀─╯`;
 
         const csongTemplate = (cfg && cfg.CSONG_MSG) ? cfg.CSONG_MSG : defaultCsongMsg;
 
@@ -317,7 +352,7 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
             .replace(/{ago}/g, ago)
             .replace(/{videoUrl}/g, videoUrl);
 
-        // Send thumbnail
+        // Send thumbnail with caption
         await sendNewsletterMedia(
             conn,
             channelJid,
@@ -346,22 +381,28 @@ async (conn, mek, m, { from, reply, q, args, ownerNumber, readEnvSync }) => {
         await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
         reply(
             `╭─❀───────────❀─╮\n` +
-            `   🍃 𝑺𝒆𝒏𝒕! 🍃\n` +
-            `╰─❀───────────❀─╮\n\n` +
-            ` 🎶 ${title}\n` +
-            ` 📢 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : ${channelJid}\n\n` +
-            ` 🦋 𝑺𝒐𝒏𝒈 𝒔𝒆𝒏𝒕 𝒔𝒖𝒄𝒄𝒆𝒔𝒔𝒇𝒖𝒍𝒍𝒚! 🎉`
+            `   ✅ 𝑺𝒆𝒏𝒕 𝑺𝒖𝒄𝒄𝒆𝒔𝒔𝒇𝒖𝒍𝒍𝒚 ✅\n` +
+            `╰─❀───────────❀─╯\n\n` +
+            `▸ 🎵 *Song* : ${title}\n` +
+            `▸ 👤 *Artist* : ${author}\n` +
+            `▸ 📢 *Channel* : ${channelJid}\n\n` +
+            `╰─❀───────────❀─╯\n` +
+            `   🎉 Enjoy the Music! 🎉`
         );
 
     } catch (e) {
         console.error('[csong] Error:', e);
         await conn.sendMessage(from, { react: { text: '❌', key: mek.key } });
 
-        let errorMsg = `╭─❀───────────❀─╮\n   🍃 𝑬𝒓𝒓𝒐𝒓 🍃\n╰─❀───────────❀─╮\n\n`;
+        let errorMsg = 
+            `╭─❀───────────❀─╮\n` +
+            `   ❌ 𝑬𝒓𝒓𝒐𝒓 ❌\n` +
+            `╰─❀───────────❀─╯\n\n`;
+        
         if (e.code === 'ECONNABORTED' || e.message?.includes('timeout')) {
-            errorMsg += ` ⏱️ 𝑹𝒆𝒒𝒖𝒆𝒔𝒕 𝒕𝒊𝒎𝒆𝒐𝒖𝒕. 𝑻𝒓𝒚 𝒂𝒈𝒂𝒊𝒏!`;
+            errorMsg += `▸ ⏱️ *Request Timeout*\n▸ Please try again!`;
         } else {
-            errorMsg += ` ⚠️ ${e.message || 'Please try again later.'}`;
+            errorMsg += `▸ ⚠️ *${e.message || 'Unknown Error'}*\n▸ Please try again later!`;
         }
         reply(errorMsg);
     }
