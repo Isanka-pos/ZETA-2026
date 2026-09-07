@@ -1,18 +1,10 @@
-// plugins/bg.js
-
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
 const FormData = require('form-data');
+const { downloadContentFromMessage } = require('@whiskeysockets/baileys'); // Native Baileys downloader
 
-// ============================================
-// ===== CONFIGURATION =====
-// ============================================
 const API_URL = 'https://api.azbry.com/api/tools/removebg';
-
-// ============================================
-// ===== MAIN COMMAND: .bg =====
-// ============================================
 
 cmd({
     pattern: 'bg',
@@ -21,57 +13,42 @@ cmd({
     react: '🖼️',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, isReply, replyMessage }) => {
-
+async (conn, mek, m, { from, reply, args, q }) => {
     try {
         const prefix = config.PREFIX || '.';
 
-        // ============================================
-        // ===== CHECK IF REPLYING TO IMAGE =====
-        // ============================================
-        if (isReply && replyMessage) {
-            // Check if replied message has image
-            const hasImage = replyMessage.imageMessage || 
-                           replyMessage.documentMessage?.mimetype?.startsWith('image/') ||
-                           replyMessage.stickerMessage;
+        // Photo එකකට Reply කරලද නැත්නම් කෙලින්ම Photo එකක් එක්ක .bg දාලද කියලා චෙක් කිරීම
+        const isQuotedImage = m.quoted && m.quoted.type === 'imageMessage';
+        const isDirectImage = m.type === 'imageMessage';
 
-            if (!hasImage) {
-                return reply(`❌ Please reply to an image.
+        if (!isQuotedImage && !isDirectImage && !q) {
+            return reply(`❌ කරුණාකර Photo එකකට Reply කර .bg ලෙස යොදන්න.\n\nඋදාහරණ:\nPhoto එකකට Reply කර: ${prefix}bg\nනැතහොත් URL එකක්: ${prefix}bg <image_url>`);
+        }
 
-Usage:
-Reply to an image with: ${prefix}bg
+        let imageBuffer = null;
+        let imageUrl = q; // URL එකක් දුන්නොත් ඒක ගන්නවා
 
-Or use:
-${prefix}bg <image_url>`);
-            }
-
-            // Get image from replied message
-            let imageBuffer = null;
+        // 1. PHOTO එකක් නම් එය DOWNLOAD කර CATBOX එකට UPLOAD කිරීම
+        if (isQuotedImage || isDirectImage) {
+            const loadingMsg = await reply(`🔄 පින්තූරය ලබා ගනිමින් පවතී...\n⏳ කරුණාකර රැඳී සිටින්න...`);
 
             try {
-                // Download image from WhatsApp
-                const media = await conn.downloadMediaMessage(replyMessage);
-                if (!media) {
-                    return reply(`❌ Failed to download image. Please try again.`);
+                // පින්තූරය Download කිරීම (100% වැඩ කරන ක්‍රමය)
+                const mediaMsg = isQuotedImage ? m.quoted.msg : m.msg;
+                const stream = await downloadContentFromMessage(mediaMsg, 'image');
+                let buffer = Buffer.from([]);
+                for await (const chunk of stream) {
+                    buffer = Buffer.concat([buffer, chunk]);
                 }
+                imageBuffer = buffer;
 
-                imageBuffer = Buffer.from(media);
-            } catch (downloadError) {
-                console.error('Download error:', downloadError);
-                return reply(`❌ Failed to download image: ${downloadError.message}`);
-            }
-
-            const loading = await reply(`🔄 Removing background...\n⏳ Please wait...`);
-
-            try {
-                // Upload to catbox
+                // Catbox එකට Upload කිරීම
                 const uploadForm = new FormData();
-                uploadForm.append('file', imageBuffer, 'image.jpg');
-                
+                uploadForm.append('reqtype', 'fileupload');
+                uploadForm.append('fileToUpload', imageBuffer, 'image.jpg');
+
                 const uploadRes = await axios.post('https://catbox.moe/user/api.php', uploadForm, {
-                    headers: {
-                        ...uploadForm.getHeaders()
-                    },
+                    headers: uploadForm.getHeaders(),
                     timeout: 30000
                 });
 
@@ -79,9 +56,20 @@ ${prefix}bg <image_url>`);
                     throw new Error('Failed to upload image');
                 }
 
-                const imageUrl = uploadRes.data.trim();
+                imageUrl = uploadRes.data.trim();
+                await conn.sendMessage(from, { delete: loadingMsg.key }).catch(() => {});
 
-                // Process with background removal
+            } catch (e) {
+                await conn.sendMessage(from, { delete: loadingMsg.key }).catch(() => {});
+                return reply(`❌ පින්තූරය ලබා ගැනීමේදී දෝෂයක් ඇති විය: ${e.message}`);
+            }
+        }
+
+        // 2. BACKGROUND එක REMOVE කිරීම
+        if (imageUrl && imageUrl.match(/^https?:\/\/.+/i)) {
+            const processMsg = await reply(`🎨 Background එක Remove කරමින් පවතී...\n⏳ සුළු මොහොතක් රැඳී සිටින්න...`);
+
+            try {
                 const bgRes = await axios.get(`${API_URL}?url=${encodeURIComponent(imageUrl)}`, {
                     headers: {
                         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -93,108 +81,24 @@ ${prefix}bg <image_url>`);
 
                 const bgBuffer = Buffer.from(bgRes.data);
 
-                // Send the result
+                // හැදුව Photo එක යැවීම
                 await conn.sendMessage(from, {
                     image: bgBuffer,
-                    caption: `✅ Background Removed!
-
-🖼️ Image processed successfully
-📤 Format: PNG (transparent background)
-
-💡 Background removed!
-⚡ Powered by ZETA MD`
+                    caption: `✅ Background Removed!\n\n⚡ Powered by ZETA MD`
                 }, { quoted: mek });
 
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                await conn.sendMessage(from, { delete: processMsg.key }).catch(() => {});
 
             } catch (error) {
                 console.error('❌ BG ERROR:', error);
-                await reply(`❌ Background removal failed
-
-\`${error.message}\`
-
-💡 Tips:
-• Try sending the image directly
-• Make sure the image is valid
-• The API may be temporarily busy
-
-⚡ Powered by ZETA MD`);
+                await conn.sendMessage(from, { delete: processMsg.key }).catch(() => {});
+                await reply(`❌ Background ඉවත් කිරීම අසාර්ථක විය.\n(API දෝෂයක් හෝ පින්තූරය සහාය නොදක්වයි)`);
             }
-            return;
         }
-
-        // ============================================
-        // ===== IF DIRECT URL PROVIDED =====
-        // ============================================
-        const query = args.join(' ').trim();
-        if (query && query.match(/^https?:\/\/.+/i)) {
-            const loading = await reply(`🔄 Removing background...\n⏳ Please wait...`);
-
-            try {
-                const bgRes = await axios.get(`${API_URL}?url=${encodeURIComponent(query)}`, {
-                    headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                        'Accept': 'image/*'
-                    },
-                    responseType: 'arraybuffer',
-                    timeout: 60000
-                });
-
-                const bgBuffer = Buffer.from(bgRes.data);
-
-                await conn.sendMessage(from, {
-                    image: bgBuffer,
-                    caption: `✅ Background Removed!
-
-🖼️ Image processed successfully
-📤 Format: PNG (transparent background)
-
-💡 Background removed!
-⚡ Powered by ZETA MD`
-                }, { quoted: mek });
-
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-            } catch (error) {
-                console.error('❌ BG ERROR:', error);
-                await reply(`❌ Background removal failed
-
-\`${error.message}\`
-
-💡 Tips:
-• Make sure the URL is a valid image
-• Try a different image URL
-• The API may be temporarily busy
-
-⚡ Powered by ZETA MD`);
-            }
-            return;
-        }
-
-        // ============================================
-        // ===== NO ARGS =====
-        // ============================================
-        return reply(`🖼️ BACKGROUND REMOVER
-
-Usage (Reply):
-1️⃣ Send an image to the chat
-2️⃣ Reply to that image with: ${prefix}bg
-
-Or use URL:
-${prefix}bg <image_url>
-
-Examples:
-${prefix}bg https://files.catbox.moe/rtv1a4.jpg
-
-Features:
-🔄 Remove image background
-🎨 Transparent PNG output
-📱 Easy to use
-
-Powered by ZETA MD`);
 
     } catch (error) {
-        console.error('❌ BG ERROR:', error);
+        console.error('❌ MAIN BG ERROR:', error);
         return reply(`❌ Error: ${error.message}`);
     }
 });
+
