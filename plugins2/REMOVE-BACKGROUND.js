@@ -177,9 +177,7 @@ async (conn, mek, m, { from, reply, args }) => {
         // ============================================
         return reply(`🖼️ BACKGROUND REMOVER
 
-Usage (Reply):
-1️⃣ Send an image to the chat
-2️⃣ Reply to that image with: ${prefix}bg
+Usage:
 
 Or use URL:
 ${prefix}bg <image_url>
