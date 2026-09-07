@@ -1,10 +1,46 @@
+// plugins/bg.js
+
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
 const FormData = require('form-data');
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys'); // Native Baileys downloader
+const { downloadMediaMessage } = require('@whiskeysockets/baileys');
 
+// ============================================
+// ===== CONFIGURATION =====
+// ============================================
 const API_URL = 'https://api.azbry.com/api/tools/removebg';
+
+// ============================================
+// ===== BUTTON HELPER =====
+// ============================================
+// imageBuffer denne nam header ekata image ekak danawa (result eka pennanna).
+// Nathnam text-only interactive message ekak yanawa.
+async function sendButtonMsg(conn, from, mek, { text, footer, buttons, imageBuffer }) {
+    const msg = {
+        body: { text },
+        footer: { text: footer || 'ZETA MD' },
+        nativeFlowMessage: { buttons }
+    };
+
+    if (imageBuffer) {
+        msg.header = {
+            hasMediaAttachment: true,
+            imageMessage: (await conn.prepareMessageMedia(
+                { image: imageBuffer },
+                { upload: conn.waUploadToServer }
+            )).imageMessage
+        };
+    }
+
+    await conn.relayMessage(from, {
+        viewOnceMessage: { message: { interactiveMessage: msg } }
+    }, { quoted: mek });
+}
+
+// ============================================
+// ===== MAIN COMMAND: .bg =====
+// ============================================
 
 cmd({
     pattern: 'bg',
@@ -13,42 +49,60 @@ cmd({
     react: '🖼️',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, q }) => {
+async (conn, mek, m, { from, reply, args }) => {
+
     try {
         const prefix = config.PREFIX || '.';
 
-        // Photo එකකට Reply කරලද නැත්නම් කෙලින්ම Photo එකක් එක්ක .bg දාලද කියලා චෙක් කිරීම
-        const isQuotedImage = m.quoted && m.quoted.type === 'imageMessage';
-        const isDirectImage = m.type === 'imageMessage';
+        // Quick reply buttons — siyalu message wala use karana common set eka
+        const retryButtons = [
+            { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '🔄 Try Again', id: `${prefix}bg` }) },
+            { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '📋 Menu', id: `${prefix}menu` }) }
+        ];
 
-        if (!isQuotedImage && !isDirectImage && !q) {
-            return reply(`❌ කරුණාකර Photo එකකට Reply කර .bg ලෙස යොදන්න.\n\nඋදාහරණ:\nPhoto එකකට Reply කර: ${prefix}bg\nනැතහොත් URL එකක්: ${prefix}bg <image_url>`);
-        }
+        // ============================================
+        // ===== GET QUOTED MESSAGE (m.quoted eken) =====
+        // ============================================
+        const quoted = (m.quoted && Object.keys(m.quoted).length > 0) ? m.quoted : null;
 
-        let imageBuffer = null;
-        let imageUrl = q; // URL එකක් දුන්නොත් ඒක ගන්නවා
+        const hasImage = !!(quoted && (
+            quoted.imageMessage ||
+            (quoted.documentMessage && quoted.documentMessage.mimetype?.startsWith('image/')) ||
+            quoted.stickerMessage
+        ));
 
-        // 1. PHOTO එකක් නම් එය DOWNLOAD කර CATBOX එකට UPLOAD කිරීම
-        if (isQuotedImage || isDirectImage) {
-            const loadingMsg = await reply(`🔄 පින්තූරය ලබා ගනිමින් පවතී...\n⏳ කරුණාකර රැඳී සිටින්න...`);
+        // ============================================
+        // ===== CHECK IF REPLYING TO IMAGE =====
+        // ============================================
+        if (hasImage) {
+
+            let imageBuffer = null;
 
             try {
-                // පින්තූරය Download කිරීම (100% වැඩ කරන ක්‍රමය)
-                const mediaMsg = isQuotedImage ? m.quoted.msg : m.msg;
-                const stream = await downloadContentFromMessage(mediaMsg, 'image');
-                let buffer = Buffer.from([]);
-                for await (const chunk of stream) {
-                    buffer = Buffer.concat([buffer, chunk]);
+                const media = await downloadMediaMessage(quoted, 'buffer', {});
+                if (!media) {
+                    return sendButtonMsg(conn, from, mek, {
+                        text: '❌ Failed to download image. Please try again.',
+                        buttons: retryButtons
+                    });
                 }
-                imageBuffer = buffer;
+                imageBuffer = Buffer.from(media);
+            } catch (downloadError) {
+                console.error('Download error:', downloadError);
+                return sendButtonMsg(conn, from, mek, {
+                    text: `❌ Failed to download image: ${downloadError.message}`,
+                    buttons: retryButtons
+                });
+            }
 
-                // Catbox එකට Upload කිරීම
+            const loading = await reply(`🔄 Removing background...\n⏳ Please wait...`);
+
+            try {
                 const uploadForm = new FormData();
-                uploadForm.append('reqtype', 'fileupload');
-                uploadForm.append('fileToUpload', imageBuffer, 'image.jpg');
+                uploadForm.append('file', imageBuffer, 'image.jpg');
 
                 const uploadRes = await axios.post('https://catbox.moe/user/api.php', uploadForm, {
-                    headers: uploadForm.getHeaders(),
+                    headers: { ...uploadForm.getHeaders() },
                     timeout: 30000
                 });
 
@@ -56,20 +110,8 @@ async (conn, mek, m, { from, reply, args, q }) => {
                     throw new Error('Failed to upload image');
                 }
 
-                imageUrl = uploadRes.data.trim();
-                await conn.sendMessage(from, { delete: loadingMsg.key }).catch(() => {});
+                const imageUrl = uploadRes.data.trim();
 
-            } catch (e) {
-                await conn.sendMessage(from, { delete: loadingMsg.key }).catch(() => {});
-                return reply(`❌ පින්තූරය ලබා ගැනීමේදී දෝෂයක් ඇති විය: ${e.message}`);
-            }
-        }
-
-        // 2. BACKGROUND එක REMOVE කිරීම
-        if (imageUrl && imageUrl.match(/^https?:\/\/.+/i)) {
-            const processMsg = await reply(`🎨 Background එක Remove කරමින් පවතී...\n⏳ සුළු මොහොතක් රැඳී සිටින්න...`);
-
-            try {
                 const bgRes = await axios.get(`${API_URL}?url=${encodeURIComponent(imageUrl)}`, {
                     headers: {
                         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -81,24 +123,83 @@ async (conn, mek, m, { from, reply, args, q }) => {
 
                 const bgBuffer = Buffer.from(bgRes.data);
 
-                // හැදුව Photo එක යැවීම
-                await conn.sendMessage(from, {
-                    image: bgBuffer,
-                    caption: `✅ Background Removed!\n\n⚡ Powered by ZETA MD`
-                }, { quoted: mek });
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-                await conn.sendMessage(from, { delete: processMsg.key }).catch(() => {});
+                // ✅ Result eka + buttons (header eke image eka pennanawa)
+                await sendButtonMsg(conn, from, mek, {
+                    text: '✅ *Background Removed!*\n\n🖼️ Image processed successfully\n📤 Format: PNG (transparent background)',
+                    footer: 'Powered by ZETA MD',
+                    imageBuffer: bgBuffer,
+                    buttons: [
+                        { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '🖼️ Remove Another', id: `${prefix}bg` }) },
+                        { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '📋 Menu', id: `${prefix}menu` }) }
+                    ]
+                });
 
             } catch (error) {
                 console.error('❌ BG ERROR:', error);
-                await conn.sendMessage(from, { delete: processMsg.key }).catch(() => {});
-                await reply(`❌ Background ඉවත් කිරීම අසාර්ථක විය.\n(API දෝෂයක් හෝ පින්තූරය සහාය නොදක්වයි)`);
+                await sendButtonMsg(conn, from, mek, {
+                    text: `❌ Background removal failed\n\n\`${error.message}\`\n\n💡 Tips:\n• Try sending the image directly\n• Make sure the image is valid\n• The API may be temporarily busy`,
+                    buttons: retryButtons
+                });
             }
+            return;
         }
 
+        // ============================================
+        // ===== IF DIRECT URL PROVIDED =====
+        // ============================================
+        const query = args.join(' ').trim();
+        if (query && query.match(/^https?:\/\/.+/i)) {
+            const loading = await reply(`🔄 Removing background...\n⏳ Please wait...`);
+
+            try {
+                const bgRes = await axios.get(`${API_URL}?url=${encodeURIComponent(query)}`, {
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                        'Accept': 'image/*'
+                    },
+                    responseType: 'arraybuffer',
+                    timeout: 60000
+                });
+
+                const bgBuffer = Buffer.from(bgRes.data);
+
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+                await sendButtonMsg(conn, from, mek, {
+                    text: '✅ *Background Removed!*\n\n🖼️ Image processed successfully\n📤 Format: PNG (transparent background)',
+                    footer: 'Powered by ZETA MD',
+                    imageBuffer: bgBuffer,
+                    buttons: [
+                        { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '🖼️ Remove Another', id: `${prefix}bg` }) },
+                        { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '📋 Menu', id: `${prefix}menu` }) }
+                    ]
+                });
+
+            } catch (error) {
+                console.error('❌ BG ERROR:', error);
+                await sendButtonMsg(conn, from, mek, {
+                    text: `❌ Background removal failed\n\n\`${error.message}\`\n\n💡 Tips:\n• Make sure the URL is a valid image\n• Try a different image URL\n• The API may be temporarily busy`,
+                    buttons: retryButtons
+                });
+            }
+            return;
+        }
+
+        // ============================================
+        // ===== NO ARGS — USAGE (with buttons) =====
+        // ============================================
+        return sendButtonMsg(conn, from, mek, {
+            text: `🖼️ *BACKGROUND REMOVER*\n\n*Usage (Reply):*\n1️⃣ Send an image to the chat\n2️⃣ Reply to that image with: ${prefix}bg\n\n*Or use URL:*\n${prefix}bg <image_url>\n\n*Example:*\n${prefix}bg https://files.catbox.moe/rtv1a4.jpg`,
+            footer: 'Powered by ZETA MD',
+            buttons: [
+                { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: '📋 Menu', id: `${prefix}menu` }) }
+            ]
+        });
+
     } catch (error) {
-        console.error('❌ MAIN BG ERROR:', error);
+        console.error('❌ BG ERROR:', error);
         return reply(`❌ Error: ${error.message}`);
     }
 });
-
