@@ -49,7 +49,7 @@ module.exports = {
     // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
     // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
     // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
-    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-mod-9b8e39455dab.herokuapp.com/mypanel.html",
+    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com/mypanel.html",
 
     // /dashboard access karanna one password eka.
     ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000",
@@ -59,5 +59,5 @@ module.exports = {
     // Heroku router eka handapu "real" traffic widiyata evanna use wenne — eka wenama
     // eco dyno eka 30min traffic naethi welawaka sleep wenawa nawathinne me nisai.
     // Nathnam Heroku Config Vars walata APP_URL widiyata danna.
-    APP_URL: process.env.APP_URL || "https://zeta-mod-9b8e39455dab.herokuapp.com"
+    APP_URL: process.env.APP_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com"
 };
