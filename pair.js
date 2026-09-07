@@ -77,7 +77,7 @@ const Session = mongoose.model('Session', SessionSchema);
 const SettingsSchema = new mongoose.Schema({
     jid: { type: String, unique: true, required: true }, 
     PREFIX: { type: String, default: config.PREFIX || '.' },
-    BOT_NAME: { type: String, default: config.BOT_NAME || 'DCT-MD-MINI-V6' },
+    BOT_NAME: { type: String, default: config.BOT_NAME || 'ZETA-MD-MINI-V6' },
     AUTO_REACT: { type: Boolean, default: config.AUTO_REACT || false },
     WORK_MODE: { type: String, default: 'public' }, 
     AUTO_READ_STATUS: { type: Boolean, default: config.AUTO_READ_STATUS || false },
