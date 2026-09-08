@@ -30,7 +30,7 @@ async (conn, mek, m, { from, reply, args, sender, isGroup }) => {
 
         // ===== Help Command =====
         if (!query || query === 'help' || query === 'h' || query === '?') {
-            return reply(`*╭─┉❰ 📱 𝐀𝐏𝐊 𝐃𝐎𝐖𝐍𝐋𝐎𝐀𝐃𝐄𝐑 📱 ❱┉─┉──•*
+            return reply(`*╭─┉❰ 📱 𝐙𝐄𝐓𝐀 𝐀𝐏𝐊 𝐃𝐎𝐖𝐍𝐋𝐎𝐀𝐃𝐄𝐑 📱 ❱┉─┉──•*
 *│*
 *│* 🔍 *Usage ›* \`${prefix}apk2 <app name>\`
 *│* 📌 *Example ›* \`${prefix}apk2 subway surfers\`
