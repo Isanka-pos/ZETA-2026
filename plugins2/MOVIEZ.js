@@ -74,7 +74,7 @@ function parseDownloadLinks(raw) {
 
 cmd({
     pattern: "moviez",
-    alias: ["", ""],
+    alias: ["", "testtt"],
     desc: "Search & Download Movies from CineSubz (SasaDevApi)",
     category: "search",
     react: "🎬",
