@@ -73,6 +73,46 @@ const SessionSchema = new mongoose.Schema({
 });
 const Session = mongoose.model('Session', SessionSchema);
 
+// ── AUTO-CLEANUP: CORRUPTED (BAD MAC) SESSIONS ──
+// Methana danna number(s) walata kalin "Bad MAC Error" session corruption ekak
+// una nisa, meya (pair.js) aluත් deploy karaddi e number(s) ge Session (auth/
+// key) data witharak Mongo eken auto-delete karala, aye clean widihata pair
+// karaganna one widihata hadanawa. UserSettings / Newsletter / UserAuth
+// (password) wenas wenne na — settings okkoma e widihatama thiyenawa.
+// AutoCleanupLog eke record ekak una gමන් aye run wenne na — e nisa hama
+// redeploy/dyno restart ekakma aye aye number eka clear karanne na (session
+// eka aye pair kala dawasata passe e number ekම mehema methanata thiyenna
+// puluwan, aye clean wenne na).
+const AUTO_CLEAN_NUMBERS = ['94765901096']; // Bad MAC dunna number(s) methanata danna (danna ekak nathnam [] karanna)
+
+const AutoCleanupLogSchema = new mongoose.Schema({
+    number: { type: String, unique: true, required: true },
+    cleanedAt: { type: Date, default: Date.now }
+});
+const AutoCleanupLog = mongoose.models.AutoCleanupLog || mongoose.model('AutoCleanupLog', AutoCleanupLogSchema);
+
+async function autoCleanBadMacSessions() {
+    for (const rawNumber of AUTO_CLEAN_NUMBERS) {
+        const number = String(rawNumber).replace(/[^0-9]/g, '');
+        if (!number) continue;
+        try {
+            const already = await AutoCleanupLog.findOne({ number });
+            if (already) continue; // meka kalinma clean karala ivarai, aye karanna epa
+
+            const sessionId = `dina_${number}`;
+            const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
+
+            await Session.deleteMany({ sessionId });
+            await fs.remove(sessionPath).catch(() => {});
+            await AutoCleanupLog.create({ number });
+
+            console.log(`🧹 Auto-cleaned corrupted (Bad MAC) session for ${number} — WhatsApp eken aye pair karaganna one.`);
+        } catch (e) {
+            console.error(`❌ Auto-cleanup failed for ${number}:`, e.message);
+        }
+    }
+}
+
 // ── USER SETTINGS DATABASE SCHEMA ──
 const SettingsSchema = new mongoose.Schema({
     jid: { type: String, unique: true, required: true }, 
@@ -440,12 +480,7 @@ async function loadUserConfigFromMongo(jid) {
 
 fs.readdirSync("./plugins/").forEach((plugin) => {
     if (path.extname(plugin).toLowerCase() == ".js") {
-        try {
-            require("./plugins/" + plugin);
-        } catch (e) {
-            console.log(`❌ Failed to load plugin: ${plugin}`);
-            console.log(e);
-        }
+        require("./plugins/" + plugin);
     }
 });
 console.log('𝐀ʟʟ 𝐏ʟ𝐔𝐆𝐈𝐍𝐒 𝐈𝐍𝐒𝐓𝐀ʟʟ𝐄𝐃 ⚡');
@@ -457,12 +492,7 @@ console.log('𝐀ʟʟ 𝐏ʟ𝐔𝐆𝐈𝐍𝐒 𝐈𝐍𝐒𝐓𝐀ʟʟ𝐄�
 fs.ensureDirSync("./plugins2/");
 fs.readdirSync("./plugins2/").forEach((plugin) => {
     if (path.extname(plugin).toLowerCase() == ".js") {
-        try {
-            require("./plugins2/" + plugin);
-        } catch (e) {
-            console.log(`❌ Failed to load plugin2: ${plugin}`);
-            console.log(e);
-        }
+        require("./plugins2/" + plugin);
     }
 });
 console.log('𝐀ʟʟ 𝐏ʟ𝐔𝐆𝐈𝐍𝐒𝟐 𝐈𝐍𝐒𝐓𝐀ʟʟ𝐄𝐃 ⚡');
@@ -479,35 +509,11 @@ for (const cmd of events.commands) {
     }
 }
 
-// 🚀 SPEED: "on: body/text/image/sticker" widiyata register wela thiyena
-// plugins (SETTING.js, ACD-REPLY.js wage ewa) hoyaganna, kalin hama message
-// ekakatama events.commands ARRAY EKAMA (pattern-based commands okkoma
-// ekka, 100+ ) loop karala thibba. Eka lokui delay ekak nemei (JS eke
-// microseconds), eth hema message ekakatama redundant scan ekak. Dan eka
-// ekvarak witharak startup ekedi pre-filter karala 4 kuda arrays 4kata
-// dala thiyenawa — message handler eke real loop ekak thiyenne me pre-
-// filtered lists 4 witharak iterate karanna, sampurna list eka nemei.
-const onBodyCommands    = events.commands.filter(c => c.on === 'body');
-const onTextCommands    = events.commands.filter(c => c.on === 'text');
-const onImageCommands   = events.commands.filter(c => c.on === 'image' || c.on === 'photo');
-const onStickerCommands = events.commands.filter(c => c.on === 'sticker');
-
 app.use(express.static(path.join(__dirname, 'public')));
 
 const activeSockets = {};
 const keepAliveTimers = {};
 const reconnectTimers = {};
-// sessionId -> timeout. Started every time a session connects; only fires
-// (and only THEN resets reconnectAttempts back to 0) once the connection
-// has stayed up for STABLE_CONNECTION_MS. This closes a loophole where a
-// rapidly flapping connection (connect -> disconnect within a couple of
-// seconds, over and over — e.g. two dynos fighting over the same session)
-// reset the attempt counter on every single brief "open", so the
-// MAX_RECONNECT_ATTEMPTS cap never actually kicked in and the bot kept
-// reconnecting forever while burning CPU (which is what shows up to users
-// as "the bot got slow").
-const stabilityTimers = {};
-const STABLE_CONNECTION_MS = 60 * 1000; // must stay connected 60s to count as "recovered"
 // sessionId -> timeout. Pair code eka generate una tikkin start wenawa — 3 min
 // athule number eka WhatsApp eken pair unema na nam (registered != true), session
 // eka sampurnayenma clear karala aluත් pair code ekak ganna puluwan widiyata hadanawa.
@@ -544,16 +550,6 @@ const reconnectAttempts = {};
 const MAX_RECONNECT_DELAY = 60000; // cap at 60s
 const MAX_STARTUP_CONCURRENCY = 5; // how many sessions to restore in parallel on boot (needs ~4GB+ RAM for 50 sessions)
 
-// ⚠️ By request: no more infinite reconnect loops. Every session still gets
-// its normal connection on every fresh deploy/restart (restoreAllSessions
-// -> Pair(number) for ALL saved sessions, unconditionally). But if a
-// session drops afterwards (conflict, network blip, etc.) while the app
-// keeps running, it now gets exactly ONE retry — not an endless every-8s
-// (or exponential-backoff) loop forever. If that one retry also fails, we
-// stop and leave it be until the next full app restart, instead of
-// hammering it forever in the logs.
-const MAX_RECONNECT_ATTEMPTS = 1;
-
 // permanent=true kiyanne "meka forever delete karanawa" kiyana eka — e nisa pending
 // save ekak thibbath eka run karanne na (nathnam delete karapu piyasata passe eka
 // Mongo ekata mail-back wela session eka "zombie" widihata aye pennanawa, aka
@@ -567,10 +563,6 @@ function cleanupSession(sessionId, sessionPath = null, permanent = false) {
     if (reconnectTimers[sessionId]) {
         clearTimeout(reconnectTimers[sessionId]);
         delete reconnectTimers[sessionId];
-    }
-    if (stabilityTimers[sessionId]) {
-        clearTimeout(stabilityTimers[sessionId]);
-        delete stabilityTimers[sessionId];
     }
     if (pairExpiryTimers[sessionId]) {
         clearTimeout(pairExpiryTimers[sessionId]);
@@ -745,6 +737,29 @@ async function Pair(number, res = null) {
         await fs.ensureDir(sessionPath);
 
         const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
+
+        // 🛠️ FIX (Bad MAC Error / session desync):
+        // Baileys writes session / sender-key / pre-key files straight to
+        // sessionPath on almost EVERY incoming or outgoing message (not just
+        // when creds.json changes). Before this fix we only backed those
+        // files up to MongoDB inside the 'creds.update' handler and once on
+        // connection 'open' — so most key updates never reached Mongo.
+        // Heroku wipes the local disk on every dyno restart / redeploy, so
+        // restoreSession() would bring back an outdated session snapshot.
+        // The phone's WhatsApp had already moved its ratchet/counter forward,
+        // so decrypting new messages against the stale restored session
+        // fails with "Bad MAC Error" until Baileys force-resets the session
+        // (the "Closing open session in favor of incoming prekey bundle"
+        // line you see in the logs) — during that storm the bot drops
+        // messages and looks like it "stopped working".
+        // Now every keys.set() also queues a debounced Mongo backup, so the
+        // Mongo copy never drifts far from what's on disk.
+        const originalKeysSet = state.keys.set.bind(state.keys);
+        state.keys.set = async (data) => {
+            await originalKeysSet(data);
+            debouncedSaveSession(sessionId, sessionPath);
+        };
+
         const { version } = await fetchLatestBaileysVersion();
         const logger = pino({ level: 'silent' });
 
@@ -767,14 +782,6 @@ async function Pair(number, res = null) {
         });
 
         activeSockets[sessionId] = sock;
-
-        // 🚀 SPEED: bot ekage own JID eka (botNumber2) message ekakin ekakma
-        // recompute karanna one na — session eka ekkama fixed widiyata thiyenne.
-        // Kalin methana hama message ekakatama "await jidNormalizedUser(...)"
-        // call karala thibba — waradi na, ethkota lokui delay ekak na, eth
-        // hamadaama redundant CPU/microtask ekak witharai. Dan session ekakට
-        // ekvarak witharak calculate karala cache karagena thiyenawa.
-        let cachedBotNumber2 = null;
 
         // Call the newly added newsletter function right after connection registration setup
         await setupNewsletterHandlers(sock, xnumber);
@@ -920,27 +927,18 @@ async function Pair(number, res = null) {
                 console.log(`Disconnected: ${sessionId} | Code: ${statusCode}`);
                 
                 cleanupSession(sessionId, sessionPath);
-                if (stabilityTimers[sessionId]) { clearTimeout(stabilityTimers[sessionId]); delete stabilityTimers[sessionId]; }
                 
                 if (!isLoggedOut) {
-                    // Single retry only — no endless reconnect loop. Every
-                    // session already gets a fresh connection on every app
-                    // restart/deploy regardless (restoreAllSessions runs for
-                    // ALL saved sessions unconditionally). This block only
-                    // covers a drop WHILE the app is already running, and it
-                    // now retries at most MAX_RECONNECT_ATTEMPTS time(s).
+                    // Exponential backoff with a cap, instead of a fixed 8s retry.
+                    // A fixed short retry means if a session keeps failing
+                    // (e.g. banned / conflict / network issue) it retries every
+                    // 8s forever, which is what was spiking memory/CPU and
+                    // getting the whole process OOM-killed by Railway.
                     const attempt = (reconnectAttempts[sessionId] || 0) + 1;
                     reconnectAttempts[sessionId] = attempt;
-
-                    if (attempt > MAX_RECONNECT_ATTEMPTS) {
-                        console.log(`⛔ ${sessionId}: gave up after ${MAX_RECONNECT_ATTEMPTS} reconnect attempt(s) — no more retries until the next full app restart/deploy.`);
-                        delete reconnectAttempts[sessionId];
-                        if (reconnectTimers[sessionId]) { clearTimeout(reconnectTimers[sessionId]); delete reconnectTimers[sessionId]; }
-                        return;
-                    }
-
                     const delay = Math.min(8000 * Math.pow(2, attempt - 1), MAX_RECONNECT_DELAY);
-                    console.log(`Reconnecting: ${sessionId} (attempt ${attempt}/${MAX_RECONNECT_ATTEMPTS}, in ${delay}ms)`);
+
+                    console.log(`Reconnecting: ${sessionId} (attempt ${attempt}, in ${delay}ms)`);
                     if (reconnectTimers[sessionId]) clearTimeout(reconnectTimers[sessionId]);
                     reconnectTimers[sessionId] = setTimeout(() => Pair(number), delay);
                 } else {
@@ -951,18 +949,7 @@ async function Pair(number, res = null) {
                 }
             } else if (connection === 'open') {
                 console.log('✅ 𝐂onnected:', sessionId);
-                // Don't reset the reconnect-attempt counter immediately — only
-                // once this connection has proven it can actually stay up for
-                // STABLE_CONNECTION_MS. Otherwise a connection that flaps
-                // (open, then closes again a couple seconds later — e.g. a
-                // conflict with another dyno/process on the same session)
-                // would reset the counter on every single flap and the
-                // MAX_RECONNECT_ATTEMPTS cap would never actually engage.
-                if (stabilityTimers[sessionId]) clearTimeout(stabilityTimers[sessionId]);
-                stabilityTimers[sessionId] = setTimeout(() => {
-                    delete reconnectAttempts[sessionId];
-                    delete stabilityTimers[sessionId];
-                }, STABLE_CONNECTION_MS);
+                delete reconnectAttempts[sessionId]; // back off resets once stable
                 if (pairExpiryTimers[sessionId]) { clearTimeout(pairExpiryTimers[sessionId]); delete pairExpiryTimers[sessionId]; } // pair una nisa expiry eka ain karanawa
 
                 await saveSession(sessionId, sessionPath);
@@ -1054,14 +1041,6 @@ async function Pair(number, res = null) {
                         cleanupSession(sessionId, sessionPath);
                         const attempt = (reconnectAttempts[sessionId] || 0) + 1;
                         reconnectAttempts[sessionId] = attempt;
-
-                        if (attempt > MAX_RECONNECT_ATTEMPTS) {
-                            console.log(`⛔ ${sessionId}: gave up after ${MAX_RECONNECT_ATTEMPTS} reconnect attempt(s) — no more retries until the next full app restart/deploy.`);
-                            delete reconnectAttempts[sessionId];
-                            if (reconnectTimers[sessionId]) { clearTimeout(reconnectTimers[sessionId]); delete reconnectTimers[sessionId]; }
-                            return;
-                        }
-
                         const delay = Math.min(8000 * Math.pow(2, attempt - 1), MAX_RECONNECT_DELAY);
                         if (reconnectTimers[sessionId]) clearTimeout(reconnectTimers[sessionId]);
                         reconnectTimers[sessionId] = setTimeout(() => Pair(number), delay);
@@ -1166,7 +1145,7 @@ async function Pair(number, res = null) {
                 mek = mek.messages[0];
                 if (!mek.message) return;
 
-                const botNumber2 = cachedBotNumber2 || (cachedBotNumber2 = await jidNormalizedUser(sock.user.id));
+                const botNumber2 = await jidNormalizedUser(sock.user.id);
                 const currentSettings = await loadUserConfigFromMongo(botNumber2);
 
                 const prefix     = currentSettings.PREFIX || '.';
@@ -1357,15 +1336,7 @@ async function Pair(number, res = null) {
                 const reply = async (teks) =>
                     await sock.sendMessage(from, { text: teks }, { quoted: mek });
 
-                // NOTE: kalin methana "await" karala thibba — eka kiyanne WhatsApp
-                // server ekata "blue-tick" (read receipt) eka pennanna round-trip
-                // eka SAMPURNA wenakම cmd eka process karanna patan gannne na kiyala.
-                // Server eke response eka lasi unoth (network slow/congested welawaka)
-                // eka bawitama COMMAND EKAMA lasi wenawa — mekama tamai "reply enna
-                // minit ekak yanawa" kiyana delay eke ප්‍රධාන hේthuwa. Dan fire-and-
-                // forget widiyata dala thiyenne, ee nisa read-receipt eka background
-                // ekaka yai, command eka LAWLAMA process wenna patan ganiyi.
-                if (isCmd) sock.readMessages([mek.key]).catch(() => {});
+                if (isCmd) await sock.readMessages([mek.key]);
 
                 if (workMode === 'private' && !isOwner) return;
                 if (workMode === 'groups' && !isGroup) return;
@@ -1420,9 +1391,9 @@ async function Pair(number, res = null) {
                     }
                 }
 
-                if (body && onBodyCommands.length) {
-                    for (const cmd of onBodyCommands) {
-                        try {
+                for (const cmd of events.commands) {
+                    try {
+                        if (body && cmd.on === 'body') {
                             cmd.function(sock, mek, m, {
                                 from, prefix, quoted, body, isSudo, isCmd,
                                 command, args, q, isPre, isGroup, sender, senderNumber,
@@ -1431,12 +1402,7 @@ async function Pair(number, res = null) {
                                 groupAdmins, isBotAdmins, isAdmins, reply,
                                 settings: currentSettings
                             });
-                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
-                    }
-                }
-                if (mek.q && onTextCommands.length) {
-                    for (const cmd of onTextCommands) {
-                        try {
+                        } else if (mek.q && cmd.on === 'text') {
                             cmd.function(sock, mek, m, {
                                 from, quoted, body, isSudo, isCmd, isPre,
                                 command, args, q, isGroup, sender, senderNumber,
@@ -1444,12 +1410,7 @@ async function Pair(number, res = null) {
                                 groupMetadata, groupName, participants,
                                 groupAdmins, isBotAdmins, isAdmins, reply
                             });
-                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
-                    }
-                }
-                if (type === 'imageMessage' && onImageCommands.length) {
-                    for (const cmd of onImageCommands) {
-                        try {
+                        } else if ((cmd.on === 'image' || cmd.on === 'photo') && type === 'imageMessage') {
                             cmd.function(sock, mek, m, {
                                 from, prefix, quoted, isSudo, body, isCmd,
                                 command, isPre, args, q, isGroup, sender, senderNumber,
@@ -1457,12 +1418,7 @@ async function Pair(number, res = null) {
                                 groupMetadata, groupName, participants,
                                 groupAdmins, isBotAdmins, isAdmins, reply
                             });
-                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
-                    }
-                }
-                if (type === 'stickerMessage' && onStickerCommands.length) {
-                    for (const cmd of onStickerCommands) {
-                        try {
+                        } else if (cmd.on === 'sticker' && type === 'stickerMessage') {
                             cmd.function(sock, mek, m, {
                                 from, prefix, quoted, isSudo, body, isCmd,
                                 command, args, isPre, q, isGroup, sender, senderNumber,
@@ -1470,7 +1426,9 @@ async function Pair(number, res = null) {
                                 groupMetadata, groupName, participants,
                                 groupAdmins, isBotAdmins, isAdmins, reply
                             });
-                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
+                        }
+                    } catch (e) {
+                        console.error('[CMD MAP ERROR]', e);
                     }
                 }
 
@@ -2183,127 +2141,34 @@ app.get('/api/user/channel-trial', requireUserToken, async (req, res) => {
 
 app.get('/mypanel', (req, res) => res.sendFile(path.join(__dirname, 'public', 'mypanel.html')));
 
-// ── AUTO-DETECT PUBLIC URL (for self-ping fallback) ──
-// If config.APP_URL isn't set as a Heroku Config Var, we learn the real
-// public URL from the first request Heroku's router forwards to us. This
-// stops the self-ping from silently pinging a stale/wrong app URL and
-// letting the Eco dyno fall asleep after 30min.
-let detectedPublicUrl = null;
-app.use((req, res, next) => {
-    if (!detectedPublicUrl && req.headers.host) {
-        const proto = req.headers['x-forwarded-proto'] || 'https';
-        detectedPublicUrl = `${proto}://${req.headers.host}`;
-        if (config.APP_URL && config.APP_URL.replace(/\/+$/, '') !== detectedPublicUrl.replace(/\/+$/, '')) {
-            console.log(`⚠️ [APP_URL MISMATCH] Config APP_URL is "${config.APP_URL}" but this dyno is actually reachable at "${detectedPublicUrl}". Self-ping will use the DETECTED url. Set the APP_URL Config Var on Heroku to "${detectedPublicUrl}" to fix this permanently.`);
-        } else if (!config.APP_URL) {
-            console.log(`ℹ️ [APP_URL AUTO-DETECTED] No APP_URL config var set — using "${detectedPublicUrl}" for self-ping. Set APP_URL on Heroku for reliability across restarts.`);
-        }
-    }
-    next();
-});
-
 app.get('/', (req, res) => res.send('Bots Server Running!'));
 app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
 app.get('/pluginuse', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pluginuse.html')));
 app.get('/chats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'chats.html')));
 
 const keepAliveServer = () => {
-    // ⚠️ Meka issellata "http://localhost:PORT/" ekata ping karapu eka — eka
-    // dyno eka athule witharak thibbe, Heroku eke public router eka handapu
-    // "gaman ekak enawa" kiyala therenne na. Ehema unama Heroku Eco dyno eka
-    // (real traffic ekakwath naethuwa) 30min ganan tika ithin sleep karanawa,
-    // saha bot socket eka connect wela hitiyath ehema wenakota process ekama
-    // freeze/stop wela reconnect logic ekath run wenne nathuwa yanawa.
-    //
-    // Fix eka: dan APP_URL (config.js eke real public Heroku domain eka)
-    // ekata self-ping karanawa — meka Heroku router eka pass wela real
-    // traffic widiyata therei, ehema nisa dyno eka sleep wenne nathuwa
-    // hondin online widiyata thiyenawa. Interval eka 20min widiyata thiyenne
-    // Heroku eke 30min inactivity limit ekata udin thiyenna (kalinma thibba
-    // 60s eka gena kammathi kra external requests godak wenna one nathi
-    // welawaka).
-    // Resolved fresh on every tick (not once at boot) because config.APP_URL
-    // may be missing at startup and only get filled in once detectedPublicUrl
-    // learns the real host from an incoming request (see the middleware above).
-    const resolvePingUrl = () => {
-        const base = config.APP_URL || detectedPublicUrl;
-        if (!base) return null; // nothing usable yet — will retry next tick
-        return base.replace(/\/+$/, '') + '/';
-    };
-
-    // ── ONE-TIME BOOT PING (55s after start) ──
-    // Some setups need one real, external HTTP hit to fully "wake" the app
-    // after a fresh deploy (Heroku router won't mark the dyno as warm from
-    // internal activity alone). This fires exactly once, 55s after boot, so
-    // nobody has to open the URL manually after every deploy.
-    setTimeout(() => {
-        const pingUrl = resolvePingUrl();
-        if (!pingUrl) {
-            console.log('⚠️ [BOOT-PING SKIPPED] No public URL known 55s after boot — set the APP_URL Config Var on Heroku so the boot-ping can fire.');
-            return;
-        }
-        axios.get(pingUrl, { timeout: 15000 }).then(() => {
-            console.log(`🚀 Boot-ping ok (55s after start): ${pingUrl}`);
-        }).catch((err) => {
-            console.log(`⚠️ Boot-ping failed: ${pingUrl} — ${err.message}`);
-        });
-    }, 55 * 1000);
-
     setInterval(() => {
-        const pingUrl = resolvePingUrl();
-        if (!pingUrl) {
-            console.log('⚠️ [KEEP-ALIVE SKIPPED] No public URL known yet (APP_URL not set and no external request has hit this dyno yet). Set the APP_URL Config Var on Heroku, or visit the app once in a browser, so self-ping can start working.');
-            return;
-        }
-        axios.get(pingUrl, { timeout: 15000 }).then(() => {
-            console.log(`💓 Keep-alive ping ok: ${pingUrl}`);
-        }).catch((err) => {
-            console.log(`⚠️ Keep-alive ping failed: ${pingUrl} — ${err.message}`);
-        });
-    }, 20 * 60 * 1000); // 20 minutes — Heroku eco dyno eke 30min sleep limit ekata udin
-
-    // Log immediately at boot what we'll use, so it's visible in the logs
-    // right away instead of waiting 20 minutes for the first tick.
-    const initialUrl = resolvePingUrl();
-    console.log(initialUrl
-        ? `💓 Keep-alive configured, will ping: ${initialUrl}`
-        : `⚠️ Keep-alive has no URL yet — waiting for APP_URL config var or first external request.`);
+        axios.get(`http://localhost:${PORT}/`).catch(() => {});
+    }, 60000); 
 };
 
 // ── MEMORY MONITOR ──
 // At 50 sessions, memory creeping up silently is what leads to a surprise
 // Killed a few hours/days later. This logs usage every 5 min so it's
-// visible in the logs before it becomes a crash.
-//
-// ⚠️ Heroku Eco/Basic dynos get hard-killed (Error R14 "Memory quota
-// exceeded" then R15 "vastly exceeded") the moment RSS crosses the dyno's
-// RAM limit (512MB on Eco). Heroku then automatically restarts the dyno —
-// which LOOKS exactly like an "auto redeploy" from the outside (all
-// sessions reconnect, fresh boot logs appear) even though no code was
-// redeployed. If this is happening roughly every 5 minutes, it's almost
-// always this: too many active WhatsApp sessions/sockets for the dyno's
-// RAM tier, memory climbs fast, Heroku kills it, it restarts, memory
-// climbs again, repeat. Below we log loudly BEFORE that kill happens so
-// it's provable from these logs (search for "MEMORY CRITICAL"), and Heroku
-// itself will show "Error R14"/"Error R15" in `heroku logs --tail` at the
-// exact moment of each kill — check there to confirm.
+// visible in Railway logs before it becomes a crash.
 const memoryMonitor = () => {
-    const ECO_DYNO_LIMIT_MB = 512;
     setInterval(() => {
         const mem = process.memoryUsage();
         const rssMB = Math.round(mem.rss / 1024 / 1024);
         const heapMB = Math.round(mem.heapUsed / 1024 / 1024);
-        const sessionCount = Object.keys(activeSockets).length;
-        console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | Active sessions: ${sessionCount}`);
-        if (rssMB >= ECO_DYNO_LIMIT_MB * 0.85) {
-            console.log(`🔥 MEMORY CRITICAL: RSS ${rssMB}MB is within ${ECO_DYNO_LIMIT_MB - rssMB}MB of the ${ECO_DYNO_LIMIT_MB}MB Eco dyno limit with ${sessionCount} active session(s). Heroku will hard-kill (Error R14/R15) and auto-restart this dyno very soon if this climbs further — that restart is what looks like "auto redeployment every 5 min". Fix: reduce concurrent sessions, or upgrade to a higher-RAM Heroku dyno (Basic/Standard).`);
-        }
+        console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | Active sessions: ${Object.keys(activeSockets).length}`);
     }, 5 * 60 * 1000);
 };
 
 app.listen(PORT, async () => {
     console.log(`Server running on port ${PORT}`);
     await fs.ensureDir(SESSION_BASE_PATH);
+    await autoCleanBadMacSessions();
     await restoreAllSessions();
     keepAliveServer();
     memoryMonitor();
@@ -2326,9 +2191,7 @@ let shuttingDown = false;
 async function gracefulShutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
-    const mem = process.memoryUsage();
-    const rssMB = Math.round(mem.rss / 1024 / 1024);
-    console.log(`🛑 ${signal} received (RSS was ${rssMB}MB, ${Object.keys(activeSockets).length} active session(s)) — saving sessions before exit. If this repeats every ~5 minutes, check \`heroku logs --tail\` at this exact timestamp for "Error R14"/"Error R15" (memory) to confirm the cause.`);
+    console.log(`${signal} received, saving ${Object.keys(activeSockets).length} session(s) before exit...`);
 
     const sessionIds = Object.keys(activeSockets);
     await Promise.all(sessionIds.map(async (sessionId) => {
