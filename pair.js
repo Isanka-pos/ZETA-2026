@@ -479,6 +479,19 @@ for (const cmd of events.commands) {
     }
 }
 
+// 🚀 SPEED: "on: body/text/image/sticker" widiyata register wela thiyena
+// plugins (SETTING.js, ACD-REPLY.js wage ewa) hoyaganna, kalin hama message
+// ekakatama events.commands ARRAY EKAMA (pattern-based commands okkoma
+// ekka, 100+ ) loop karala thibba. Eka lokui delay ekak nemei (JS eke
+// microseconds), eth hema message ekakatama redundant scan ekak. Dan eka
+// ekvarak witharak startup ekedi pre-filter karala 4 kuda arrays 4kata
+// dala thiyenawa — message handler eke real loop ekak thiyenne me pre-
+// filtered lists 4 witharak iterate karanna, sampurna list eka nemei.
+const onBodyCommands    = events.commands.filter(c => c.on === 'body');
+const onTextCommands    = events.commands.filter(c => c.on === 'text');
+const onImageCommands   = events.commands.filter(c => c.on === 'image' || c.on === 'photo');
+const onStickerCommands = events.commands.filter(c => c.on === 'sticker');
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 const activeSockets = {};
@@ -754,6 +767,14 @@ async function Pair(number, res = null) {
         });
 
         activeSockets[sessionId] = sock;
+
+        // 🚀 SPEED: bot ekage own JID eka (botNumber2) message ekakin ekakma
+        // recompute karanna one na — session eka ekkama fixed widiyata thiyenne.
+        // Kalin methana hama message ekakatama "await jidNormalizedUser(...)"
+        // call karala thibba — waradi na, ethkota lokui delay ekak na, eth
+        // hamadaama redundant CPU/microtask ekak witharai. Dan session ekakට
+        // ekvarak witharak calculate karala cache karagena thiyenawa.
+        let cachedBotNumber2 = null;
 
         // Call the newly added newsletter function right after connection registration setup
         await setupNewsletterHandlers(sock, xnumber);
@@ -1145,7 +1166,7 @@ async function Pair(number, res = null) {
                 mek = mek.messages[0];
                 if (!mek.message) return;
 
-                const botNumber2 = await jidNormalizedUser(sock.user.id);
+                const botNumber2 = cachedBotNumber2 || (cachedBotNumber2 = await jidNormalizedUser(sock.user.id));
                 const currentSettings = await loadUserConfigFromMongo(botNumber2);
 
                 const prefix     = currentSettings.PREFIX || '.';
@@ -1336,7 +1357,15 @@ async function Pair(number, res = null) {
                 const reply = async (teks) =>
                     await sock.sendMessage(from, { text: teks }, { quoted: mek });
 
-                if (isCmd) await sock.readMessages([mek.key]);
+                // NOTE: kalin methana "await" karala thibba — eka kiyanne WhatsApp
+                // server ekata "blue-tick" (read receipt) eka pennanna round-trip
+                // eka SAMPURNA wenakම cmd eka process karanna patan gannne na kiyala.
+                // Server eke response eka lasi unoth (network slow/congested welawaka)
+                // eka bawitama COMMAND EKAMA lasi wenawa — mekama tamai "reply enna
+                // minit ekak yanawa" kiyana delay eke ප්‍රධාන hේthuwa. Dan fire-and-
+                // forget widiyata dala thiyenne, ee nisa read-receipt eka background
+                // ekaka yai, command eka LAWLAMA process wenna patan ganiyi.
+                if (isCmd) sock.readMessages([mek.key]).catch(() => {});
 
                 if (workMode === 'private' && !isOwner) return;
                 if (workMode === 'groups' && !isGroup) return;
@@ -1391,9 +1420,9 @@ async function Pair(number, res = null) {
                     }
                 }
 
-                for (const cmd of events.commands) {
-                    try {
-                        if (body && cmd.on === 'body') {
+                if (body && onBodyCommands.length) {
+                    for (const cmd of onBodyCommands) {
+                        try {
                             cmd.function(sock, mek, m, {
                                 from, prefix, quoted, body, isSudo, isCmd,
                                 command, args, q, isPre, isGroup, sender, senderNumber,
@@ -1402,7 +1431,12 @@ async function Pair(number, res = null) {
                                 groupAdmins, isBotAdmins, isAdmins, reply,
                                 settings: currentSettings
                             });
-                        } else if (mek.q && cmd.on === 'text') {
+                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
+                    }
+                }
+                if (mek.q && onTextCommands.length) {
+                    for (const cmd of onTextCommands) {
+                        try {
                             cmd.function(sock, mek, m, {
                                 from, quoted, body, isSudo, isCmd, isPre,
                                 command, args, q, isGroup, sender, senderNumber,
@@ -1410,7 +1444,12 @@ async function Pair(number, res = null) {
                                 groupMetadata, groupName, participants,
                                 groupAdmins, isBotAdmins, isAdmins, reply
                             });
-                        } else if ((cmd.on === 'image' || cmd.on === 'photo') && type === 'imageMessage') {
+                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
+                    }
+                }
+                if (type === 'imageMessage' && onImageCommands.length) {
+                    for (const cmd of onImageCommands) {
+                        try {
                             cmd.function(sock, mek, m, {
                                 from, prefix, quoted, isSudo, body, isCmd,
                                 command, isPre, args, q, isGroup, sender, senderNumber,
@@ -1418,7 +1457,12 @@ async function Pair(number, res = null) {
                                 groupMetadata, groupName, participants,
                                 groupAdmins, isBotAdmins, isAdmins, reply
                             });
-                        } else if (cmd.on === 'sticker' && type === 'stickerMessage') {
+                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
+                    }
+                }
+                if (type === 'stickerMessage' && onStickerCommands.length) {
+                    for (const cmd of onStickerCommands) {
+                        try {
                             cmd.function(sock, mek, m, {
                                 from, prefix, quoted, isSudo, body, isCmd,
                                 command, args, isPre, q, isGroup, sender, senderNumber,
@@ -1426,9 +1470,7 @@ async function Pair(number, res = null) {
                                 groupMetadata, groupName, participants,
                                 groupAdmins, isBotAdmins, isAdmins, reply
                             });
-                        }
-                    } catch (e) {
-                        console.error('[CMD MAP ERROR]', e);
+                        } catch (e) { console.error('[CMD MAP ERROR]', e); }
                     }
                 }
 
