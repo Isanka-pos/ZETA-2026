@@ -109,8 +109,19 @@ async function downloadAndSend({ conn, mek, from, item }) {
 
     const { status, contentType, buffer } = await downloadBuffer(dl.url);
 
+    console.log('[SONG] status=', status, 'size=', buffer.length, 'ct=', contentType);
+
     if (status !== 200 || buffer.length < 5000) {
       throw new Error(`File download fail HTTP ${status} size ${buffer.length}`);
+    }
+
+    // MP3 header check — ID3 හෝ 0xFFFB (MP3 frame sync)
+    const isMP3 =
+      (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) || // "ID3"
+      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0); // MP3 sync
+
+    if (!isMP3) {
+      throw new Error('Downloaded file is not a valid MP3');
     }
 
     const title = dl.title || item.title || 'Song';
@@ -123,16 +134,11 @@ async function downloadAndSend({ conn, mek, from, item }) {
       });
     }
 
-    let mimetype = 'audio/mpeg';
-    if (contentType.includes('mp4')) mimetype = 'audio/mp4';
-    else if (contentType.includes('webm')) mimetype = 'audio/webm';
-
     const caption = `
 ╭───「 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 」───╮
 │
 │  📌 *𝑻𝑰𝑻𝑳𝑬*    ›  ${String(title).slice(0, 60)}
 │  👤 *𝑨𝑹𝑻𝑰𝑺𝑻*   ›  ${String(item.artist || 'Unknown').slice(0, 40)}
-│  💿 *𝑨𝑳𝑩𝑼𝑴*    ›  ${String(item.album || 'N/A').slice(0, 40)}
 │  ⏱ *𝑫𝑼𝑹𝑨𝑻𝑰𝑶𝑵* ›  ${item.duration || 'N/A'}
 │  📦 *𝑺𝑰𝒁𝑬*     ›  ${sizeMB} 𝑴𝑩
 │  🫶 *𝑭𝒂𝒔𝒕 & 𝑷𝒐𝒘𝒆𝒓𝒇𝒖𝒍𝒍 𝑩𝒐𝒕 ...*
@@ -153,15 +159,20 @@ async function downloadAndSend({ conn, mek, from, item }) {
 
     const fileName = `${sanitizeFileName(title)}.mp3`;
 
-    // Voice clip (PTT) විදිහට යවන්න
+    // ✅ NORMAL AUDIO MESSAGE (PTT නෙවෙයි)
     try {
       await conn.sendMessage(
         from,
-        { audio: buffer, mimetype, fileName, ptt: true },
+        {
+          audio: buffer,
+          mimetype: 'audio/mpeg',
+          fileName: fileName,
+          ptt: false,          // ← voice clip නෙවෙයි, normal audio
+        },
         { quoted: mek }
       );
     } catch (e1) {
-      console.error('[SONG] ptt send fail:', e1.message);
+      console.error('[SONG] audio send fail:', e1.message);
       await conn.sendMessage(
         from,
         {
@@ -186,7 +197,7 @@ async function downloadAndSend({ conn, mek, from, item }) {
 
 cmd({
   pattern: "song",
-  desc: "Search & download song (WOLF Music API)",
+  desc: "Search & download song (ZETA Music)",
   category: "download",
   react: "🎵",
   filename: __filename
@@ -234,7 +245,7 @@ async (conn, mek, m, { from, q, reply }) => {
       });
     }
 
-    let list = `╭───「 🎵 *𝑺𝒐𝒏𝒈 𝑺𝒆𝒂𝒓𝒄𝒉* 」───╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
+    let list = `╭───「 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 」───╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
     cleaned.forEach((item) => {
       list +=
         `│  *${item.index}.* ${String(item.title).slice(0, 40)}\n` +
@@ -245,7 +256,6 @@ async (conn, mek, m, { from, q, reply }) => {
 
     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-    // Search results එක යවන්න
     let sentMsg;
     if (cleaned[0].thumbnail && /^https?:\/\//i.test(cleaned[0].thumbnail)) {
       try {
@@ -261,7 +271,6 @@ async (conn, mek, m, { from, q, reply }) => {
       sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
     }
 
-    // Reply එකට 30 sec wait කරන්න (ZETA alive system)
     const replyMsg = await new Promise((resolve) => {
       let done = false;
 
@@ -277,12 +286,9 @@ async (conn, mek, m, { from, q, reply }) => {
           '';
 
         const trimmed = text.trim();
-
-        // Quoted message එක check කරන්න (sentMsg එකට reply ද කියලා)
         const quotedId =
           msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
 
-        // අංකයක් ද, 1-15 අතරද
         if (/^\d+$/.test(trimmed) && quotedId === sentMsg?.key?.id) {
           const num = parseInt(trimmed, 10);
           if (num >= 1 && num <= cleaned.length) {
