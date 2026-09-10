@@ -3,45 +3,22 @@ const axios = require('axios');
 const https = require('https');
 const http = require('http');
 
-const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
-const SEARCH_API = 'https://hashu-apis-production.up.railway.app/api/song/search';
-const YTDL_API = 'https://hashu-apis-production.up.railway.app/api/ytdl';
-const LOADER_START = 'https://loader.to/ajax/download.php';
+const API_KEY = 'wxa_f_1aee13e60b';
+const SEARCH_API = 'https://apix.wolvarex.com/api/music/ytmp3-search';
+const DL_API = 'https://apix.wolvarex.com/api/music/ytmp3-download';
 const MAX_WA_BYTES = 60 * 1024 * 1024;
-const PENDING_TTL_MS = 2 * 60 * 1000;
-
-const pending = new Map();
 
 function sanitizeFileName(name) {
   return (name || 'song')
     .replace(/[\/\\:*?"<>|]/g, '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
     .trim()
-    .substring(0, 40) || 'song';
-}
-
-function formatViews(n) {
-  const v = Number(n) || 0;
-  if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M';
-  if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
-  return String(v);
-}
-
-function formatDuration(sec) {
-  const s = Math.floor(Number(sec) || 0);
-  if (!s) return 'N/A';
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return m + ':' + String(r).padStart(2, '0');
-}
-
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
+    .substring(0, 50) || 'song';
 }
 
 function downloadBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
-    if (redirects > 5) return reject(new Error('Too many redirects'));
+    if (redirects > 6) return reject(new Error('Too many redirects'));
     const lib = url.startsWith('https') ? https : http;
     const req = lib.get(
       url,
@@ -88,107 +65,28 @@ function downloadBuffer(url, redirects = 0) {
   });
 }
 
-async function getYtdlInfo(youtubeUrl) {
-  const res = await axios.get(YTDL_API, {
-    params: { apiKey: API_KEY, text: youtubeUrl },
-    timeout: 90000,
+async function searchTracks(query) {
+  const res = await axios.get(SEARCH_API, {
+    params: { q: query, provider: 'ytmp3', key: API_KEY },
+    timeout: 45000,
     validateStatus: () => true,
   });
-  if (res.status !== 200 || !res.data || res.data.success === false) {
-    throw new Error(res.data?.message || `ytdl HTTP ${res.status}`);
-  }
-  const result = res.data.results || res.data.result || res.data.data || {};
-  return {
-    title: result.title || null,
-    duration: result.duration || null,
-    quality: result.quality || result.type || 'mp3',
-    direct_link: result.direct_link || result.directLink || result.download || null,
-  };
+  if (res.status !== 200 || !res.data) throw new Error(`Search HTTP ${res.status}`);
+  if (res.data.success === false) throw new Error(res.data.message || 'Search failed');
+  return Array.isArray(res.data.tracks) ? res.data.tracks : [];
 }
 
-/** Try Hashu direct_link — often 404 on zeta CDN */
-async function tryHashuDirect(directLink) {
-  if (!directLink) return null;
-  try {
-    let { status, contentType, buffer } = await downloadBuffer(directLink);
-    if (status !== 200 || buffer.length < 5000) {
-      const ax = await axios.get(directLink, {
-        responseType: 'arraybuffer',
-        timeout: 120000,
-        maxRedirects: 5,
-        validateStatus: () => true,
-        headers: {
-          'User-Agent': 'Mozilla/5.0',
-          Accept: 'audio/mpeg,audio/*',
-          Referer: 'https://www.youtube.com/',
-        },
-      });
-      status = ax.status;
-      contentType = String(ax.headers['content-type'] || '');
-      buffer = Buffer.from(ax.data || []);
-    }
-    console.log('[SONG] hashu direct status=', status, 'size=', buffer.length);
-    if (status === 200 && buffer.length >= 5000) {
-      const head = buffer.slice(0, 20).toString('utf8');
-      if (!head.startsWith('<') && !head.startsWith('{') && !head.includes('Not Found')) {
-        return { buffer, contentType };
-      }
-    }
-  } catch (e) {
-    console.log('[SONG] hashu direct fail:', e.message);
-  }
-  return null;
-}
-
-/** Fallback: loader.to (works when Hashu CDN is dead) */
-async function tryLoaderTo(youtubeUrl) {
-  console.log('[SONG] loader.to fallback...');
-  const start = await axios.get(LOADER_START, {
-    params: { format: 'mp3', url: youtubeUrl },
-    timeout: 30000,
+async function getDownloadUrl(id, youtubeURL) {
+  const res = await axios.get(DL_API, {
+    params: { id, url: youtubeURL, provider: 'ytmp3', key: API_KEY },
+    timeout: 60000,
     validateStatus: () => true,
-    headers: { 'User-Agent': 'Mozilla/5.0' },
   });
-
-  if (!start.data || !start.data.progress_url) {
-    throw new Error('loader.to start failed');
-  }
-
-  const progressUrl = start.data.progress_url;
-  let downloadUrl = null;
-  let title = start.data.title || start.data.info?.title || null;
-
-  for (let i = 0; i < 40; i++) {
-    await sleep(2000);
-    const p = await axios.get(progressUrl, {
-      timeout: 20000,
-      validateStatus: () => true,
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-    });
-    const data = p.data || {};
-    const prog = Number(data.progress || 0);
-    console.log('[SONG] loader progress=', prog, 'success=', data.success);
-
-    if (data.success == 1 || prog >= 1000) {
-      downloadUrl = data.download_url || data.url || null;
-      title = data.title || data.info?.title || title;
-      break;
-    }
-    if (data.success == 0 && prog < 0) {
-      throw new Error('loader.to convert failed');
-    }
-  }
-
-  if (!downloadUrl) throw new Error('loader.to timeout — no download_url');
-
-  const { status, contentType, buffer } = await downloadBuffer(downloadUrl);
-  console.log('[SONG] loader file status=', status, 'size=', buffer.length, 'ct=', contentType);
-
-  if (status !== 200 || buffer.length < 5000) {
-    throw new Error(`loader.to file fail HTTP ${status} size ${buffer.length}`);
-  }
-
-  return { buffer, contentType, title };
+  if (res.status !== 200 || !res.data) throw new Error(`DL HTTP ${res.status}`);
+  if (res.data.success === false) throw new Error(res.data.message || 'DL failed');
+  const direct = res.data.directURL || res.data.downloadURL || res.data.proxyURL;
+  if (!direct) throw new Error('No download URL in response');
+  return { url: direct, title: res.data.title || null };
 }
 
 async function downloadAndSend({ conn, mek, from, item }) {
@@ -199,77 +97,50 @@ async function downloadAndSend({ conn, mek, from, item }) {
   );
 
   try {
-    const ytUrl = item.url;
-
     await conn
-      .sendMessage(from, { text: '🔗 *Link ලබාගනිමින්...*', edit: loading.key })
+      .sendMessage(from, { text: '🔗 *Download link ලබාගනිමින්...*', edit: loading.key })
       .catch(() => {});
 
-    let meta = {};
-    try {
-      meta = await getYtdlInfo(ytUrl);
-    } catch (e) {
-      console.log('[SONG] ytdl meta fail:', e.message);
-    }
-
-    let title = meta.title || item.title || 'Song';
-    let duration =
-      item.duration && item.duration !== 'N/A'
-        ? item.duration
-        : formatDuration(meta.duration);
-    const author = item.author || 'YouTube';
-    const thumb = item.thumbnail || null;
-    const quality = meta.quality || 'mp3';
+    const dl = await getDownloadUrl(item.id, item.youtubeURL);
 
     await conn
       .sendMessage(from, { text: '⬇️ *MP3 download කරමින්...*', edit: loading.key })
       .catch(() => {});
 
-    // 1) Try Hashu direct_link
-    let audio = await tryHashuDirect(meta.direct_link);
+    const { status, contentType, buffer } = await downloadBuffer(dl.url);
 
-    // 2) Fallback loader.to
-    if (!audio) {
-      await conn
-        .sendMessage(from, {
-          text: '🔄 *සින්දුව සොයාගැනීමට පොඩි කාලයක් යන අතර සින්දුව එන තුරු කිසිදු Command එකක් බාවිතා නොකරන්න ...*',
-          edit: loading.key,
-        })
-        .catch(() => {});
-      const fb = await tryLoaderTo(ytUrl);
-      audio = { buffer: fb.buffer, contentType: fb.contentType };
-      if (fb.title) title = fb.title;
+    if (status !== 200 || buffer.length < 5000) {
+      throw new Error(`File download fail HTTP ${status} size ${buffer.length}`);
     }
 
-    const buffer = audio.buffer;
-    const contentType = audio.contentType || 'audio/mpeg';
+    const title = dl.title || item.title || 'Song';
     const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
 
     if (buffer.length > MAX_WA_BYTES) {
       return conn.sendMessage(from, {
-        text: `❌ File ලොකුයි (*${sizeMB} MB*).`,
+        text: `❌ File ලොකුයි (*${sizeMB} MB*). WhatsApp limit 60MB.`,
         edit: loading.key,
       });
     }
 
     let mimetype = 'audio/mpeg';
-    if (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) mimetype = 'audio/mpeg';
-    else if (contentType.includes('mp4')) mimetype = 'audio/mp4';
+    if (contentType.includes('mp4')) mimetype = 'audio/mp4';
     else if (contentType.includes('webm')) mimetype = 'audio/webm';
 
     const caption = `
-╭───「 🎵 *𝒁𝑬𝑻𝑨 𝑺𝑶𝑵𝑮* 」───╮
+╭───「 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 」───╮
 │
 │  📌 *𝑻𝑰𝑻𝑳𝑬*    ›  ${String(title).slice(0, 60)}
-│  👤 *𝑨𝑹𝑻𝑰𝑺𝑻*   ›  ${String(author).slice(0, 40)}
-│  ⏱ *𝑫𝑼𝑹𝑨𝑻𝑰𝑶𝑵* ›  ${duration}
-│  🎧 *𝑸𝑼𝑨𝑳𝑰𝑻𝒀*  ›  ${quality}
+│  👤 *𝑨𝑹𝑻𝑰𝑺𝑻*   ›  ${String(item.artist || 'Unknown').slice(0, 40)}
+│  💿 *𝑨𝑳𝑩𝑼𝑴*    ›  ${String(item.album || 'N/A').slice(0, 40)}
+│  ⏱ *𝑫𝑼𝑹𝑨𝑻𝑰𝑶𝑵* ›  ${item.duration || 'N/A'}
 │  📦 *𝑺𝑰𝒁𝑬*     ›  ${sizeMB} 𝑴𝑩
 │  🫶 *𝑭𝒂𝒔𝒕 & 𝑷𝒐𝒘𝒆𝒓𝒇𝒖𝒍𝒍 𝑩𝒐𝒕 ...*
 ╰──────────────────────╯`.trim();
 
     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
+    const thumb = item.thumbnail;
     if (thumb && /^https?:\/\//i.test(thumb)) {
       try {
         await conn.sendMessage(from, { image: { url: thumb }, caption }, { quoted: mek });
@@ -282,14 +153,15 @@ async function downloadAndSend({ conn, mek, from, item }) {
 
     const fileName = `${sanitizeFileName(title)}.mp3`;
 
+    // Voice clip (PTT) විදිහට යවන්න
     try {
       await conn.sendMessage(
         from,
-        { audio: buffer, mimetype, fileName, ptt: false },
+        { audio: buffer, mimetype, fileName, ptt: true },
         { quoted: mek }
       );
     } catch (e1) {
-      console.error('[SONG] audio send fail:', e1.message);
+      console.error('[SONG] ptt send fail:', e1.message);
       await conn.sendMessage(
         from,
         {
@@ -305,7 +177,7 @@ async function downloadAndSend({ conn, mek, from, item }) {
     console.error('Song Download Error:', err.message);
     await conn
       .sendMessage(from, {
-        text: `❌ Song download fail.\n\n\`${err.message}\`\n\n💡 වෙන number එකක් try කරන්න.`,
+        text: `❌ Song download fail.\n\n\`${err.message}\``,
         edit: loading.key,
       })
       .catch(() => {});
@@ -313,151 +185,141 @@ async function downloadAndSend({ conn, mek, from, item }) {
 }
 
 cmd({
-    pattern: "song",
-    alias: ["s", "ytsong", "music"],
-    desc: "Search & download song (YouTube)",
-    category: "download",
-    react: "🎵",
-    filename: __filename
+  pattern: "song",
+  desc: "Search & download song (WOLF Music API)",
+  category: "download",
+  react: "🎵",
+  filename: __filename
 },
-async (conn, mek, m, {
-    from,
-    q,
-    reply
-}) => {
-    const prefix = ".";
-    const args = q ? q.trim().split(/\s+/) : [];
+async (conn, mek, m, { from, q, reply }) => {
+  const prefix = ".";
+  const args = q ? q.trim().split(/\s+/) : [];
 
-    if (args.length === 1 && /^\d+$/.test(args[0])) {
-      const idx = parseInt(args[0], 10) - 1;
-      const p = pending.get(from);
-      if (!p || !p.results?.length) {
-        return conn.sendMessage(
-          from,
-          { text: `❌ Active search නැහැ.\n💡 \`${prefix}song <name>\`` },
-          { quoted: mek }
-        );
-      }
-      if (idx < 0 || idx >= p.results.length) {
-        return conn.sendMessage(
-          from,
-          { text: `❌ *1*–*${p.results.length}* තෝරන්න.` },
-          { quoted: mek }
-        );
-      }
-      clearTimeout(p.timeout);
-      pending.delete(from);
-      return downloadAndSend({ conn, mek, from, item: p.results[idx] });
-    }
-
-    if (!args.length) {
-      return conn.sendMessage(
-        from,
-        {
-          text: ` ⚡ *සින්දුවේ නම හෝ ලින්ක් එක දාන්න* `,
-        },
-        { quoted: mek }
-      );
-    }
-
-    const query = args.join(' ').trim();
-    const isUrl = /youtube\.com|youtu\.be/i.test(query);
-
-    if (isUrl) {
-      return downloadAndSend({
-        conn,
-        mek,
-        from,
-        item: {
-          url: query,
-          title: 'YouTube Song',
-          author: 'YouTube',
-          duration: 'N/A',
-          thumbnail: null,
-        },
-      });
-    }
-
-    const loading = await conn.sendMessage(
+  if (!args.length) {
+    return conn.sendMessage(
       from,
-      { text: '🔍 *Song හොයමින්...*' },
+      { text: `⚡ *සින්දුවේ නම දාන්න*\n\n💡 \`${prefix}song dannawada mawa\`` },
       { quoted: mek }
     );
+  }
 
-    try {
-      const res = await axios.get(SEARCH_API, {
-        params: { apiKey: API_KEY, text: query },
-        timeout: 45000,
-        validateStatus: () => true,
+  const query = args.join(' ').trim();
+  const loading = await conn.sendMessage(
+    from,
+    { text: '🔍 *Song හොයමින්...*' },
+    { quoted: mek }
+  );
+
+  try {
+    const tracks = await searchTracks(query);
+
+    const cleaned = tracks
+      .filter((t) => t && t.id && t.youtubeURL)
+      .slice(0, 15)
+      .map((t, i) => ({
+        index: i + 1,
+        id: t.id,
+        title: t.title || 'Untitled',
+        artist: t.artist || 'Unknown',
+        album: t.album || '',
+        duration: t.duration || 'N/A',
+        thumbnail: t.thumbnail || null,
+        youtubeURL: t.youtubeURL,
+      }));
+
+    if (!cleaned.length) {
+      return conn.sendMessage(from, {
+        text: '❌ Results හමු නොවීය.',
+        edit: loading.key,
       });
-
-      if (res.status !== 200 || !res.data || res.data.success === false) {
-        return conn.sendMessage(from, {
-          text: `❌ Search fail.\n\`${res.data?.message || 'error'}\``,
-          edit: loading.key,
-        });
-      }
-
-      const results = Array.isArray(res.data.results)
-        ? res.data.results
-        : Array.isArray(res.data.result)
-          ? res.data.result
-          : [];
-
-      const cleaned = results
-        .filter((r) => r && (r.url || r.link))
-        .slice(0, 10)
-        .map((r, i) => ({
-          index: i + 1,
-          title: r.title || 'Untitled',
-          duration: r.duration || 'N/A',
-          views: r.views || 0,
-          author: r.author || r.channel || 'Unknown',
-          url: r.url || r.link,
-          thumbnail: r.thumbnail || r.thumb || null,
-        }));
-
-      if (!cleaned.length) {
-        return conn.sendMessage(from, {
-          text: '❌ Results හමු නොවීය.',
-          edit: loading.key,
-        });
-      }
-
-      const existing = pending.get(from);
-      if (existing?.timeout) clearTimeout(existing.timeout);
-      const timeout = setTimeout(() => pending.delete(from), PENDING_TTL_MS);
-      pending.set(from, { results: cleaned, timeout });
-
-      let list = `╭───「 🎵 *𝑺𝒐𝒏𝒈 𝑺𝒆𝒂𝒓𝒄𝒉* 」───╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
-      cleaned.forEach((item) => {
-        list +=
-          `│  *${item.index}.* ${String(item.title).slice(0, 42)}\n` +
-          `│      ⏱ ${item.duration} · 👁 ${formatViews(item.views)}\n` +
-          `│      👤 ${String(item.author).slice(0, 28)}\n│\n`;
-      });
-      list += `│  👇 *${prefix}song <number>*\n│  ⏳ 2 min\n╰──────────────────────╯`;
-
-      await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-      if (cleaned[0].thumbnail) {
-        try {
-          await conn.sendMessage(
-            from,
-            { image: { url: cleaned[0].thumbnail }, caption: list },
-            { quoted: mek }
-          );
-          return;
-        } catch (_) {}
-      }
-      await conn.sendMessage(from, { text: list }, { quoted: mek });
-    } catch (err) {
-      console.error('Song Search Error:', err.message);
-      await conn
-        .sendMessage(from, {
-          text: `❌ \`${err.message}\``,
-          edit: loading.key,
-        })
-        .catch(() => {});
     }
+
+    let list = `╭───「 🎵 *𝑺𝒐𝒏𝒈 𝑺𝒆𝒂𝒓𝒄𝒉* 」───╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
+    cleaned.forEach((item) => {
+      list +=
+        `│  *${item.index}.* ${String(item.title).slice(0, 40)}\n` +
+        `│      👤 ${String(item.artist).slice(0, 28)}\n` +
+        `│      ⏱ ${item.duration}\n│\n`;
+    });
+    list += `│  👇 *Reply with number (1-${cleaned.length})*\n│  ⏳ 30 sec\n╰──────────────────────╯`;
+
+    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+    // Search results එක යවන්න
+    let sentMsg;
+    if (cleaned[0].thumbnail && /^https?:\/\//i.test(cleaned[0].thumbnail)) {
+      try {
+        sentMsg = await conn.sendMessage(
+          from,
+          { image: { url: cleaned[0].thumbnail }, caption: list },
+          { quoted: mek }
+        );
+      } catch (_) {
+        sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
+      }
+    } else {
+      sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
+    }
+
+    // Reply එකට 30 sec wait කරන්න (ZETA alive system)
+    const replyMsg = await new Promise((resolve) => {
+      let done = false;
+
+      const handler = (update) => {
+        const msg = update?.messages?.[0];
+        if (!msg) return;
+        if (msg.key?.remoteJid !== from) return;
+        if (msg.key?.fromMe) return;
+
+        const text =
+          msg.message?.conversation ||
+          msg.message?.extendedTextMessage?.text ||
+          '';
+
+        const trimmed = text.trim();
+
+        // Quoted message එක check කරන්න (sentMsg එකට reply ද කියලා)
+        const quotedId =
+          msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
+
+        // අංකයක් ද, 1-15 අතරද
+        if (/^\d+$/.test(trimmed) && quotedId === sentMsg?.key?.id) {
+          const num = parseInt(trimmed, 10);
+          if (num >= 1 && num <= cleaned.length) {
+            done = true;
+            conn.ev.off('messages.upsert', handler);
+            resolve({ msg, num });
+          }
+        }
+      };
+
+      conn.ev.on('messages.upsert', handler);
+
+      setTimeout(() => {
+        if (done) return;
+        conn.ev.off('messages.upsert', handler);
+        resolve(null);
+      }, 30000);
+    });
+
+    if (!replyMsg) return;
+
+    const selectedItem = cleaned[replyMsg.num - 1];
+
+    return downloadAndSend({
+      conn,
+      mek: replyMsg.msg,
+      from,
+      item: selectedItem,
+    });
+
+  } catch (err) {
+    console.error('Song Search Error:', err.message);
+    await conn
+      .sendMessage(from, {
+        text: `❌ \`${err.message}\``,
+        edit: loading.key,
+      })
+      .catch(() => {});
+  }
 });
