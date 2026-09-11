@@ -1,233 +1,376 @@
-const { cmd } = require("../command");
+// plugins/react4.js
+
+const { cmd } = require('../command');
 const axios = require('axios');
 
-const BASE_URL = 'https://wp-react-hub.vercel.app';
-const AVAILABLE_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '💀', '🥺', '✨'];
-const AVAILABLE_COUNTS = [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
+// ============================================
+// CONFIGURATION
+// ============================================
 
-/** WhatsApp Channel URL validate */
-function validateChannelUrl(url) {
-  const patterns = [
-    /^https?:\/\/whatsapp\.com\/channel\/[\w-]+/i,
-    /^https?:\/\/www\.whatsapp\.com\/channel\/[\w-]+/i,
-  ];
-  return patterns.some((p) => p.test(url));
+const CONFIG = {
+    // WP React Hub API URL (ඔයාගේ API server එක)
+    apiUrl: process.env.WP_REACT_API || 'http://localhost:3000',
+    
+    // Available react counts
+    reactCounts: [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500],
+    
+    // Available emojis (max 6)
+    emojis: ['👍', '❤️', '😂', '😮', '😢', '🔥', '💀', '🥺', '✨'],
+    
+    // Max emojis per request
+    maxEmojis: 6,
+    
+    // Request timeout
+    timeout: 60000
+};
+
+// ============================================
+// VALIDATION FUNCTIONS
+// ============================================
+
+/**
+ * WhatsApp Channel URL එක validate කරන function එක
+ */
+function isValidChannelUrl(url) {
+    const patterns = [
+        /https?:\/\/whatsapp\.com\/channel\/[\w-]+/,
+        /https?:\/\/www\.whatsapp\.com\/channel\/[\w-]+/,
+        /https?:\/\/whatsapp\.com\/channel\/[\w-]+\/\d+/
+    ];
+    return patterns.some(pattern => pattern.test(url));
 }
 
-/** Post ID extract කරන්න */
-function extractPostId(url) {
-  const match = url.match(/\/channel\/([\w-]+)(?:\/(\d+))?/i);
-  if (!match) return null;
-  return { channelId: match[1], postId: match[2] || null };
+/**
+ * Emoji validate කරන function එක
+ */
+function validateEmojis(emojis) {
+    if (!Array.isArray(emojis)) return false;
+    if (emojis.length === 0 || emojis.length > CONFIG.maxEmojis) return false;
+    return emojis.every(e => CONFIG.emojis.includes(e));
 }
 
-/** Reactions send කරන්න — WP React Hub API try කරන්න */
-async function sendReactions(channelUrl, count, emojis) {
-  const payload = {
-    url: channelUrl,
-    channelUrl: channelUrl,
-    postUrl: channelUrl,
-    reactCount: count,
-    count: count,
-    emojis: emojis,
-    reactions: emojis,
-    hasReactionsKeyword: true,
-  };
+/**
+ * React count validate කරන function එක
+ */
+function validateReactCount(count) {
+    return CONFIG.reactCounts.includes(parseInt(count));
+}
 
-  const endpoints = [
-    `${BASE_URL}/api/react`,
-    `${BASE_URL}/api/send-reactions`,
-    `${BASE_URL}/api/react-post`,
-    `${BASE_URL}/api/reactions`,
-    `${BASE_URL}/react`,
-  ];
+// ============================================
+// API FUNCTIONS
+// ============================================
 
-  const headers = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json, text/plain, */*',
-    Origin: BASE_URL,
-    Referer: `${BASE_URL}/`,
-    'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  };
-
-  const errors = [];
-
-  for (const endpoint of endpoints) {
+/**
+ * WP React Hub API එකට reactions යවන function එක
+ */
+async function sendReactionsAPI(channelUrl, reactCount, emojis) {
     try {
-      console.log('[WREACT] Trying:', endpoint);
-
-      const res = await axios.post(endpoint, payload, {
-        headers,
-        timeout: 30000,
-        validateStatus: () => true,
-        maxRedirects: 5,
-      });
-
-      console.log('[WREACT] status:', res.status);
-
-      // 200-299 = success
-      if (res.status >= 200 && res.status < 300) {
-        const data = res.data;
-        // JSON නම් object, නැත්නම් text/HTML
-        if (typeof data === 'object') {
-          // Error field එකක් තියෙනවද බලන්න
-          if (data.success === false || data.error) {
-            errors.push(`${endpoint}: ${data.error || data.message}`);
-            continue;
-          }
-          return { success: true, data, endpoint };
-        }
-        return { success: true, data: String(data).slice(0, 500), endpoint };
-      }
-
-      // 405 = Method not allowed → GET try කරන්න
-      if (res.status === 405) {
-        const getRes = await axios.get(endpoint, {
-          params: payload,
-          headers,
-          timeout: 30000,
-          validateStatus: () => true,
+        console.log(`📤 Sending reactions via API...`);
+        console.log(`   URL: ${channelUrl}`);
+        console.log(`   Count: ${reactCount}`);
+        console.log(`   Emojis: ${emojis.join(' ')}`);
+        
+        const response = await axios.post(`${CONFIG.apiUrl}/api/react`, {
+            url: channelUrl,
+            reactCount: parseInt(reactCount),
+            emojis: emojis
+        }, {
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            timeout: CONFIG.timeout
         });
-        if (getRes.status >= 200 && getRes.status < 300) {
-          return {
+        
+        console.log(`✅ API Response:`, response.data);
+        
+        return {
             success: true,
-            data: typeof getRes.data === 'object' ? getRes.data : String(getRes.data).slice(0, 500),
-            endpoint,
-          };
+            data: response.data,
+            status: response.status
+        };
+        
+    } catch (error) {
+        console.error('❌ API Error:', error.message);
+        
+        if (error.response) {
+            return {
+                success: false,
+                error: error.response.data?.error || error.response.statusText,
+                status: error.response.status
+            };
         }
-      }
-
-      errors.push(`${endpoint}: HTTP ${res.status}`);
-    } catch (e) {
-      errors.push(`${endpoint}: ${e.message}`);
+        
+        return {
+            success: false,
+            error: error.message
+        };
     }
-  }
-
-  return { success: false, error: 'All endpoints failed', details: errors };
 }
+
+/**
+ * Direct Baileys method එකෙන් reactions යවන function එක
+ * (API server එක නැතුව)
+ */
+async function sendReactionsDirect(conn, channelUrl, reactCount, emojis) {
+    try {
+        // Channel URL එකෙන් channel ID එක extract කරන්න
+        const channelIdMatch = channelUrl.match(/whatsapp\.com\/channel\/([\w-]+)/);
+        if (!channelIdMatch) {
+            return {
+                success: false,
+                error: 'Could not extract channel ID from URL'
+            };
+        }
+        
+        const channelId = channelIdMatch[1];
+        const channelJid = `${channelId}@newsletter`;
+        
+        console.log(`📤 Sending reactions directly...`);
+        console.log(`   Channel JID: ${channelJid}`);
+        console.log(`   Count: ${reactCount}`);
+        console.log(`   Emojis: ${emojis.join(' ')}`);
+        
+        // Check if newsletterReactMessage function exists
+        if (typeof conn.newsletterReactMessage !== 'function') {
+            return {
+                success: false,
+                error: 'newsletterReactMessage function not available in this Baileys version'
+            };
+        }
+        
+        // Get channel messages to find the post ID
+        let serverId = null;
+        
+        try {
+            // Try to get recent messages from the channel
+            if (typeof conn.newsletterFetchMessages === 'function') {
+                const messages = await conn.newsletterFetchMessages(
+                    'updates',
+                    channelJid,
+                    null,
+                    10
+                );
+                
+                if (messages && messages.length > 0) {
+                    // Get the latest post's server ID
+                    serverId = messages[0]?.key?.id || messages[0]?.server_id;
+                }
+            }
+        } catch (fetchError) {
+            console.log('Could not fetch messages:', fetchError.message);
+        }
+        
+        // If no serverId, try to extract from URL
+        if (!serverId) {
+            const urlMatch = channelUrl.match(/\/(\d+)$/);
+            if (urlMatch) {
+                serverId = urlMatch[1];
+            }
+        }
+        
+        if (!serverId) {
+            return {
+                success: false,
+                error: 'Could not find post ID. Please use API method instead.'
+            };
+        }
+        
+        // Send reactions using the loop
+        let successCount = 0;
+        let failCount = 0;
+        
+        for (let i = 0; i < reactCount; i++) {
+            const emoji = emojis[i % emojis.length];
+            
+            try {
+                await conn.newsletterReactMessage(channelJid, serverId, emoji);
+                successCount++;
+                
+                // Small delay between reactions
+                if (i < reactCount - 1) {
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                }
+            } catch (reactError) {
+                console.error(`Reaction ${i + 1} failed:`, reactError.message);
+                failCount++;
+            }
+        }
+        
+        return {
+            success: successCount > 0,
+            data: {
+                total: reactCount,
+                successful: successCount,
+                failed: failCount
+            }
+        };
+        
+    } catch (error) {
+        console.error('❌ Direct reaction error:', error.message);
+        return {
+            success: false,
+            error: error.message
+        };
+    }
+}
+
+// ============================================
+// MAIN COMMAND
+// ============================================
 
 cmd({
-  pattern: "wreact",
-  desc: "Send reactions to WhatsApp Channel post",
-  category: "tools",
-  react: "🚀",
-  filename: __filename
+    pattern: 'react4',
+    desc: 'Send reactions to WhatsApp Channel posts (WP React Hub)',
+    category: 'utility',
+    react: '🚀',
+    filename: __filename
 },
-async (conn, mek, m, { from, q, reply }) => {
-  const prefix = ".";
-  const args = q ? q.trim().split(/\s+/) : [];
-
-  if (!args.length) {
-    return conn.sendMessage(
-      from,
-      {
-        text: `🚀 *WP React Hub — WhatsApp Channel Reactions*\n
-📌 *Usage:*
-\`${prefix}wreact <channel_url> [count] [emojis]\`
-
-💡 *Examples:*
-\`${prefix}wreact https://whatsapp.com/channel/xxx/123\`
-\`${prefix}wreact https://whatsapp.com/channel/xxx/123 100 👍 ❤️ 🔥\`
-
-📊 *Counts:* ${AVAILABLE_COUNTS.join(', ')}
-😀 *Emojis:* ${AVAILABLE_EMOJIS.join(' ')}
-
-⚠️ *Note:* Description එකේ 'Reactions' keyword එක add කරන්න ඕන!`,
-      },
-      { quoted: mek }
-    );
-  }
-
-  const channelUrl = args[0];
-
-  if (!validateChannelUrl(channelUrl)) {
-    return conn.sendMessage(
-      from,
-      {
-        text: `❌ *Invalid WhatsApp Channel URL*\n\n💡 Format:\n\`https://whatsapp.com/channel/xxx/123\``,
-      },
-      { quoted: mek }
-    );
-  }
-
-  // Parse count (2nd arg numeric නම්)
-  let count = 10;
-  let emojiStartIdx = 1;
-
-  if (args[1] && /^\d+$/.test(args[1])) {
-    count = parseInt(args[1], 10);
-    emojiStartIdx = 2;
-  }
-
-  // Emojis parse
-  let emojis = args.slice(emojiStartIdx);
-
-  if (!emojis.length) {
-    emojis = ['👍', '❤️', '🔥'];
-  }
-
-  // Max 6 emojis
-  if (emojis.length > 6) {
-    emojis = emojis.slice(0, 6);
-  }
-
-  // Count validate
-  if (count < 1 || count > 10000) {
-    return conn.sendMessage(
-      from,
-      { text: `❌ *Count 1-10000 අතර වෙන්න ඕන*` },
-      { quoted: mek }
-    );
-  }
-
-  const loading = await conn.sendMessage(
-    from,
-    { text: '🚀 *Reactions යවමින්...*' },
-    { quoted: mek }
-  );
-
-  try {
-    const result = await sendReactions(channelUrl, count, emojis);
-
-    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-    if (result.success) {
-      const dataStr =
-        typeof result.data === 'object'
-          ? JSON.stringify(result.data).slice(0, 300)
-          : String(result.data).slice(0, 300);
-
-      const caption = `
-╭───「 🚀 *𝑾𝑹𝑬𝑨𝑪𝑻 𝑺𝑼𝑪𝑪𝑬𝑺𝑺* 」───╮
-│
-│  ✅ *STATUS*  ›  Success
-│  🔗 *URL*     ›  ${channelUrl.slice(0, 40)}...
-│  📊 *COUNT*   ›  ${count}
-│  😀 *EMOJIS*  ›  ${emojis.join(' ')}
-│
-│  📝 *Response:*
-│  ${dataStr}
-│
-╰──────────────────────╯`.trim();
-
-      return conn.sendMessage(from, { text: caption }, { quoted: mek });
-    } else {
-      return conn.sendMessage(
-        from,
-        {
-          text: `❌ *Reactions යවන්න බෑ*\n\n\`${result.error}\`\n\n💡 *Tried endpoints:*\n${(result.details || []).slice(0, 3).join('\n')}`,
-          edit: loading.key,
+async (conn, mek, m, { from, reply, q, sender }) => {
+    try {
+        // No arguments - Show help
+        if (!q) {
+            let helpText = `🚀 *WP REACT HUB*\n\n`;
+            helpText += `*WhatsApp Channel Posts වලට Reactions යවන්න*\n\n`;
+            helpText += `📝 *භාවිතය:*\n`;
+            helpText += `.react4 <channel_url> [count] [emojis...]\n\n`;
+            helpText += `📌 *උදාහරණ:*\n`;
+            helpText += `• .react4 https://whatsapp.com/channel/ABC123\n`;
+            helpText += `• .react4 https://whatsapp.com/channel/ABC123 50\n`;
+            helpText += `• .react4 https://whatsapp.com/channel/ABC123 100 👍 ❤️ 🔥\n\n`;
+            helpText += `🔢 *React Counts:*\n`;
+            helpText += `${CONFIG.reactCounts.join(', ')}\n\n`;
+            helpText += `😀 *Available Emojis (Max 6):*\n`;
+            helpText += `${CONFIG.emojis.join(' ')}\n\n`;
+            helpText += `⚠️ *Note:*\n`;
+            helpText += `• Description එකේ 'Reactions' keyword එක add කරන්න\n`;
+            helpText += `• Max 6 emojis\n`;
+            helpText += `• Default: 10 reactions with 👍\n\n`;
+            helpText += `⚡ *Powered by ZETA MD*`;
+            
+            return reply(helpText);
         }
-      );
+        
+        // Parse arguments
+        const parts = q.trim().split(/\s+/);
+        const channelUrl = parts[0];
+        
+        // Default values
+        let reactCount = 10;
+        let emojis = ['👍'];
+        
+        // Parse count (if provided)
+        if (parts[1] && /^\d+$/.test(parts[1])) {
+            reactCount = parseInt(parts[1]);
+        }
+        
+        // Parse emojis (if provided)
+        const emojiParts = parts.slice(2).filter(p => CONFIG.emojis.includes(p));
+        if (emojiParts.length > 0) {
+            emojis = emojiParts.slice(0, CONFIG.maxEmojis);
+        }
+        
+        // ============================================
+        // VALIDATION
+        // ============================================
+        
+        // Validate URL
+        if (!isValidChannelUrl(channelUrl)) {
+            return reply(`❌ *වලංගු WhatsApp Channel URL එකක් නොවේ!*\n\n` +
+                        `📝 *නිවැරදි Format:*\n` +
+                        `https://whatsapp.com/channel/ABC123\n\n` +
+                        `📌 *උදාහරණ:*\n` +
+                        `.react4 https://whatsapp.com/channel/ABC123 50 👍 ❤️`);
+        }
+        
+        // Validate count
+        if (!validateReactCount(reactCount)) {
+            return reply(`❌ *වලංගු React Count එකක් නොවේ!*\n\n` +
+                        `🔢 *Available:* ${CONFIG.reactCounts.join(', ')}`);
+        }
+        
+        // Validate emojis
+        if (!validateEmojis(emojis)) {
+            return reply(`❌ *වලංගු Emojis නොවේ!*\n\n` +
+                        `😀 *Available:* ${CONFIG.emojis.join(' ')}\n` +
+                        `📊 *Max:* ${CONFIG.maxEmojis} emojis`);
+        }
+        
+        // ============================================
+        // SEND REACTIONS
+        // ============================================
+        
+        // Initial message
+        const initialMsg = await reply(`🚀 *Reactions යවමින්...*\n\n` +
+                                      `🔗 *URL:* ${channelUrl}\n` +
+                                      `🔢 *Count:* ${reactCount}\n` +
+                                      `😀 *Emojis:* ${emojis.join(' ')}\n\n` +
+                                      `⏳ *කරුණාකර රැඳී සිටින්න...*`);
+        
+        // Try API first, fallback to direct
+        let result;
+        
+        try {
+            // Try API method
+            result = await sendReactionsAPI(channelUrl, reactCount, emojis);
+            
+            // If API fails, try direct method
+            if (!result.success) {
+                console.log('API failed, trying direct method...');
+                result = await sendReactionsDirect(conn, channelUrl, reactCount, emojis);
+            }
+        } catch (apiError) {
+            console.log('API error, trying direct method...');
+            result = await sendReactionsDirect(conn, channelUrl, reactCount, emojis);
+        }
+        
+        // ============================================
+        // SEND RESULT
+        // ============================================
+        
+        if (result.success) {
+            let successText = `✅ *Reactions යැවීම සාර්ථකයි!*\n\n`;
+            successText += `🔗 *URL:* ${channelUrl}\n`;
+            successText += `🔢 *Count:* ${reactCount}\n`;
+            successText += `😀 *Emojis:* ${emojis.join(' ')}\n\n`;
+            
+            if (result.data) {
+                if (result.data.successful !== undefined) {
+                    successText += `📊 *Successful:* ${result.data.successful}\n`;
+                    successText += `❌ *Failed:* ${result.data.failed || 0}\n\n`;
+                }
+            }
+            
+            successText += `⚡ *Powered by ZETA MD*`;
+            
+            await conn.sendMessage(from, {
+                text: successText,
+                edit: initialMsg.key
+            });
+        } else {
+            let errorText = `❌ *Reactions යැවීම අසාර්ථකයි!*\n\n`;
+            errorText += `⚠️ *Error:* ${result.error}\n\n`;
+            errorText += `💡 *උපදෙස්:*\n`;
+            errorText += `• Channel URL එක check කරන්න\n`;
+            errorText += `• Description එකේ 'Reactions' keyword එක add කරලාද බලන්න\n`;
+            errorText += `• API server එක running ද බලන්න\n`;
+            errorText += `• නැවත උත්සාහ කරන්න\n\n`;
+            errorText += `⚡ *Powered by ZETA MD*`;
+            
+            await conn.sendMessage(from, {
+                text: errorText,
+                edit: initialMsg.key
+            });
+        }
+        
+    } catch (error) {
+        console.error('React4 command error:', error);
+        
+        let errorMessage = `❌ *Error සිදු විය!*\n\n`;
+        errorMessage += `⚠️ *Message:* ${error.message}\n\n`;
+        errorMessage += `කරුණාකර නැවත උත්සාහ කරන්න.\n\n`;
+        errorMessage += `⚡ *Powered by ZETA MD*`;
+        
+        await reply(errorMessage);
     }
-  } catch (err) {
-    console.error('WReact Error:', err.message);
-    await conn
-      .sendMessage(from, {
-        text: `❌ *Error:*\n\`${err.message}\``,
-        edit: loading.key,
-      })
-      .catch(() => {});
-  }
 });
