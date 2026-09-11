@@ -87,7 +87,6 @@ async (conn, mek, m, { from, reply }) => {
 
 〔 🔥 *QUICK MENU* 〕
 1️⃣  🏓 *PING*
-2️⃣  📂 *MENU*
 
 > ⚡ *ZETA MINI IS READY*
 > 💀 *FAST • SMART • POWERFUL*
@@ -96,65 +95,24 @@ async (conn, mek, m, { from, reply }) => {
 `.trim();
         }
 
-        // 📤 ඡායාරූපය සමඟ පණිවිඩය යවන්න + BUTTON
-        try {
-
-            await conn.sendMessage(
-                from,
-                {
-                    image: { url: 'https://files.catbox.moe/rtv1a4.jpg' },
-                    caption: aliveMessage,
-                    footer: '⚡ ZETA MINI',
-                    buttons: [
-                        {
-                            buttonId: `${prefix}menu`,
-                            buttonText: { displayText: '📂 ɢᴇᴛ ᴍᴇɴᴜ' },
-                            type: 1
-                        },
-                        {
-                            buttonId: `${prefix}ping`,
-                            buttonText: { displayText: '🏓 ᴘɪɴɢ' },
-                            type: 1
-                        }
-                    ],
-                    headerType: 4,
-                    viewOnce: true,
-                    contextInfo: {
-                        forwardingScore: 999,
-                        isForwarded: true,
-                        forwardedNewsletterMessageInfo: {
-                            newsletterJid: '120363184478475541@newsletter',
-                            newsletterName: 'ZETA MINI',
-                            serverMessageId: -1
-                        }
+        // 📤 ඡායාරූපය සමඟ පණිවිඩය යවන්න
+        await conn.sendMessage(
+            from,
+            {
+                image: { url: 'https://files.catbox.moe/rtv1a4.jpg' },
+                caption: aliveMessage,
+                contextInfo: {
+                    forwardingScore: 999,
+                    isForwarded: true,
+                    forwardedNewsletterMessageInfo: {
+                        newsletterJid: '120363184478475541@newsletter',
+                        newsletterName: 'ZETA MINI',
+                        serverMessageId: -1
                     }
-                },
-                { quoted: mek }
-            );
-
-        } catch (btnError) {
-
-            // Button fail → plain image fallback
-            console.error('⚠️ Button send failed, fallback:', btnError?.message);
-
-            await conn.sendMessage(
-                from,
-                {
-                    image: { url: 'https://files.catbox.moe/rtv1a4.jpg' },
-                    caption: aliveMessage,
-                    contextInfo: {
-                        forwardingScore: 999,
-                        isForwarded: true,
-                        forwardedNewsletterMessageInfo: {
-                            newsletterJid: '120363184478475541@newsletter',
-                            newsletterName: 'ZETA MINI',
-                            serverMessageId: -1
-                        }
-                    }
-                },
-                { quoted: mek }
-            );
-        }
+                }
+            },
+            { quoted: mek }
+        );
 
         // Wait for 1 / 2
         const replyMsg = await new Promise((resolve) => {
