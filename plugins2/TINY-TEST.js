@@ -8,13 +8,13 @@ const config = require('../config');
 // ===== CONFIGURATION =====
 // ============================================
 const API_URL = 'https://tinyurl.com/api-create.php';
-const MAX_URLS_PER_BATCH = 50;  // Max URLs per request
+const MAX_URLS_PER_BATCH = 50;
 const REQUEST_TIMEOUT = 30000;
 const MAX_RETRIES = 3;
-const DELAY_BETWEEN = 500; // ms delay between requests
+const DELAY_BETWEEN = 500;
 
 // ============================================
-// ===== FANCY TEXT STYLES =====
+// ===== FANCY TEXT STYLES (FIXED) =====
 // ============================================
 const fancy = {
     bold: (text) => {
@@ -53,6 +53,18 @@ const fancy = {
             '5': '𝟝', '6': '𝟞', '7': '𝟟', '8': '𝟠', '9': '𝟡'
         };
         return text.split('').map(char => map[char] || char).join('');
+    },
+    // ✅ FIXED: mono function added
+    mono: (text) => {
+        return `\`${text}\``;
+    },
+    // ✅ FIXED: underline function added
+    underline: (text) => {
+        return `__${text}__`;
+    },
+    // ✅ FIXED: strikethrough function added
+    strike: (text) => {
+        return `~~${text}~~`;
     }
 };
 
@@ -64,7 +76,6 @@ function extractUrls(text) {
     if (!text) return [];
     const urlRegex = /https?:\/\/[^\s<>"'\)]+/gi;
     const matches = text.match(urlRegex) || [];
-    // Remove duplicates
     return [...new Set(matches)];
 }
 
@@ -118,7 +129,6 @@ async function shortenUrl(longUrl, attempt = 1) {
         return { success: true, shortUrl: result, originalUrl: longUrl };
 
     } catch (error) {
-        // Retry logic
         if (attempt < MAX_RETRIES) {
             const delay = Math.pow(2, attempt - 1) * 500 + Math.random() * 500;
             await sleep(delay);
@@ -132,7 +142,7 @@ async function shortenUrl(longUrl, attempt = 1) {
 // ===== BULK SHORTEN =====
 // ============================================
 
-async function bulkShorten(urls, onProgress) {
+async function bulkShorten(urls) {
     const results = [];
     let successCount = 0;
     let failCount = 0;
@@ -145,11 +155,6 @@ async function bulkShorten(urls, onProgress) {
         if (result.success) successCount++;
         else failCount++;
 
-        if (onProgress) {
-            onProgress(i + 1, urls.length, successCount, failCount);
-        }
-
-        // Delay between requests to avoid rate limits
         if (i < urls.length - 1) {
             await sleep(DELAY_BETWEEN);
         }
@@ -174,35 +179,24 @@ async (conn, mek, m, { from, reply, args, sender }) => {
     try {
         const prefix = config.PREFIX || '.';
 
-        // ============================================
-        // ===== COLLECT URLs (args + quoted) =====
-        // ============================================
+        // Collect URLs
         let allUrls = [];
 
-        // From command args
         const argText = args.join(' ').trim();
         if (argText) {
             const urlMatches = extractUrls(argText);
             allUrls.push(...urlMatches);
         }
 
-        // From quoted message
         if (m.quoted) {
-            const quotedText =
-                m.quoted.text ||
-                m.quoted.caption ||
-                m.quoted.body ||
-                '';
+            const quotedText = m.quoted.text || m.quoted.caption || m.quoted.body || '';
             const quotedUrls = extractUrls(quotedText);
             allUrls.push(...quotedUrls);
         }
 
-        // Remove duplicates
         allUrls = [...new Set(allUrls)];
 
-        // ============================================
-        // ===== NO URLS =====
-        // ============================================
+        // No URLs
         if (allUrls.length === 0) {
             return reply(`🔗 **${fancy.bold('TINYURL BULK SHORTENER')}**
 
@@ -223,21 +217,17 @@ ${fancy.bold('Features:')}
 ${fancy.italic('Powered by ZETA MD')}`);
         }
 
-        // ============================================
-        // ===== LIMIT CHECK =====
-        // ============================================
+        // Limit check
         if (allUrls.length > MAX_URLS_PER_BATCH) {
             return reply(`⚠️ **${fancy.bold('Too many URLs')}**
 
-${fancy.bold('Maximum')}: ${fancy.doubleStruck(String(MAX_URLS_PER_BATCH))} ${fancy.bold('URLs per batch')}
-${fancy.bold('Found')}: ${fancy.doubleStruck(String(allUrls.length))} ${fancy.bold('URLs')}
+${fancy.bold('Maximum')}: ${fancy.doubleStruck(String(MAX_URLS_PER_BATCH))}
+${fancy.bold('Found')}: ${fancy.doubleStruck(String(allUrls.length))}
 
 💡 ${fancy.italic('Please split into smaller batches.')}`);
         }
 
-        // ============================================
-        // ===== VALIDATE URLs =====
-        // ============================================
+        // Validate
         const validUrls = allUrls.filter(validateUrl);
         const invalidUrls = allUrls.filter(u => !validateUrl(u));
 
@@ -247,30 +237,21 @@ ${fancy.bold('Found')}: ${fancy.doubleStruck(String(allUrls.length))} ${fancy.bo
 💡 ${fancy.italic('URLs must start with http:// or https://')}`);
         }
 
-        // ============================================
-        // ===== PROCESS =====
-        // ============================================
+        // Process
         const loading = await reply(`🔗 **${fancy.bold('BULK SHORTENING')}**
 
-📊 ${fancy.bold('Total')}: ${fancy.doubleStruck(String(validUrls.length))} ${fancy.bold('URLs')}
-⏳ ${fancy.italic('Processing...')}
-
-${fancy.italic('This may take a few moments.')}`);
+📊 ${fancy.bold('Total')}: ${fancy.doubleStruck(String(validUrls.length))}
+⏳ ${fancy.italic('Processing...')}`);
 
         try {
             const startTime = Date.now();
             const { results, successCount, failCount } = await bulkShorten(validUrls);
             const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
 
-            // ============================================
-            // ===== BUILD RESULT =====
-            // ============================================
             const successResults = results.filter(r => r.success);
             const failedResults = results.filter(r => !r.success);
 
             let msg = `✅ **${fancy.bold('BULK SHORTENING COMPLETE')}**\n\n`;
-
-            // Summary
             msg += `📊 **${fancy.bold('Summary')}**\n`;
             msg += `${fancy.bold('Total')}: ${fancy.doubleStruck(String(validUrls.length))}\n`;
             msg += `✅ ${fancy.bold('Success')}: ${fancy.doubleStruck(String(successCount))}\n`;
@@ -281,43 +262,32 @@ ${fancy.italic('This may take a few moments.')}`);
             }
             msg += `\n`;
 
-            // Success results
             if (successResults.length > 0) {
                 msg += `✅ **${fancy.bold('Shortened URLs')}**\n`;
                 msg += `${'─'.repeat(30)}\n`;
-
                 successResults.slice(0, 20).forEach((r, i) => {
                     msg += `${fancy.doubleStruck(String(i + 1))}. ${r.shortUrl}\n`;
                 });
-
                 if (successResults.length > 20) {
                     msg += `\n${fancy.italic(`... and ${successResults.length - 20} more`)}\n`;
                 }
                 msg += `\n`;
             }
 
-            // Failed URLs
             if (failedResults.length > 0) {
                 msg += `❌ **${fancy.bold('Failed URLs')}**\n`;
                 failedResults.slice(0, 5).forEach((r, i) => {
                     msg += `${fancy.doubleStruck(String(i + 1))}. ${truncate(r.originalUrl, 40)}\n`;
                     msg += `   ${fancy.italic(`Error: ${r.error}`)}\n`;
                 });
-                if (failedResults.length > 5) {
-                    msg += `\n${fancy.italic(`... and ${failedResults.length - 5} more`)}\n`;
-                }
                 msg += `\n`;
             }
 
-            // Invalid URLs
             if (invalidUrls.length > 0) {
                 msg += `⚠️ **${fancy.bold('Invalid URLs')}**\n`;
                 invalidUrls.slice(0, 3).forEach((u, i) => {
                     msg += `${fancy.doubleStruck(String(i + 1))}. ${truncate(u, 40)}\n`;
                 });
-                if (invalidUrls.length > 3) {
-                    msg += `${fancy.italic(`... and ${invalidUrls.length - 3} more`)}\n`;
-                }
                 msg += `\n`;
             }
 
@@ -325,7 +295,6 @@ ${fancy.italic('This may take a few moments.')}`);
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-            // Handle long messages
             if (msg.length > 4000) {
                 const parts = msg.match(/[\s\S]{1,3800}/g) || [];
                 for (const part of parts) {
@@ -335,7 +304,6 @@ ${fancy.italic('This may take a few moments.')}`);
                 await reply(msg);
             }
 
-            // Send success reaction
             await conn.sendMessage(from, {
                 react: { text: '✅', key: mek.key }
             }).catch(() => {});
@@ -368,7 +336,6 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         const prefix = config.PREFIX || '.';
         let longUrl = args.join(' ').trim();
 
-        // Extract from quoted if no args
         if (!longUrl && m.quoted) {
             const quotedText = m.quoted.text || m.quoted.caption || m.quoted.body || '';
             const urls = extractUrls(quotedText);
