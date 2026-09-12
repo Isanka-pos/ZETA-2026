@@ -215,7 +215,7 @@ async (conn, mek, m, { from, reply, args, sender, isOwner: ctxIsOwner }) => {
             : isOwnerFallback(sender);
 
         if (!ownerCheck) {
-            return reply(`🔒 **${fancy.bold('OWNER ONLY COMMAND')}**
+            return reply(`🔒 *${fancy.bold('OWNER ONLY COMMAND')}*
 
 ❌ ඔබට මෙම command එක භාවිතා කිරීමට අවසර නැත.
 
@@ -239,7 +239,7 @@ ${fancy.italic('Powered by ZETA MD')}`);
         // ===== NO ARGS =====
         // ============================================
         if (!inputText) {
-            return reply(`📊 **${fancy.bold('WHATSAPP CHANNEL REACT')}** 🔒
+            return reply(`📊 *${fancy.bold('WHATSAPP CHANNEL REACT')}* 🔒
 
 ${fancy.bold('🔒 Owner Only Command')}
 
@@ -303,7 +303,7 @@ ${fancy.mono('https://whatsapp.com/channel/CHANNEL_ID/POST_NUMBER')}`);
         const disallowedEmojis = allEmojis.filter(e => !ALLOWED_EMOJIS.includes(e));
 
         if (allEmojis.length === 0) {
-            return reply(`❌ **${fancy.bold('No emoji found')}**
+            return reply(`❌ *${fancy.bold('No emoji found')}*
 
 ${fancy.bold('Allowed Emojis:')}
 👍  ❤️  😂  😮  😢  🔥  💀  🥺  ✨
@@ -334,7 +334,7 @@ ${fancy.bold('Allowed Emojis:')}
         // ============================================
         // ===== SHOW PROCESSING =====
         // ============================================
-        const loading = await reply(`📊 **${fancy.bold('ADDING REACTIONS')}** 🔒
+        const loading = await reply(`📊 *${fancy.bold('ADDING REACTIONS')}* 🔒
 
 🔗 ${fancy.bold('Channel')}: ${fancy.italic(truncate(channelUrl, 50))}
 👥 ${fancy.bold('Count')}: ${fancy.doubleStruck(String(count))}
@@ -360,7 +360,7 @@ ${fancy.bold('Allowed Emojis:')}
             );
 
             if (isSuccess) {
-                let successMsg = `✅ **${fancy.bold('REACTIONS ADDED')}**\n\n`;
+                let successMsg = `✅ *${fancy.bold('REACTIONS ADDED')}*\n\n`;
 
                 successMsg += `📊 **${fancy.bold('Details')}**\n`;
                 successMsg += `🔗 ${fancy.bold('Channel')}: ${fancy.italic(truncate(channelUrl, 50))}\n`;
