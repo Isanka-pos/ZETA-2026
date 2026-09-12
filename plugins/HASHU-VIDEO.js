@@ -11,15 +11,6 @@ const API_KEY = 'chama_api_3daf60150f2638c85758346a13162706';
 const API_BASE = 'https://api.chamindu.site/api/v1/youtube/mp4';
 const DEFAULT_QUALITY = '720p';
 
-// Emoji trigger patterns (3 emojis)
-const EMOJI_TRIGGERS = [
-    '🎬🎬🎬',
-    '📥📥📥',
-    '🎥🎥🎥',
-    '📹📹📹',
-    '🎞️🎞️🎞️'
-];
-
 // ============================================
 // ===== API FUNCTIONS =====
 // ============================================
@@ -230,59 +221,73 @@ Powered by ZETA MD`);
 });
 
 // ============================================
-// ===== EMOJI TRIGGER HANDLER =====
+// ===== MESSAGE HANDLER FOR EMOJI TRIGGERS =====
+// ============================================
+
+// This will be called from the main message handler
+// We'll add a listener to the connection
+if (typeof module !== 'undefined' && module.exports) {
+    // Register message listener for emoji triggers
+    const originalOnMessage = global.onMessage || null;
+    
+    global.onMessage = async function(conn, mek, m, from, reply) {
+        try {
+            const body = m.body || '';
+            
+            // Check for emoji triggers (3 emojis + URL)
+            const emojiTriggerPattern = /^([\u{1F300}-\u{1F9FF}]{3})\s+(https?:\/\/[^\s]+)/u;
+            const match = body.match(emojiTriggerPattern);
+            
+            if (match) {
+                const url = match[2];
+                const videoId = extractVideoId(url);
+                
+                if (videoId) {
+                    await processVideoDownload(conn, mek, from, reply, url);
+                    return true;
+                }
+            }
+
+            // Also check for 3 same emojis + URL
+            const sameEmojiPattern = /^(.{6,12})\s+(https?:\/\/[^\s]+)/u;
+            const sameMatch = body.match(sameEmojiPattern);
+            if (sameMatch) {
+                const emojiPart = sameMatch[1];
+                const url = sameMatch[2];
+                
+                // Check if emojiPart is mostly emojis
+                if (/^[\u{1F300}-\u{1F9FF}]{3}$/u.test(emojiPart.trim())) {
+                    const videoId = extractVideoId(url);
+                    if (videoId) {
+                        await processVideoDownload(conn, mek, from, reply, url);
+                        return true;
+                    }
+                }
+            }
+            
+            return false;
+        } catch (error) {
+            console.error('Emoji trigger error:', error);
+            return false;
+        }
+    };
+}
+
+// ============================================
+// ===== COMMAND FOR EMOJI TRIGGER =====
 // ============================================
 
 cmd({
-    pattern: '.*',
+    pattern: '🎬🎬🎬',
     desc: 'Emoji trigger for video download',
     category: 'download',
     react: '🎬',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, body, sender }) => {
-
-    try {
-        if (!body) return;
-
-        const text = body.trim();
-
-        // Check for emoji triggers (3 emojis)
-        for (const trigger of EMOJI_TRIGGERS) {
-            if (text.startsWith(trigger)) {
-                // Extract YouTube URL from message
-                const url = extractYouTubeUrl(text);
-                
-                if (!url) {
-                    return reply(`❌ Please provide a YouTube URL with the emoji!
-
-Example:
-🎬🎬🎬 https://youtu.be/dQw4w9WgXcQ`);
-                }
-
-                await processVideoDownload(conn, mek, from, reply, url);
-                return;
-            }
-        }
-
-        // Check for 3 emoji pattern (any 3 emojis)
-        const emojiPattern = /^([\u{1F300}-\u{1F9FF}]{3})\s+(.+)$/u;
-        const match = text.match(emojiPattern);
-        
-        if (match) {
-            const emojis = match[1];
-            const content = match[2].trim();
-            
-            // Check if content has YouTube URL
-            const url = extractYouTubeUrl(content) || extractYouTubeUrl(text);
-            
-            if (url) {
-                await processVideoDownload(conn, mek, from, reply, url);
-                return;
-            }
-        }
-
-    } catch (error) {
-        console.error('❌ EMOJI TRIGGER ERROR:', error);
+async (conn, mek, m, { from, reply, args, sender }) => {
+    const url = args.join(' ').trim();
+    if (!url) {
+        return reply(`❌ Please provide a YouTube URL!\n\nExample:\n🎬🎬🎬 https://youtu.be/dQw4w9WgXcQ`);
     }
+    await processVideoDownload(conn, mek, from, reply, url);
 });
