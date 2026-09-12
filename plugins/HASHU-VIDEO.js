@@ -51,8 +51,8 @@ async function downloadVideo(url) {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                 'Accept': 'video/mp4, */*'
             },
-            timeout: 300000,
-            maxContentLength: 2 * 1024 * 1024 * 1024
+            timeout: 300000, // 5 minutes
+            maxContentLength: 2 * 1024 * 1024 * 1024 // 2GB
         });
 
         return Buffer.from(res.data);
@@ -82,86 +82,6 @@ function extractVideoId(url) {
         if (match) return match[1];
     }
     return null;
-}
-
-function extractYouTubeUrl(text) {
-    const patterns = [
-        /(https?:\/\/(?:www\.)?youtube\.com\/watch\?v=[^\s&]+)/i,
-        /(https?:\/\/youtu\.be\/[^\s]+)/i,
-        /(https?:\/\/(?:www\.)?youtube\.com\/shorts\/[^\s]+)/i,
-        /(https?:\/\/(?:www\.)?youtube\.com\/embed\/[^\s]+)/i
-    ];
-    for (const pattern of patterns) {
-        const match = text.match(pattern);
-        if (match) return match[1];
-    }
-    return null;
-}
-
-// ============================================
-// ===== VIDEO DOWNLOAD FUNCTION =====
-// ============================================
-
-async function processVideoDownload(conn, mek, from, reply, url) {
-    const videoId = extractVideoId(url);
-    if (!videoId) {
-        return reply(`❌ Invalid YouTube URL!
-
-Please provide a valid YouTube URL.
-
-Example:
-.video https://youtu.be/dQw4w9WgXcQ`);
-    }
-
-    const loading = await reply(`🔍 Fetching video...\n⏳ Please wait...`);
-
-    try {
-        const videoData = await getVideoData(url, DEFAULT_QUALITY);
-
-        if (!videoData.download_url) {
-            return reply(`❌ Download link not available\n\nTry another video.`);
-        }
-
-        await conn.sendMessage(from, {
-            text: `📥 Downloading 720p...\n🎬 ${videoData.title.slice(0, 40)}...`,
-            edit: loading.key
-        }).catch(() => {});
-
-        const videoBuffer = await downloadVideo(videoData.download_url);
-        const size = formatSize(videoBuffer.length);
-
-        const caption = `✅ Video Downloaded
-
-📌 ${videoData.title}
-🎬 Quality: ${videoData.quality || DEFAULT_QUALITY}
-📦 Size: ${size}
-🔗 Engine: ${videoData.engine || 'Direct CDN'}
-
-⚡ Powered by ZETA MD`;
-
-        await conn.sendMessage(from, {
-            video: videoBuffer,
-            caption: caption,
-            mimetype: 'video/mp4',
-            fileName: `${videoData.title.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 50)}.mp4`
-        }, { quoted: mek });
-
-        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-        await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
-
-    } catch (error) {
-        console.error('❌ VIDEO ERROR:', error);
-        await reply(`❌ Failed to download video
-
-\`${error.message}\`
-
-💡 Tips:
-• Make sure the URL is correct
-• Try a different video
-• The API may be temporarily busy
-
-⚡ Powered by ZETA MD`);
-    }
 }
 
 // ============================================
@@ -194,10 +114,6 @@ Examples:
 ${prefix}video https://youtu.be/dQw4w9WgXcQ
 ${prefix}video https://www.youtube.com/watch?v=dQw4w9WgXcQ
 
-Emoji Trigger:
-🎬🎬🎬 <youtube_url>
-📥📥📥 <youtube_url>
-
 Quality: 720p (HD)
 
 Features:
@@ -210,9 +126,80 @@ Powered by ZETA MD`);
         }
 
         // ============================================
-        // ===== PROCESS DOWNLOAD =====
+        // ===== VALIDATE YOUTUBE URL =====
         // ============================================
-        await processVideoDownload(conn, mek, from, reply, query);
+        const videoId = extractVideoId(query);
+        if (!videoId) {
+            return reply(`❌ Invalid YouTube URL!
+
+Please provide a valid YouTube URL.
+
+Example:
+${prefix}video https://youtu.be/dQw4w9WgXcQ`);
+        }
+
+        // ============================================
+        // ===== FETCH VIDEO INFO =====
+        // ============================================
+        const loading = await reply(`🔍 Fetching video...\n⏳ Please wait...`);
+
+        try {
+            const videoData = await getVideoData(query, DEFAULT_QUALITY);
+
+            if (!videoData.download_url) {
+                return reply(`❌ Download link not available\n\nTry another video.`);
+            }
+
+            await conn.sendMessage(from, {
+                text: `📥 Downloading 720p...\n🎬 ${videoData.title.slice(0, 40)}...`,
+                edit: loading.key
+            }).catch(() => {});
+
+            // ============================================
+            // ===== DOWNLOAD VIDEO =====
+            // ============================================
+            const videoBuffer = await downloadVideo(videoData.download_url);
+            const size = formatSize(videoBuffer.length);
+
+            // ============================================
+            // ===== SEND VIDEO =====
+            // ============================================
+            const caption = `✅ Video Downloaded
+
+📌 ${videoData.title}
+🎬 Quality: ${videoData.quality || DEFAULT_QUALITY}
+📦 Size: ${size}
+🔗 Engine: ${videoData.engine || 'Direct CDN'}
+
+⚡ Powered by ZETA MD`;
+
+            await conn.sendMessage(from, {
+                video: videoBuffer,
+                caption: caption,
+                mimetype: 'video/mp4',
+                fileName: `${videoData.title.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 50)}.mp4`
+            }, { quoted: mek });
+
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+            // Send success reaction
+            await conn.sendMessage(from, {
+                react: { text: '✅', key: mek.key }
+            }).catch(() => {});
+
+        } catch (error) {
+            console.error('❌ VIDEO ERROR:', error);
+            await reply(`❌ Failed to download video
+
+\`${error.message}\`
+
+💡 Tips:
+• Make sure the URL is correct
+• Try a different video
+• The API may be temporarily busy
+
+⚡ Powered by ZETA MD`);
+        }
 
     } catch (error) {
         console.error('❌ VIDEO ERROR:', error);
@@ -220,74 +207,3 @@ Powered by ZETA MD`);
     }
 });
 
-// ============================================
-// ===== MESSAGE HANDLER FOR EMOJI TRIGGERS =====
-// ============================================
-
-// This will be called from the main message handler
-// We'll add a listener to the connection
-if (typeof module !== 'undefined' && module.exports) {
-    // Register message listener for emoji triggers
-    const originalOnMessage = global.onMessage || null;
-    
-    global.onMessage = async function(conn, mek, m, from, reply) {
-        try {
-            const body = m.body || '';
-            
-            // Check for emoji triggers (3 emojis + URL)
-            const emojiTriggerPattern = /^([\u{1F300}-\u{1F9FF}]{3})\s+(https?:\/\/[^\s]+)/u;
-            const match = body.match(emojiTriggerPattern);
-            
-            if (match) {
-                const url = match[2];
-                const videoId = extractVideoId(url);
-                
-                if (videoId) {
-                    await processVideoDownload(conn, mek, from, reply, url);
-                    return true;
-                }
-            }
-
-            // Also check for 3 same emojis + URL
-            const sameEmojiPattern = /^(.{6,12})\s+(https?:\/\/[^\s]+)/u;
-            const sameMatch = body.match(sameEmojiPattern);
-            if (sameMatch) {
-                const emojiPart = sameMatch[1];
-                const url = sameMatch[2];
-                
-                // Check if emojiPart is mostly emojis
-                if (/^[\u{1F300}-\u{1F9FF}]{3}$/u.test(emojiPart.trim())) {
-                    const videoId = extractVideoId(url);
-                    if (videoId) {
-                        await processVideoDownload(conn, mek, from, reply, url);
-                        return true;
-                    }
-                }
-            }
-            
-            return false;
-        } catch (error) {
-            console.error('Emoji trigger error:', error);
-            return false;
-        }
-    };
-}
-
-// ============================================
-// ===== COMMAND FOR EMOJI TRIGGER =====
-// ============================================
-
-cmd({
-    pattern: '🎬🎬🎬',
-    desc: 'Emoji trigger for video download',
-    category: 'download',
-    react: '🎬',
-    filename: __filename
-},
-async (conn, mek, m, { from, reply, args, sender }) => {
-    const url = args.join(' ').trim();
-    if (!url) {
-        return reply(`❌ Please provide a YouTube URL!\n\nExample:\n🎬🎬🎬 https://youtu.be/dQw4w9WgXcQ`);
-    }
-    await processVideoDownload(conn, mek, from, reply, url);
-});
