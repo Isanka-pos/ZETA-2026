@@ -9,29 +9,13 @@ const config = require('../config');
 // ============================================
 const API_KEY = 'chama_api_3daf60150f2638c85758346a13162706';
 const API_BASE = 'https://api.chamindu.site/api/v1/youtube/mp4';
-
-// ============================================
-// ===== STATE MANAGEMENT =====
-// ============================================
-const pending = new Map();
-const PENDING_TTL_MS = 3 * 60 * 1000;
-
-function setPending(from, state) {
-    const old = pending.get(from);
-    if (old?.timeout) clearTimeout(old.timeout);
-    state.timeout = setTimeout(() => pending.delete(from), PENDING_TTL_MS);
-    pending.set(from, state);
-}
-
-function getPending(from) {
-    return pending.get(from);
-}
+const DEFAULT_QUALITY = '720p';
 
 // ============================================
 // ===== API FUNCTIONS =====
 // ============================================
 
-async function getVideoData(url, quality = '720p') {
+async function getVideoData(url, quality = DEFAULT_QUALITY) {
     try {
         const apiUrl = `${API_BASE}?url=${encodeURIComponent(url)}&quality=${quality}&api_key=${API_KEY}`;
         console.log('API URL:', apiUrl);
@@ -106,7 +90,7 @@ function extractVideoId(url) {
 
 cmd({
     pattern: 'video',
-    desc: 'Download YouTube videos',
+    desc: 'Download YouTube videos (720p)',
     category: 'download',
     react: '🎬',
     filename: __filename
@@ -116,56 +100,6 @@ async (conn, mek, m, { from, reply, args, sender }) => {
     try {
         const prefix = config.PREFIX || '.';
         const query = args.join(' ').trim();
-
-        // ============================================
-        // ===== HANDLE QUALITY SELECTION =====
-        // ============================================
-        const state = getPending(from);
-        if (state && state.type === 'quality' && query && /^[1-4]$/.test(query)) {
-            const qualities = ['360p', '480p', '720p', '1080p'];
-            const quality = qualities[parseInt(query) - 1];
-
-            if (state.timeout) clearTimeout(state.timeout);
-            pending.delete(from);
-
-            const loading = await reply(`📥 Downloading ${quality}...\n🎬 ${state.title.slice(0, 40)}...`);
-
-            try {
-                const videoData = await getVideoData(state.url, quality);
-
-                if (!videoData.download_url) {
-                    return reply(`❌ Download link not available`);
-                }
-
-                await conn.sendMessage(from, {
-                    text: `📥 Downloading...`,
-                    edit: loading.key
-                }).catch(() => {});
-
-                const videoBuffer = await downloadVideo(videoData.download_url);
-                const size = formatSize(videoBuffer.length);
-
-                await conn.sendMessage(from, {
-                    video: videoBuffer,
-                    caption: `✅ Video Downloaded
-
-📌 ${videoData.title}
-🎬 Quality: ${videoData.quality}
-📦 Size: ${size}
-
-⚡ Powered by ZETA MD`,
-                    mimetype: 'video/mp4',
-                    fileName: `${videoData.title.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 50)}.mp4`
-                }, { quoted: mek });
-
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-            } catch (error) {
-                console.error('Download error:', error);
-                await reply(`❌ Download failed: ${error.message}`);
-            }
-            return;
-        }
 
         // ============================================
         // ===== NO ARGS =====
@@ -180,15 +114,11 @@ Examples:
 ${prefix}video https://youtu.be/dQw4w9WgXcQ
 ${prefix}video https://www.youtube.com/watch?v=dQw4w9WgXcQ
 
-Qualities:
-1️⃣ 360p
-2️⃣ 480p
-3️⃣ 720p
-4️⃣ 1080p
+Quality: 720p (HD)
 
 Features:
 📥 Download YouTube videos
-🎬 Multiple qualities
+🎬 720p quality
 ⚡ Fast & smooth
 📱 Direct to WhatsApp
 
@@ -214,51 +144,52 @@ ${prefix}video https://youtu.be/dQw4w9WgXcQ`);
         const loading = await reply(`🔍 Fetching video...\n⏳ Please wait...`);
 
         try {
-            const videoData = await getVideoData(query, '720p');
+            const videoData = await getVideoData(query, DEFAULT_QUALITY);
 
-            // Store state for quality selection
-            setPending(from, {
-                type: 'quality',
-                url: query,
-                title: videoData.title,
-                videoId: videoData.video_id
-            });
+            if (!videoData.download_url) {
+                return reply(`❌ Download link not available\n\nTry another video.`);
+            }
 
-            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            await conn.sendMessage(from, {
+                text: `📥 Downloading 720p...\n🎬 ${videoData.title.slice(0, 40)}...`,
+                edit: loading.key
+            }).catch(() => {});
 
-            // Send info with quality buttons
-            const caption = `🎬 YOUTUBE VIDEO
+            // ============================================
+            // ===== DOWNLOAD VIDEO =====
+            // ============================================
+            const videoBuffer = await downloadVideo(videoData.download_url);
+            const size = formatSize(videoBuffer.length);
+
+            // ============================================
+            // ===== SEND VIDEO =====
+            // ============================================
+            const caption = `✅ Video Downloaded
 
 📌 ${videoData.title}
-🆔 ${videoData.video_id}
-🎬 Default Quality: ${videoData.quality}
-
-📥 Select Quality:
-1️⃣ 360p
-2️⃣ 480p
-3️⃣ 720p
-4️⃣ 1080p
-
-💡 Reply with the number to download
-⏳ 3 min timeout
+🎬 Quality: ${videoData.quality || DEFAULT_QUALITY}
+📦 Size: ${size}
+🔗 Engine: ${videoData.engine || 'Direct CDN'}
 
 ⚡ Powered by ZETA MD`;
 
-            if (videoData.thumbnail) {
-                try {
-                    await conn.sendMessage(from, {
-                        image: { url: videoData.thumbnail },
-                        caption: caption
-                    }, { quoted: mek });
-                    return;
-                } catch (_) {}
-            }
+            await conn.sendMessage(from, {
+                video: videoBuffer,
+                caption: caption,
+                mimetype: 'video/mp4',
+                fileName: `${videoData.title.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 50)}.mp4`
+            }, { quoted: mek });
 
-            await reply(caption);
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+            // Send success reaction
+            await conn.sendMessage(from, {
+                react: { text: '✅', key: mek.key }
+            }).catch(() => {});
 
         } catch (error) {
             console.error('❌ VIDEO ERROR:', error);
-            await reply(`❌ Failed to fetch video
+            await reply(`❌ Failed to download video
 
 \`${error.message}\`
 
