@@ -216,7 +216,7 @@ async (conn, mek, m, { from, reply, args, sender, isOwner: ctxIsOwner }) => {
             : isOwnerFallback(sender);
 
         if (!ownerCheck) {
-            return reply(`🔒 **${fancy.bold('OWNER ONLY COMMAND')}**
+            return reply(`🔒 *${fancy.bold('OWNER ONLY COMMAND')}*
 
 ❌ ඔබට මෙම command එක භාවිතා කිරීමට අවසර නැත.
 
@@ -237,7 +237,7 @@ ${fancy.italic('Powered by ZETA MD')}`);
         }
 
         if (!inputText) {
-            return reply(`🗜️ **${fancy.bold('WEBSITE TO ZIP')}** 🔒
+            return reply(`🗜️ *${fancy.bold('WEBSITE TO ZIP')}* 🔒
 
 ${fancy.bold('🔒 Owner Only Command')}
 
@@ -277,7 +277,7 @@ ${fancy.mono('Example: https://example.com')}`);
         // ============================================
         // ===== SHOW PROCESSING =====
         // ============================================
-        const loading = await reply(`🗜️ **${fancy.bold('PACKING WEBSITE')}** 🔒
+        const loading = await reply(`🗜️ *${fancy.bold('PACKING WEBSITE')}* 🔒
 
 🌐 ${fancy.bold('URL')}: ${fancy.italic(truncate(targetUrl, 50))}
 
@@ -331,7 +331,7 @@ ${fancy.mono('Example: https://example.com')}`);
             document: fs.readFileSync(tempPath),
             mimetype: 'application/zip',
             fileName: filename,
-            caption: `✅ **${fancy.bold('WEBSITE ZIPPED')}**
+            caption: `✅ *${fancy.bold('WEBSITE ZIPPED')}*
 
 🌐 ${fancy.bold('URL')}: ${fancy.italic(truncate(targetUrl, 50))}
 📦 ${fancy.bold('File')}: ${fancy.italic(filename)}
@@ -362,7 +362,7 @@ ${fancy.mono('Example: https://example.com')}`);
 
 \`${errMsg}\`
 
-💡 **${fancy.bold('Tips:')}**
+💡 *${fancy.bold('Tips:')}*
 • ${fancy.italic('Make sure the URL is reachable publicly')}
 • ${fancy.italic('Some sites block automated fetchers')}
 • ${fancy.italic('Very large sites may exceed the size limit')}
