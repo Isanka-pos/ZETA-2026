@@ -124,6 +124,7 @@ function buildHelpCaption(prefix) {
 🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`;
 }
 
+// 👇 LOADING CAPTION (video එක එන්න කලින්)
 function buildLoadingCaption() {
     return `🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
    🐉 𝒟𝑅𝒜𝒢𝒪𝒩 𝒴𝒯 𝒟𝐿 🐉
@@ -138,6 +139,67 @@ function buildLoadingCaption() {
 🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`;
 }
 
+// 👇 ANIMATED LOADING (frame 1)
+function buildLoadingFrame1() {
+    return `🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+   🐉 𝒟𝑅𝒜𝒢𝒪𝒩 𝒴𝒯 𝒟𝐿 🐉
+🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+
+⚔️ 𝚂𝚝𝚊𝚝𝚞𝚜 ➤ 🔍 𝐹𝑒𝓉𝒸𝒽𝒾𝓃𝑔...
+
+🔥═══════════════🔥
+   ⚡ 𝐵𝓊𝓇𝓃𝒾𝓃𝑔 ▰▱▱▱▱ ⚡
+🔥═══════════════🔥
+
+🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`;
+}
+
+// 👇 ANIMATED LOADING (frame 2)
+function buildLoadingFrame2() {
+    return `🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+   🐉 𝒟𝑅𝒜𝒢𝒪𝒩 𝒴𝒯 𝒟𝐿 🐉
+🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+
+⚔️ 𝚂𝚝𝚊𝚝𝚞𝚜 ➤ 🔍 𝐹𝑒𝓉𝒸𝒽𝒾𝓃𝑔...
+
+🔥═══════════════🔥
+   ⚡ 𝐵𝓊𝓇𝓃𝒾𝓃𝑔 ▰▰▱▱▱ ⚡
+🔥═══════════════🔥
+
+🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`;
+}
+
+// 👇 ANIMATED LOADING (frame 3)
+function buildLoadingFrame3() {
+    return `🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+   🐉 𝒟𝑅𝒜𝒢𝒪𝒩 𝒴𝒯 𝒟𝐿 🐉
+🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+
+⚔️ 𝚂𝚝𝚊𝚝𝚞𝚜 ➤ 🔍 𝐹𝑒𝓉𝒸𝒽𝒾𝓃𝑔...
+
+🔥═══════════════🔥
+   ⚡ 𝐵𝓊𝓇𝓃𝒾𝓃𝑔 ▰▰▰▱▱ ⚡
+🔥═══════════════🔥
+
+🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`;
+}
+
+// 👇 ANIMATED LOADING (frame 4)
+function buildLoadingFrame4() {
+    return `🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+   🐉 𝒟𝑅𝒜𝒢𝒪𝒩 𝒴𝒯 𝒟𝐿 🐉
+🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
+
+⚔️ 𝚂𝚝𝚊𝚝𝚞𝚜 ➤ 🔍 𝐹𝑒𝓉𝒸𝒽𝒾𝓃𝑔...
+
+🔥═══════════════🔥
+   ⚡ 𝐵𝓊𝓇𝓃𝒾𝓃𝑔 ▰▰▰▰▱ ⚡
+🔥═══════════════🔥
+
+🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`;
+}
+
+// 👇 DOWNLOADING CAPTION (title එකත් එක්ක)
 function buildDownloadingCaption(title) {
     const shortTitle = title.length > 40 ? title.slice(0, 40) + '...' : title;
     return `🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
@@ -246,14 +308,49 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         }
 
         // ============================================
-        // ===== FETCH VIDEO INFO =====
+        // ===== STEP 1: SEND LOADING MESSAGE =====
         // ============================================
-        const loading = await reply(buildLoadingCaption());
+        const loading = await conn.sendMessage(from, {
+            text: buildLoadingFrame1()
+        }, { quoted: mek });
+
+        // 👇 Animate the loading message (frame 2, 3, 4)
+        const animateFrames = [
+            buildLoadingFrame2,
+            buildLoadingFrame3,
+            buildLoadingFrame4
+        ];
+
+        let frameIndex = 0;
+        const animationInterval = setInterval(async () => {
+            try {
+                if (frameIndex < animateFrames.length) {
+                    await conn.sendMessage(from, {
+                        text: animateFrames[frameIndex](),
+                        edit: loading.key
+                    });
+                    frameIndex++;
+                } else {
+                    frameIndex = 0; // loop back
+                    await conn.sendMessage(from, {
+                        text: buildLoadingFrame1(),
+                        edit: loading.key
+                    });
+                }
+            } catch (e) {
+                // ignore animation errors
+            }
+        }, 800);
 
         try {
+            // ============================================
+            // ===== STEP 2: FETCH VIDEO INFO =====
+            // ============================================
             const videoData = await getVideoData(query, DEFAULT_QUALITY);
 
             if (!videoData.download_url) {
+                clearInterval(animationInterval);
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 return reply(`🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
    🐉 𝒟𝑅𝒜𝒢𝒪𝒩 𝒴𝒯 𝒟𝐿 🐉
 🔥▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔥
@@ -265,20 +362,24 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 🐲 ᴘᴏᴡᴇʀᴇᴅ ʙʏ ${BOT_NAME} 🐲`);
             }
 
-            // Edit loading message with title
+            // ============================================
+            // ===== STEP 3: EDIT LOADING → DOWNLOADING =====
+            // ============================================
+            clearInterval(animationInterval); // stop animation
+
             await conn.sendMessage(from, {
                 text: buildDownloadingCaption(videoData.title || 'Unknown'),
                 edit: loading.key
             }).catch(() => {});
 
             // ============================================
-            // ===== DOWNLOAD VIDEO =====
+            // ===== STEP 4: DOWNLOAD VIDEO =====
             // ============================================
             const videoBuffer = await downloadVideo(videoData.download_url);
             const size = formatSize(videoBuffer.length);
 
             // ============================================
-            // ===== SEND VIDEO =====
+            // ===== STEP 5: DELETE LOADING & SEND VIDEO =====
             // ============================================
             const caption = buildSuccessCaption(videoData, size);
 
@@ -289,6 +390,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 fileName: `${(videoData.title || 'video').replace(/[^a-zA-Z0-9]/g, '_').slice(0, 50)}.mp4`
             }, { quoted: mek });
 
+            // Delete loading message after video sent
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
             // Send success reaction
@@ -298,6 +400,8 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 
         } catch (error) {
             console.error('❌ VIDEO ERROR:', error);
+
+            clearInterval(animationInterval); // stop animation
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
             await reply(buildErrorCaption(error.message));
         }
