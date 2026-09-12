@@ -11,6 +11,54 @@ const API_KEY = 'Sasa_Dev_Api_e101b64c0549417f720ec1a9fb4f2b938a0214aa';
 const API_URL = 'https://sasa-dev-api.xyz/api/wachannelreact';
 
 // ============================================
+// ===== OWNER CHECK (FALLBACK ONLY) =====
+// ============================================
+// pair.js (ඔයාගේ handler එක) already gives us a properly-computed
+// `isOwner` BOOLEAN in the command context (see pair.js ~line 1244):
+//   isMe || xnumber===senderNumber || config.OWNER_NUMBER===senderNumber || config.OWNER_LID===senderNumber
+// e.g. "bot දාගෙන ඉන්න" (linked/self) number, or config.OWNER_NUMBER/OWNER_LID.
+// The function below is used ONLY if that boolean isn't passed in for
+// some reason — it should basically never run in normal use.
+function getOwnerNumbers() {
+    const owners = [];
+
+    if (config.OWNER_NUMBERS) {
+        if (Array.isArray(config.OWNER_NUMBERS)) {
+            owners.push(...config.OWNER_NUMBERS);
+        } else if (typeof config.OWNER_NUMBERS === 'string') {
+            owners.push(...config.OWNER_NUMBERS.split(',').map(n => n.trim()));
+        }
+    }
+
+    if (config.OWNER) {
+        if (Array.isArray(config.OWNER)) {
+            owners.push(...config.OWNER);
+        } else if (typeof config.OWNER === 'string') {
+            owners.push(config.OWNER);
+        }
+    }
+
+    if (config.OWNER_NUMBER) owners.push(config.OWNER_NUMBER);
+    if (config.OWNER_LID) owners.push(config.OWNER_LID);
+
+    return owners
+        .filter(Boolean)
+        .map(n => String(n).replace(/\D/g, ''))
+        .filter(n => n.length > 0);
+}
+
+function isOwnerFallback(sender) {
+    if (!sender) return false;
+    const senderNumber = String(sender).replace(/\D/g, '');
+    const owners = getOwnerNumbers();
+    if (owners.length === 0) {
+        console.warn('⚠️ No owner numbers configured in config.js');
+        return false;
+    }
+    return owners.some(owner => senderNumber === owner);
+}
+
+// ============================================
 // ===== ALLOWED EMOJIS (ONLY THESE 9) =====
 // ============================================
 const ALLOWED_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '💀', '🥺', '✨'];
@@ -56,9 +104,7 @@ const fancy = {
         };
         return text.split('').map(char => map[char] || char).join('');
     },
-    mono: (text) => {
-        return `\`${text}\``;
-    }
+    mono: (text) => `\`${text}\``
 };
 
 // ============================================
@@ -71,7 +117,6 @@ function extractChannelUrl(text) {
     return match ? match[0].replace(/[)\]>,.]+$/, '') : null;
 }
 
-// ✅ ONLY extract ALLOWED emojis
 function extractAllowedEmojis(text) {
     if (!text) return [];
     const found = [];
@@ -83,7 +128,6 @@ function extractAllowedEmojis(text) {
     return found;
 }
 
-// ✅ Extract ALL emojis (for validation)
 function extractAllEmojis(text) {
     if (!text) return [];
     const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{27BF}\u{FE00}-\u{FEFF}\u{1F000}-\u{1F02F}\u{2764}\u{FE0F}]/gu;
@@ -142,20 +186,45 @@ async function sendReactions(channelUrl, count, emojis) {
 }
 
 // ============================================
-// ===== MAIN COMMAND: .wreact =====
+// ===== MAIN COMMAND: .wreact (OWNER ONLY) =====
 // ============================================
 
 cmd({
     pattern: 'wreact',
-    desc: 'Add reactions to WhatsApp Channel posts',
-    category: 'tools',
+    desc: 'Add reactions to WhatsApp Channel posts (Owner only)',
+    category: 'owner',
     react: '📊',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, sender }) => {
+async (conn, mek, m, { from, reply, args, sender, isOwner: ctxIsOwner }) => {
 
     try {
         const prefix = config.PREFIX || '';
+
+        // ============================================
+        // ===== OWNER VERIFICATION =====
+        // ============================================
+        // pair.js හදලා දෙන `isOwner` කියන්නේ BOOLEAN එකක් (function එකක් නෙවෙයි).
+        // ඒක "bot දාගෙන ඉන්න number එකට" (isMe / xnumber) සහ config.OWNER_NUMBER /
+        // config.OWNER_LID එකට විතරක් true වෙන්නේ. කලින් තිබ්බ
+        // `typeof ctxIsOwner === 'function'` check එක boolean එකක් එක්ක කවදාවත් true
+        // වෙන්නේ නෑ නිසා, real check එක silent ව skip වෙලා, දුර්වල local check
+        // එකට fallback උනා — ඒකයි "owner නෙවෙයි කෙනෙකුටත් command එක වැඩ කරන" bug එක.
+        const ownerCheck = (typeof ctxIsOwner === 'boolean')
+            ? ctxIsOwner
+            : isOwnerFallback(sender);
+
+        if (!ownerCheck) {
+            return reply(`🔒 **${fancy.bold('OWNER ONLY COMMAND')}**
+
+❌ ඔබට මෙම command එක භාවිතා කිරීමට අවසර නැත.
+
+💡 මෙය bot එක දාගෙන ඉන්න number එකට (owner) පමණක් වන command එකකි.
+
+${fancy.italic('Powered by ZETA MD')}`);
+        }
+
+        console.log(`✅ Owner verified: ${sender}`);
 
         // ============================================
         // ===== COLLECT INPUT =====
@@ -170,7 +239,9 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         // ===== NO ARGS =====
         // ============================================
         if (!inputText) {
-            return reply(`📊 **${fancy.bold('WHATSAPP CHANNEL REACT')}**
+            return reply(`📊 **${fancy.bold('WHATSAPP CHANNEL REACT')}** 🔒
+
+${fancy.bold('🔒 Owner Only Command')}
 
 ${fancy.bold('Usage:')}
 ${fancy.mono(`${prefix}wreact <channel_url> <count> <emoji>`)}
@@ -181,11 +252,10 @@ ${fancy.bold('Allowed Emojis (ONLY):')}
 ${fancy.bold('Examples:')}
 ${fancy.mono(`${prefix}wreact https://whatsapp.com/channel/xxx/129 100 ❤️`)}
 ${fancy.mono(`${prefix}wreact https://whatsapp.com/channel/xxx/129 50 🔥`)}
-${fancy.mono(`${prefix}wreact https://whatsapp.com/channel/xxx/129 25 😂`)}
 
 ${fancy.bold('Parameters:')}
-• ${fancy.bold('channel_url')} - WhatsApp Channel post URL
-• ${fancy.bold('count')} - Number of reactions (1-1000)
+• ${fancy.bold('channel_url')} - Channel post URL
+• ${fancy.bold('count')} - 1 to 1000 reactions
 • ${fancy.bold('emoji')} - One of the 9 allowed emojis
 
 ⚡ ${fancy.italic('Powered by ZETA MD')}`);
@@ -199,11 +269,8 @@ ${fancy.bold('Parameters:')}
         if (!channelUrl) {
             return reply(`❌ **${fancy.bold('No Channel URL found')}**
 
-${fancy.bold('Please provide a valid WhatsApp Channel URL:')}
-${fancy.mono('https://whatsapp.com/channel/XXXXX/123')}
-
-${fancy.bold('Example:')}
-${fancy.mono(`${prefix}wreact https://whatsapp.com/channel/xxx/129 100 ❤️`)}`);
+${fancy.bold('Please provide a valid Channel URL:')}
+${fancy.mono('https://whatsapp.com/channel/XXXXX/123')}`);
         }
 
         if (!validateChannelUrl(channelUrl)) {
@@ -220,7 +287,7 @@ ${fancy.mono('https://whatsapp.com/channel/CHANNEL_ID/POST_NUMBER')}`);
         const urlNumbers = extractNumbers(channelUrl);
         const validNumbers = numbers.filter(n => !urlNumbers.includes(n));
 
-        let count = 100; // Default
+        let count = 100;
         if (validNumbers.length > 0) {
             count = validNumbers[0];
         }
@@ -233,14 +300,12 @@ ${fancy.mono('https://whatsapp.com/channel/CHANNEL_ID/POST_NUMBER')}`);
         // ============================================
         const allowedEmojis = extractAllowedEmojis(inputText);
         const allEmojis = extractAllEmojis(inputText);
-
-        // ✅ Check for disallowed emojis
         const disallowedEmojis = allEmojis.filter(e => !ALLOWED_EMOJIS.includes(e));
 
         if (allEmojis.length === 0) {
             return reply(`❌ **${fancy.bold('No emoji found')}**
 
-${fancy.bold('Please use one of these allowed emojis:')}
+${fancy.bold('Allowed Emojis:')}
 👍  ❤️  😂  😮  😢  🔥  💀  🥺  ✨
 
 ${fancy.bold('Example:')}
@@ -253,9 +318,7 @@ ${fancy.mono(`${prefix}wreact https://whatsapp.com/channel/xxx/129 100 ❤️`)}
 ${fancy.bold('Your emoji(s):')} ${disallowedEmojis.join(' ')}
 
 ${fancy.bold('✅ Allowed Emojis (ONLY):')}
-👍  ❤️  😂  😮  😢  🔥  💀  🥺  ✨
-
-${fancy.bold('Please use only these 9 emojis.')}`);
+👍  ❤️  😂  😮  😢  🔥  💀  🥺  ✨`);
         }
 
         if (allowedEmojis.length === 0) {
@@ -265,21 +328,19 @@ ${fancy.bold('Allowed Emojis:')}
 👍  ❤️  😂  😮  😢  🔥  💀  🥺  ✨`);
         }
 
-        // Use only allowed emojis (max 3)
         const emojisToUse = allowedEmojis.slice(0, 3);
         const emojiString = emojisToUse.join('');
 
         // ============================================
         // ===== SHOW PROCESSING =====
         // ============================================
-        const loading = await reply(`📊 **${fancy.bold('ADDING REACTIONS')}**
+        const loading = await reply(`📊 **${fancy.bold('ADDING REACTIONS')}** 🔒
 
 🔗 ${fancy.bold('Channel')}: ${fancy.italic(truncate(channelUrl, 50))}
 👥 ${fancy.bold('Count')}: ${fancy.doubleStruck(String(count))}
 😊 ${fancy.bold('Emojis')}: ${emojiString}
 
-⏳ ${fancy.italic('Processing...')}
-${fancy.italic('This may take a few moments.')}`);
+⏳ ${fancy.italic('Processing...')}`);
 
         // ============================================
         // ===== SEND REACTIONS =====
@@ -291,9 +352,6 @@ ${fancy.italic('This may take a few moments.')}`);
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-            // ============================================
-            // ===== CHECK RESPONSE =====
-            // ============================================
             const isSuccess = result && (
                 result.success === true ||
                 result.status === true ||
