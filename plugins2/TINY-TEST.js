@@ -1,4 +1,4 @@
-// plugins/tbulk.js
+// plugins/tiny.js
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -7,14 +7,18 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_URL = 'https://tinyurl.com/api-create.php';
-const MAX_URLS_PER_BATCH = 50;
-const REQUEST_TIMEOUT = 30000;
+const API_ENDPOINT = 'https://tinyurl.com/api-create.php';
+const HOME_URL = 'https://tinyurl.com/';
 const MAX_RETRIES = 3;
-const DELAY_BETWEEN = 500;
+const REQUEST_TIMEOUT = 15000;
+const DELAY_BETWEEN = 800;
+
+const HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36'
+};
 
 // ============================================
-// ===== FANCY TEXT STYLES (FIXED) =====
+// ===== FANCY TEXT STYLES =====
 // ============================================
 const fancy = {
     bold: (text) => {
@@ -54,17 +58,11 @@ const fancy = {
         };
         return text.split('').map(char => map[char] || char).join('');
     },
-    // ✅ FIXED: mono function added
     mono: (text) => {
         return `\`${text}\``;
     },
-    // ✅ FIXED: underline function added
     underline: (text) => {
         return `__${text}__`;
-    },
-    // ✅ FIXED: strikethrough function added
-    strike: (text) => {
-        return `~~${text}~~`;
     }
 };
 
@@ -101,75 +99,102 @@ function sleep(ms) {
 }
 
 // ============================================
-// ===== SHORTEN FUNCTION (with retry) =====
+// ===== TINYURL SHORTENER CLASS =====
 // ============================================
 
-async function shortenUrl(longUrl, attempt = 1) {
+// Method 1: Official API endpoint (no scraping needed)
+async function shortenViaApi(longUrl) {
     try {
-        const endpoint = `${API_URL}?url=${encodeURIComponent(longUrl)}`;
-
-        const res = await axios.get(endpoint, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
-                'Accept': 'text/plain,text/html,application/xhtml+xml'
-            },
+        const res = await axios.get(API_ENDPOINT, {
+            params: { url: longUrl },
+            headers: HEADERS,
             timeout: REQUEST_TIMEOUT
         });
 
         const result = (res.data || '').toString().trim();
 
-        if (!result) {
-            throw new Error('Empty response');
+        if (res.status === 200 && result.startsWith('http')) {
+            return result;
         }
-
-        if (!result.startsWith('http://') && !result.startsWith('https://')) {
-            throw new Error(`Invalid response: ${truncate(result, 80)}`);
-        }
-
-        return { success: true, shortUrl: result, originalUrl: longUrl };
-
     } catch (error) {
-        if (attempt < MAX_RETRIES) {
-            const delay = Math.pow(2, attempt - 1) * 500 + Math.random() * 500;
-            await sleep(delay);
-            return shortenUrl(longUrl, attempt + 1);
-        }
-        return { success: false, error: error.message, originalUrl: longUrl };
+        console.log('API method failed:', error.message);
     }
+    return null;
+}
+
+// Method 2: Homepage form scraping (fallback)
+async function shortenViaScraping(longUrl, customAlias = null) {
+    try {
+        // Step 1: Get homepage for CSRF/token
+        const homeRes = await axios.get(HOME_URL, {
+            headers: HEADERS,
+            timeout: REQUEST_TIMEOUT
+        });
+
+        // Extract hidden form fields
+        const hidden = {};
+        const hiddenRegex = /<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"/g;
+        let match;
+        while ((match = hiddenRegex.exec(homeRes.data)) !== null) {
+            if (match[1] !== 'url') {
+                hidden[match[1]] = match[2];
+            }
+        }
+
+        // Step 2: POST the form
+        const payload = new URLSearchParams();
+        payload.append('url', longUrl);
+        payload.append('submit', 'Make TinyURL!');
+        if (customAlias) {
+            payload.append('alias', customAlias);
+        }
+        Object.keys(hidden).forEach(key => {
+            payload.append(key, hidden[key]);
+        });
+
+        const postRes = await axios.post(HOME_URL, payload.toString(), {
+            headers: {
+                ...HEADERS,
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Referer': HOME_URL
+            },
+            timeout: REQUEST_TIMEOUT,
+            maxRedirects: 5
+        });
+
+        // Step 3: Extract short URL from response
+        const urlMatch = postRes.data.match(/(https?:\/\/tinyurl\.com\/[A-Za-z0-9_-]+)/);
+        if (urlMatch) {
+            return urlMatch[1];
+        }
+    } catch (error) {
+        console.log('Scraping method failed:', error.message);
+    }
+    return null;
+}
+
+// Main shorten function
+async function shorten(longUrl, customAlias = null) {
+    // If custom alias, use scraping method (API doesn't support alias)
+    if (customAlias) {
+        const result = await shortenViaScraping(longUrl, customAlias);
+        if (result) return result;
+        throw new Error('Custom alias එක ගැනීමට නොහැකි වුනා (බොහෝවිට අරගෙන තියෙනවා)');
+    }
+
+    // Try API first, then fall back to scraping
+    const result = await shortenViaApi(longUrl) || await shortenViaScraping(longUrl);
+    if (result) return result;
+    throw new Error('URL එක shorten කිරීමට නොහැකි වුනා');
 }
 
 // ============================================
-// ===== BULK SHORTEN =====
-// ============================================
-
-async function bulkShorten(urls) {
-    const results = [];
-    let successCount = 0;
-    let failCount = 0;
-
-    for (let i = 0; i < urls.length; i++) {
-        const url = urls[i];
-        const result = await shortenUrl(url);
-        results.push(result);
-
-        if (result.success) successCount++;
-        else failCount++;
-
-        if (i < urls.length - 1) {
-            await sleep(DELAY_BETWEEN);
-        }
-    }
-
-    return { results, successCount, failCount };
-}
-
-// ============================================
-// ===== MAIN COMMAND: .tbulk =====
+// ===== MAIN COMMAND: .tiny =====
 // ============================================
 
 cmd({
-    pattern: 'tbulk',
-    desc: 'Bulk shorten multiple URLs using TinyURL',
+    pattern: 'tiny',
+    desc: 'Shorten long URLs using TinyURL',
     category: 'tools',
     react: '🔗',
     filename: __filename
@@ -177,99 +202,190 @@ cmd({
 async (conn, mek, m, { from, reply, args, sender }) => {
 
     try {
-        const prefix = config.PREFIX || '.';
+        const prefix = config.PREFIX || '';
 
-        // Collect URLs
-        let allUrls = [];
+        // ============================================
+        // ===== PARSE ARGS =====
+        // ============================================
+        let longUrl = '';
+        let customAlias = null;
+        let isBatch = false;
 
-        const argText = args.join(' ').trim();
-        if (argText) {
-            const urlMatches = extractUrls(argText);
-            allUrls.push(...urlMatches);
+        // Check for --custom flag
+        const customIndex = args.indexOf('--custom');
+        if (customIndex !== -1 && args[customIndex + 1]) {
+            customAlias = args[customIndex + 1];
+            args.splice(customIndex, 2); // Remove from args
         }
 
-        if (m.quoted) {
+        // Check for --batch flag
+        const batchIndex = args.indexOf('--batch');
+        if (batchIndex !== -1) {
+            isBatch = true;
+            args.splice(batchIndex, 1);
+        }
+
+        // Get URL from args or quoted message
+        let urlInput = args.join(' ').trim();
+
+        if (!urlInput && m.quoted) {
             const quotedText = m.quoted.text || m.quoted.caption || m.quoted.body || '';
-            const quotedUrls = extractUrls(quotedText);
-            allUrls.push(...quotedUrls);
+            const urls = extractUrls(quotedText);
+            if (urls.length > 0) urlInput = urls.join(' ');
         }
 
-        allUrls = [...new Set(allUrls)];
-
-        // No URLs
-        if (allUrls.length === 0) {
-            return reply(`🔗 **${fancy.bold('TINYURL BULK SHORTENER')}**
+        // ============================================
+        // ===== NO URL =====
+        // ============================================
+        if (!urlInput) {
+            return reply(`🔗 **${fancy.bold('TINYURL SHORTENER')}**
 
 ${fancy.bold('Usage:')}
-${fancy.italic(`${prefix}tbulk <url1> <url2> <url3> ...`)}
-${fancy.italic(`Reply to a message with URLs + ${prefix}tbulk`)}
+${fancy.italic(`${prefix}tiny <url>`)}
+${fancy.italic(`${prefix}tiny --custom <alias> <url>`)}
+${fancy.italic(`Reply to message with URLs + ${prefix}tiny`)}
 
 ${fancy.bold('Examples:')}
-${fancy.mono(`${prefix}tbulk https://example.com https://google.com`)}
-${fancy.mono(`Reply to message with URLs, then send ${prefix}tbulk`)}
+${fancy.mono(`${prefix}tiny https://example.com/long-url`)}
+${fancy.mono(`${prefix}tiny --custom my-link https://example.com`)}
+${fancy.mono(`${prefix}tiny https://url1.com https://url2.com`)}
 
 ${fancy.bold('Features:')}
-🔗 ${fancy.italic('Shorten multiple URLs at once')}
-✂️ ${fancy.italic('Powered by TinyURL')}
-⚡ ${fancy.italic('Auto retry on failure')}
-📊 ${fancy.italic('Detailed success/fail report')}
+✂️ ${fancy.italic('Shorten long URLs')}
+🎨 ${fancy.italic('Custom alias support')}
+📦 ${fancy.italic('Bulk shortening')}
+📱 ${fancy.italic('Reply support')}
 
 ${fancy.italic('Powered by ZETA MD')}`);
         }
 
-        // Limit check
-        if (allUrls.length > MAX_URLS_PER_BATCH) {
-            return reply(`⚠️ **${fancy.bold('Too many URLs')}**
+        // ============================================
+        // ===== EXTRACT URLs =====
+        // ============================================
+        const urls = extractUrls(urlInput);
 
-${fancy.bold('Maximum')}: ${fancy.doubleStruck(String(MAX_URLS_PER_BATCH))}
-${fancy.bold('Found')}: ${fancy.doubleStruck(String(allUrls.length))}
-
-💡 ${fancy.italic('Please split into smaller batches.')}`);
-        }
-
-        // Validate
-        const validUrls = allUrls.filter(validateUrl);
-        const invalidUrls = allUrls.filter(u => !validateUrl(u));
-
-        if (validUrls.length === 0) {
+        if (urls.length === 0) {
             return reply(`❌ ${fancy.bold('No valid URLs found')}
 
 💡 ${fancy.italic('URLs must start with http:// or https://')}`);
         }
 
-        // Process
+        // ============================================
+        // ===== CUSTOM ALIAS MODE =====
+        // ============================================
+        if (customAlias) {
+            if (urls.length > 1) {
+                return reply(`⚠️ ${fancy.bold('Custom alias')} එකක් සමඟ URLs කිහිපයක් shorten කරන්න බැහැ.
+
+💡 ${fancy.italic('Please provide only one URL with custom alias.')}`);
+            }
+
+            const loading = await reply(`🎨 ${fancy.italic('Creating custom TinyURL...')}\n🔗 ${fancy.mono(customAlias)}`);
+
+            try {
+                const shortUrl = await shorten(urls[0], customAlias);
+
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+                await reply(`✅ **${fancy.bold('CUSTOM TINYURL CREATED')}**
+
+📎 **${fancy.bold('Original')}:**
+${fancy.italic(truncate(urls[0], 100))}
+
+🎨 **${fancy.bold('Custom Alias')}:** ${fancy.mono(customAlias)}
+
+🔗 **${fancy.bold('Short URL')}:**
+${shortUrl}
+
+⚡ ${fancy.italic('Powered by ZETA MD')}`);
+
+            } catch (error) {
+                await reply(`❌ ${fancy.bold('Failed to create custom URL')}\n\n\`${error.message}\`
+
+💡 ${fancy.italic('Try a different alias or check if it\'s available.')}`);
+            }
+            return;
+        }
+
+        // ============================================
+        // ===== SINGLE URL =====
+        // ============================================
+        if (urls.length === 1) {
+            const loading = await reply(`🔗 ${fancy.italic('Shortening URL...')}`);
+
+            try {
+                const shortUrl = await shorten(urls[0]);
+
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+
+                const saved = urls[0].length - shortUrl.length;
+
+                await reply(`✅ **${fancy.bold('URL SHORTENED')}**
+
+📎 **${fancy.bold('Original')}:**
+${fancy.italic(truncate(urls[0], 120))}
+
+🔗 **${fancy.bold('TinyURL')}:**
+${shortUrl}
+
+📊 **${fancy.bold('Statistics')}:**
+• ${fancy.italic('Original')}: ${fancy.doubleStruck(String(urls[0].length))} chars
+• ${fancy.italic('Short')}: ${fancy.doubleStruck(String(shortUrl.length))} chars
+• ${fancy.italic('Saved')}: ${fancy.doubleStruck(String(saved > 0 ? saved : 0))} chars
+
+⚡ ${fancy.italic('Powered by ZETA MD')}`);
+
+            } catch (error) {
+                await reply(`❌ ${fancy.bold('Failed to shorten URL')}\n\n\`${error.message}\``);
+            }
+            return;
+        }
+
+        // ============================================
+        // ===== BULK MODE (Multiple URLs) =====
+        // ============================================
         const loading = await reply(`🔗 **${fancy.bold('BULK SHORTENING')}**
 
-📊 ${fancy.bold('Total')}: ${fancy.doubleStruck(String(validUrls.length))}
+📊 ${fancy.bold('Total')}: ${fancy.doubleStruck(String(urls.length))}
 ⏳ ${fancy.italic('Processing...')}`);
 
         try {
-            const startTime = Date.now();
-            const { results, successCount, failCount } = await bulkShorten(validUrls);
-            const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+            const results = [];
+            let successCount = 0;
+            let failCount = 0;
+
+            for (let i = 0; i < urls.length; i++) {
+                try {
+                    const shortUrl = await shorten(urls[i]);
+                    results.push({ success: true, original: urls[i], short: shortUrl });
+                    successCount++;
+                } catch (error) {
+                    results.push({ success: false, original: urls[i], error: error.message });
+                    failCount++;
+                }
+
+                if (i < urls.length - 1) {
+                    await sleep(DELAY_BETWEEN);
+                }
+            }
 
             const successResults = results.filter(r => r.success);
             const failedResults = results.filter(r => !r.success);
 
             let msg = `✅ **${fancy.bold('BULK SHORTENING COMPLETE')}**\n\n`;
             msg += `📊 **${fancy.bold('Summary')}**\n`;
-            msg += `${fancy.bold('Total')}: ${fancy.doubleStruck(String(validUrls.length))}\n`;
+            msg += `${fancy.bold('Total')}: ${fancy.doubleStruck(String(urls.length))}\n`;
             msg += `✅ ${fancy.bold('Success')}: ${fancy.doubleStruck(String(successCount))}\n`;
-            msg += `❌ ${fancy.bold('Failed')}: ${fancy.doubleStruck(String(failCount))}\n`;
-            msg += `⏱️ ${fancy.bold('Time')}: ${fancy.doubleStruck(elapsed + 's')}\n`;
-            if (invalidUrls.length > 0) {
-                msg += `⚠️ ${fancy.bold('Invalid')}: ${fancy.doubleStruck(String(invalidUrls.length))}\n`;
-            }
-            msg += `\n`;
+            msg += `❌ ${fancy.bold('Failed')}: ${fancy.doubleStruck(String(failCount))}\n\n`;
 
             if (successResults.length > 0) {
                 msg += `✅ **${fancy.bold('Shortened URLs')}**\n`;
                 msg += `${'─'.repeat(30)}\n`;
-                successResults.slice(0, 20).forEach((r, i) => {
-                    msg += `${fancy.doubleStruck(String(i + 1))}. ${r.shortUrl}\n`;
+                successResults.slice(0, 15).forEach((r, i) => {
+                    msg += `${fancy.doubleStruck(String(i + 1))}. ${r.short}\n`;
                 });
-                if (successResults.length > 20) {
-                    msg += `\n${fancy.italic(`... and ${successResults.length - 20} more`)}\n`;
+                if (successResults.length > 15) {
+                    msg += `\n${fancy.italic(`... and ${successResults.length - 15} more`)}\n`;
                 }
                 msg += `\n`;
             }
@@ -277,16 +393,7 @@ ${fancy.bold('Found')}: ${fancy.doubleStruck(String(allUrls.length))}
             if (failedResults.length > 0) {
                 msg += `❌ **${fancy.bold('Failed URLs')}**\n`;
                 failedResults.slice(0, 5).forEach((r, i) => {
-                    msg += `${fancy.doubleStruck(String(i + 1))}. ${truncate(r.originalUrl, 40)}\n`;
-                    msg += `   ${fancy.italic(`Error: ${r.error}`)}\n`;
-                });
-                msg += `\n`;
-            }
-
-            if (invalidUrls.length > 0) {
-                msg += `⚠️ **${fancy.bold('Invalid URLs')}**\n`;
-                invalidUrls.slice(0, 3).forEach((u, i) => {
-                    msg += `${fancy.doubleStruck(String(i + 1))}. ${truncate(u, 40)}\n`;
+                    msg += `${fancy.doubleStruck(String(i + 1))}. ${truncate(r.original, 40)}\n`;
                 });
                 msg += `\n`;
             }
@@ -309,72 +416,11 @@ ${fancy.bold('Found')}: ${fancy.doubleStruck(String(allUrls.length))}
             }).catch(() => {});
 
         } catch (error) {
-            console.error('Bulk shorten error:', error);
             await reply(`❌ ${fancy.bold('Bulk shortening failed')}\n\n\`${error.message}\``);
         }
 
     } catch (error) {
-        console.error('❌ TBULK ERROR:', error);
-        return reply(`❌ ${fancy.bold('Error:')} ${error.message}`);
-    }
-});
-
-// ============================================
-// ===== SINGLE URL COMMAND: .t =====
-// ============================================
-
-cmd({
-    pattern: 't',
-    desc: 'Quick shorten single URL',
-    category: 'tools',
-    react: '✂️',
-    filename: __filename
-},
-async (conn, mek, m, { from, reply, args, sender }) => {
-
-    try {
-        const prefix = config.PREFIX || '.';
-        let longUrl = args.join(' ').trim();
-
-        if (!longUrl && m.quoted) {
-            const quotedText = m.quoted.text || m.quoted.caption || m.quoted.body || '';
-            const urls = extractUrls(quotedText);
-            if (urls.length > 0) longUrl = urls[0];
-        }
-
-        if (!longUrl) {
-            return reply(`✂️ **${fancy.bold('URL SHORTENER')}**
-
-${fancy.bold('Usage:')} ${prefix}t <url>
-
-${fancy.bold('Example:')}
-${fancy.mono(`${prefix}t https://example.com/long/url`)}`);
-        }
-
-        if (!validateUrl(longUrl)) {
-            return reply(`❌ ${fancy.bold('Invalid URL')}`);
-        }
-
-        const loading = await reply(`✂️ ${fancy.italic('Shortening...')}`);
-
-        const result = await shortenUrl(longUrl);
-
-        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-        if (!result.success) {
-            return reply(`❌ ${fancy.bold('Failed')}: ${result.error}`);
-        }
-
-        await reply(`✅ **${fancy.bold('SHORTENED')}**
-
-📎 ${fancy.italic(truncate(longUrl, 80))}
-
-🔗 **${result.shortUrl}**
-
-⚡ ${fancy.italic('Powered by ZETA MD')}`);
-
-    } catch (error) {
-        console.error('❌ T ERROR:', error);
+        console.error('❌ TINY ERROR:', error);
         return reply(`❌ ${fancy.bold('Error:')} ${error.message}`);
     }
 });
