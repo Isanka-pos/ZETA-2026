@@ -1,111 +1,104 @@
+// plugins/vv.js
+
 const { cmd } = require('../command');
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
-
-/*
- * VIEW-ONCE SAVER COMMAND
- * -----------------------------------------------------------
- * Usage: Reply to a "view once" photo/video with:
- *     .vv
- *
- * Tries multiple strategies automatically. If it fails, it
- * replies with debug info directly in WhatsApp chat so you
- * don't need server log access.
- * -----------------------------------------------------------
- */
-
-async function streamToBuffer(stream) {
-    let buffer = Buffer.from([]);
-    for await (const chunk of stream) {
-        buffer = Buffer.concat([buffer, chunk]);
-    }
-    return buffer;
-}
-
-function unwrapViewOnce(msgContent) {
-    if (!msgContent) return msgContent;
-    if (msgContent.viewOnceMessage) return msgContent.viewOnceMessage.message;
-    if (msgContent.viewOnceMessageV2) return msgContent.viewOnceMessageV2.message;
-    if (msgContent.viewOnceMessageV2Extension) return msgContent.viewOnceMessageV2Extension.message;
-    return msgContent;
-}
-
-async function tryViewOnce(quoted) {
-    const attempts = [];
-
-    // Strategy 1: quoted already has a working .download() method
-    if (typeof quoted.download === 'function') {
-        try {
-            const buf = await quoted.download();
-            if (buf && buf.length > 0) return { buffer: buf, strategy: 'quoted.download()' };
-            attempts.push('quoted.download() returned empty buffer');
-        } catch (e) {
-            attempts.push('quoted.download() failed: ' + e.message);
-        }
-    }
-
-    // Gather candidate "message content" objects, then unwrap view-once container from each
-    const rawCandidates = [quoted.message, quoted.msg, quoted].filter(Boolean);
-
-    for (const raw of rawCandidates) {
-        const unwrapped = unwrapViewOnce(raw);
-        if (!unwrapped || typeof unwrapped !== 'object') continue;
-
-        const type = Object.keys(unwrapped).find(k =>
-            ['imageMessage', 'videoMessage', 'audioMessage'].includes(k)
-        );
-        if (!type) {
-            attempts.push(`candidate had no image/video/audio key (keys: ${Object.keys(unwrapped).join(', ')})`);
-            continue;
-        }
-
-        const mediaKey = type.replace('Message', '');
-        try {
-            const stream = await downloadContentFromMessage(unwrapped[type], mediaKey);
-            const buf = await streamToBuffer(stream);
-            if (buf && buf.length > 0) return { buffer: buf, mediaKey, strategy: `unwrap -> ${type}` };
-            attempts.push(`${type} -> empty buffer`);
-        } catch (e) {
-            attempts.push(`${type} -> ${e.message}`);
-        }
-    }
-
-    return { buffer: null, attempts };
-}
+const { downloadContentFromMessage } = require('@whiskeysockets/baileys'); // change to 'baileys' if that's what your package.json uses
 
 cmd({
     pattern: 'vv',
-    alias: ['viewonce', 'reveal'],
-    react: '👁️',
-    desc: 'Save a replied view-once photo/video to your own chat',
-    category: 'whatsapp',
+    desc: 'Unlock and resend a view-once message (reply to it)',
+    category: 'tools',
+    react: '👀',
     filename: __filename
-}, async (client, message, m, { from, quoted, reply }) => {
+},
+async (conn, mek, m, { from, reply }) => {
+
     try {
-        if (!quoted) {
-            return reply('*View once photo/video ekakta reply wela ".vv" liyanna.*');
+        // ===== Get quoted message context =====
+        const contextInfo =
+            mek.message?.extendedTextMessage?.contextInfo ||
+            mek.message?.[Object.keys(mek.message || {})[0]]?.contextInfo;
+
+        const quotedMsg = contextInfo?.quotedMessage;
+
+        if (!quotedMsg) {
+            return reply(`Reply to a view-once message with *.vv*`);
         }
 
-        const result = await tryViewOnce(quoted);
+        // ===== Unwrap viewOnceMessage / viewOnceMessageV2 wrapper =====
+        let innerMsg = quotedMsg;
+        if (innerMsg.viewOnceMessage) innerMsg = innerMsg.viewOnceMessage.message;
+        if (innerMsg.viewOnceMessageV2) innerMsg = innerMsg.viewOnceMessageV2.message;
 
-        if (!result.buffer) {
-            const debugText = (result.attempts || []).join('\n');
-            return reply(
-                `*View once media eka save karanna baa una.*\n\n` +
-                `Debug info:\n${debugText}\n\n` +
-                `Mee message eka copy karala apita denna.`
-            );
+        const type = Object.keys(innerMsg || {})[0];
+        const content = innerMsg?.[type];
+
+        if (!content) {
+            return reply('Could not read that message.');
         }
 
-        const payload = { [result.mediaKey]: result.buffer };
-        if (result.mediaKey === 'image' || result.mediaKey === 'video') {
-            payload.caption = '👁️ *View Once - Revealed*';
+        // ===== Determine media type =====
+        let mediaType;
+        if (type === 'imageMessage') mediaType = 'image';
+        else if (type === 'videoMessage') mediaType = 'video';
+        else if (type === 'audioMessage') mediaType = 'audio';
+        else if (type === 'stickerMessage') mediaType = 'sticker';
+        else mediaType = 'document';
+
+        // ===== Download media =====
+        const stream = await downloadContentFromMessage(
+            content,
+            mediaType === 'sticker' ? 'image' : mediaType
+        );
+
+        let buffer = Buffer.from([]);
+        for await (const chunk of stream) {
+            buffer = Buffer.concat([buffer, chunk]);
         }
 
-        await client.sendMessage(client.user.id, payload);
-        reply(`✅ View once media eka save karala inbox ekata dana. Balanna! (via ${result.strategy})`);
+        if (!buffer.length) {
+            return reply('Could not download that media.');
+        }
+
+        // ===== Send unlocked media back =====
+        if (mediaType === 'image') {
+            await conn.sendMessage(from, {
+                image: buffer,
+                caption: 'View-once unlocked 👀'
+            }, { quoted: mek });
+
+        } else if (mediaType === 'video') {
+            await conn.sendMessage(from, {
+                video: buffer,
+                caption: 'View-once unlocked 👀'
+            }, { quoted: mek });
+
+        } else if (mediaType === 'audio') {
+            await conn.sendMessage(from, {
+                audio: buffer,
+                mimetype: content.mimetype || 'audio/mpeg',
+                ptt: content.ptt || false
+            }, { quoted: mek });
+
+        } else if (mediaType === 'sticker') {
+            await conn.sendMessage(from, {
+                sticker: buffer
+            }, { quoted: mek });
+
+        } else {
+            await conn.sendMessage(from, {
+                document: buffer,
+                mimetype: content.mimetype || 'application/octet-stream',
+                fileName: content.fileName || 'file'
+            }, { quoted: mek });
+        }
+
+        try {
+            await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
+        } catch (_) {}
+
     } catch (e) {
-        console.log(e);
-        reply(`*View once media eka save karanna baa una.*\n\nError: ${e.message}`);
+        console.error('❌ VV Error:', e);
+        return reply(`Failed: ${e.message}`);
     }
 });
 
