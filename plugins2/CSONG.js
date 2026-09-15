@@ -10,7 +10,7 @@ const bold = (text) => {
         'A': '𝗔', 'B': '𝗕', 'C': '𝗖', 'D': '𝗗', 'E': '𝗘', 'F': '𝗙', 'G': '𝗚',
         'H': '𝗛', 'I': '𝗜', 'J': '𝗝', 'K': '𝗞', 'L': '𝗟', 'M': '𝗠', 'N': '𝗡',
         'O': '𝗢', 'P': '𝗣', 'Q': '𝗤', 'R': '𝗥', 'S': '𝗦', 'T': '𝗧', 'U': '𝗨',
-        'V': '𝗩', 'W': '𝗪', 'X': '𝘅', 'Y': '𝗬', 'Z': '𝗭',
+        'V': '𝗩', 'W': '𝗪', 'X': '𝗫', 'Y': '𝗬', 'Z': '𝗭',
         'a': '𝗮', 'b': '𝗯', 'c': '𝗰', 'd': '𝗱', 'e': '𝗲', 'f': '𝗳', 'g': '𝗴',
         'h': '𝗵', 'i': '𝗶', 'j': '𝗷', 'k': '𝗸', 'l': '𝗹', 'm': '𝗺', 'n': '𝗻',
         'o': '𝗼', 'p': '𝗽', 'q': '𝗾', 'r': '𝗿', 's': '𝘀', 't': '𝘁', 'u': '𝘂',
@@ -60,15 +60,14 @@ ${bold('Powered by ZETA MD')}`);
 
         // Search API Request
         const searchUrl = `https://apis.xwolf.space/api/music/ytmp3-search?q=${encodeURIComponent(searchQuery)}&provider=ytmp3&key=${API_KEY}`;
-        const searchApi = await axios.get(searchUrl);
-        const body = searchApi.data;
+        const searchApi = await axios.get(searchUrl).catch(() => null);
 
-        if (!body.success || !body.tracks || body.tracks.length === 0) {
+        if (!searchApi || !searchApi.data || !searchApi.data.success || !searchApi.data.tracks) {
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
             return reply(`❌ ${bold('No results found for:')} ${bold(searchQuery)}`);
         }
 
-        const limitedResults = body.tracks.slice(0, 10);
+        const limitedResults = searchApi.data.tracks.slice(0, 10);
 
         let responseText = `🎵 ${bold('CHANNEL SONG SEARCH')}\n\n`;
         responseText += `📢 ${bold('Target Channel')} : ${bold(targetChannelJid)}\n`;
@@ -96,17 +95,14 @@ ${bold('Powered by ZETA MD')}`);
 
         await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
 
-        // ============================================================
-        // ===== EVENT LISTENER REPLY SYSTEM (Alive Plugin Logic) =====
-        // ============================================================
-        const replyMsg = await new Promise((resolve) => {
-            let done = false;
+        // Event Listener Logic
+        let isAnswered = false;
 
-            const handler = (update) => {
+        const messageHandler = async (update) => {
+            try {
                 const msg = update?.messages?.[0];
-                if (!msg) return;
-                if (msg.key?.remoteJid !== from) return;
-                if (msg.key?.fromMe) return;
+                if (!msg || isAnswered) return;
+                if (msg.key?.remoteJid !== from || msg.key?.fromMe) return;
 
                 const text = (
                     msg.message?.conversation ||
@@ -114,75 +110,87 @@ ${bold('Powered by ZETA MD')}`);
                     ''
                 ).trim();
 
-                // Check if user entered a valid number between 1 and limitedResults.length
                 if (/^\d+$/.test(text)) {
                     const num = parseInt(text);
                     if (num >= 1 && num <= limitedResults.length) {
-                        done = true;
-                        conn.ev.off('messages.upsert', handler);
-                        resolve({ msg, num });
+                        isAnswered = true;
+                        conn.ev.off('messages.upsert', messageHandler);
+
+                        const selectedIndex = num - 1;
+                        const selectedSong = limitedResults[selectedIndex];
+
+                        const downloadingMsg = await reply(`⏳ ${bold('Downloading audio & sending to channel...')}\n📌 ${bold(selectedSong.title)}`);
+
+                        const songId = selectedSong.id;
+                        const ytUrl = encodeURIComponent(selectedSong.youtubeURL || `https://music.youtube.com/watch?v=${songId}`);
+                        const dlApiUrl = `https://apis.xwolf.space/api/music/ytmp3-download?id=${songId}&url=${ytUrl}&provider=ytmp3&key=${API_KEY}`;
+
+                        const apiRes = await axios.get(dlApiUrl).catch(() => null);
+                        const resData = apiRes?.data;
+                        const audioUrl = resData?.downloadURL || resData?.directURL || resData?.proxyURL;
+
+                        if (!resData || !resData.success || !audioUrl) {
+                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
+                            return reply(`❌ ${bold('Failed to download audio. API Error.')}`);
+                        }
+
+                        // ============================================
+                        // 1️⃣ පළමුව CHANNEL එකට CAPTION MESSAGE එක යැවීම
+                        // ============================================
+                        let channelCaption = `╭━━━〔 🎵 *NEW SONG UPLOAD* 🎵 〕━━━╮\n\n`;
+                        channelCaption += `🎶 *Title*    : ${selectedSong.title || 'Unknown'}\n`;
+                        channelCaption += `👤 *Artist*   : ${selectedSong.artist || 'Unknown'}\n`;
+                        channelCaption += `⏱️ *Duration* : ${selectedSong.duration || 'N/A'}\n\n`;
+                        channelCaption += `╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n`;
+                        channelCaption += `> ⚡ *Uploaded by ZETA MD Bot*`;
+
+                        // ඡායාරූපය/Caption එක Channel එකට යැවීම
+                        if (selectedSong.thumbnail) {
+                            await conn.sendMessage(targetChannelJid, {
+                                image: { url: selectedSong.thumbnail },
+                                caption: channelCaption
+                            });
+                        } else {
+                            await conn.sendMessage(targetChannelJid, { text: channelCaption });
+                        }
+
+                        // ============================================
+                        // 2️⃣ ඊට පසු AUDIO FILE එක CHANNEL එකට යැවීම
+                        // ============================================
+                        await conn.sendMessage(targetChannelJid, {
+                            audio: { url: audioUrl },
+                            mimetype: 'audio/mpeg',
+                            ptt: false, // Voice Note එකක් ලෙස යැවීමට true කරන්න
+                            fileName: `${selectedSong.title || 'song'}.mp3`,
+                            contextInfo: {
+                                externalAdReply: {
+                                    title: selectedSong.title || "YouTube Song",
+                                    body: selectedSong.artist ? `Artist: ${selectedSong.artist}` : "ZETA MD",
+                                    mediaType: 1,
+                                    thumbnailUrl: selectedSong.thumbnail || '',
+                                    sourceUrl: selectedSong.youtubeURL
+                                }
+                            }
+                        });
+
+                        // User හට සාර්ථක වූ බව දැනුම් දීම
+                        await conn.sendMessage(from, { text: `✅ ${bold('Song and Caption successfully uploaded to Channel!')}` }, { quoted: msg });
+                        await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
                     }
                 }
-            };
-
-            conn.ev.on('messages.upsert', handler);
-
-            // Timeout after 60 seconds if user doesn't reply
-            setTimeout(() => {
-                if (done) return;
-                conn.ev.off('messages.upsert', handler);
-                resolve(null);
-            }, 60000);
-        });
-
-        if (!replyMsg) return;
-
-        const selectedIndex = replyMsg.num - 1;
-        const selectedSong = limitedResults[selectedIndex];
-
-        const downloadingMsg = await reply(`⏳ ${bold('Downloading audio & sending to channel...')}\n📌 ${bold(selectedSong.title)}`);
-
-        try {
-            // Download API Request
-            const songId = selectedSong.id;
-            const ytUrl = encodeURIComponent(selectedSong.youtubeURL || `https://music.youtube.com/watch?v=${songId}`);
-            const dlApiUrl = `https://apis.xwolf.space/api/music/ytmp3-download?id=${songId}&url=${ytUrl}&provider=ytmp3&key=${API_KEY}`;
-            
-            const apiRes = await axios.get(dlApiUrl);
-            const resData = apiRes.data;
-
-            const audioUrl = resData?.downloadURL || resData?.directURL || resData?.proxyURL;
-
-            if (!resData.success || !audioUrl) {
-                await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-                return reply(`❌ ${bold('Failed to download audio. API Error.')}`);
+            } catch (err) {
+                console.error("Channel Upload Error:", err);
+                return reply(`❌ ${bold('Failed to send to channel. Make sure Bot is Admin in that channel.')}`);
             }
+        };
 
-            // Send Audio File to Channel
-            await conn.sendMessage(targetChannelJid, {
-                audio: { url: audioUrl },
-                mimetype: 'audio/mpeg',
-                ptt: false,
-                contextInfo: {
-                    externalAdReply: {
-                        title: selectedSong.title || "YouTube Song",
-                        body: selectedSong.artist ? `Artist: ${selectedSong.artist}` : "ZETA MD Channel Uploader",
-                        mediaType: 1,
-                        thumbnailUrl: selectedSong.thumbnail || '',
-                        sourceUrl: selectedSong.youtubeURL
-                    }
-                }
-            });
+        conn.ev.on('messages.upsert', messageHandler);
 
-            // Notify User
-            await conn.sendMessage(from, { text: `✅ ${bold('Song successfully uploaded to Channel!')}` }, { quoted: replyMsg.msg });
-            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-
-        } catch (err) {
-            console.error('Channel Upload Error:', err);
-            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-            return reply(`❌ ${bold('Failed to send song to channel. Make sure Bot is Admin in that Channel.')}`);
-        }
+        setTimeout(() => {
+            if (!isAnswered) {
+                conn.ev.off('messages.upsert', messageHandler);
+            }
+        }, 60000);
 
     } catch (error) {
         console.error('❌ CSONG ERROR:', error);
