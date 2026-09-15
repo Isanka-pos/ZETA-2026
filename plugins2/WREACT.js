@@ -1,4 +1,3 @@
-
 // plugins/wreact.js
 
 const { cmd } = require('../command');
@@ -11,8 +10,11 @@ const config = require('../config');
 const API_KEY = 'Sasa_Dev_Api_e101b64c0549417f720ec1a9fb4f2b938a0214aa';
 const API_URL = 'https://sasa-dev-api.xyz/api/wachannelreact';
 
+// Sadew API
+const SADEW_API_URL = 'https://sadewapi.up.railway.app/api/sadew/other/wa-reaction';
+
 // ============================================
-// ===== MATHEMATICAL MONOSPACE FONT (𝙰,𝚋,𝚌,𝚍) =====
+// ===== MATHEMATICAL MONOSPACE FONT =====
 // ============================================
 const mono = (text) => {
     const map = {
@@ -77,7 +79,7 @@ function formatDuration(ms) {
 }
 
 // ============================================
-// ===== SEND REACTIONS VIA API =====
+// ===== API 1 : REACT 01 API (SASA DEV) =====
 // ============================================
 
 async function sendReactions(channelUrl, count, emojis) {
@@ -86,7 +88,7 @@ async function sendReactions(channelUrl, count, emojis) {
 
         const url = `${API_URL}?apikey=${API_KEY}&url=${encodeURIComponent(channelUrl)}&count=${count}&emojis=${encodeURIComponent(emojiString)}`;
 
-        console.log('🎯 React API URL:', url);
+        console.log('🎯 [REACT 01] React API URL:', url);
 
         const res = await axios.get(url, {
             headers: {
@@ -97,7 +99,7 @@ async function sendReactions(channelUrl, count, emojis) {
             validateStatus: () => true
         });
 
-        console.log('📦 API Response:', JSON.stringify(res.data, null, 2));
+        console.log('📦 [REACT 01] API Response:', JSON.stringify(res.data, null, 2));
 
         if (res.status >= 200 && res.status < 300 && res.data) {
             return { success: true, data: res.data };
@@ -106,12 +108,48 @@ async function sendReactions(channelUrl, count, emojis) {
         throw new Error(`HTTP ${res.status}: ${res.data?.message || 'Failed'}`);
 
     } catch (error) {
-        console.error('❌ React API Error:', error.message);
-        if (error.response) {
-            throw new Error(`API Error ${error.response.status}: ${error.response.data?.message || error.message}`);
-        }
-        throw new Error(`Failed: ${error.message}`);
+        console.error('❌ [REACT 01] React API Error:', error.message);
+        return { success: false, error: error.message };
     }
+}
+
+// ============================================
+// ===== API 2 : REACT 02 API (SADEW - per-emoji) =====
+// ============================================
+
+async function sendSadewReactions(channelUrl, emojis) {
+    const results = [];
+
+    for (const emoji of emojis) {
+        try {
+            const url = `${SADEW_API_URL}?emoji=${encodeURIComponent(emoji)}&link=${encodeURIComponent(channelUrl)}`;
+            console.log('🎯 [REACT 02] React URL:', url);
+
+            const res = await axios.get(url, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json'
+                },
+                timeout: 60000,
+                validateStatus: () => true
+            });
+
+            console.log(`📦 [REACT 02] ${emoji} Response:`, JSON.stringify(res.data, null, 2));
+
+            const ok = res.status >= 200 && res.status < 300;
+            results.push({
+                emoji,
+                success: ok,
+                data: res.data,
+                error: ok ? null : `HTTP ${res.status}`
+            });
+        } catch (e) {
+            console.error(`❌ [REACT 02] ${emoji} Error:`, e.message);
+            results.push({ emoji, success: false, error: e.message, data: null });
+        }
+    }
+
+    return results;
 }
 
 // ============================================
@@ -120,7 +158,7 @@ async function sendReactions(channelUrl, count, emojis) {
 
 cmd({
     pattern: 'wreact',
-    desc: 'React to WhatsApp Channel posts',
+    desc: 'React to WhatsApp Channel posts (Dual API)',
     category: 'tools',
     react: '📊',
     filename: __filename
@@ -240,71 +278,84 @@ ${mono('Channel')} : ${mono(truncate(channelUrl, 50))}
 ${mono('Count')} : ${mono(String(count))}
 ${mono('Emojis')} : ${emojiString}
 
-${mono('Submitting request...')}
+${mono('Submitting to both APIs...')}
 ${mono('Please wait...')}`);
 
         // ============================================
-        // ===== SEND REACTIONS =====
+        // ===== SEND REACTIONS (BOTH APIs PARALLEL) =====
         // ============================================
         try {
             const startTime = Date.now();
-            const result = await sendReactions(channelUrl, count, finalEmojis);
+
+            // Run both APIs at the same time
+            const [sasaResult, sadewResults] = await Promise.all([
+                sendReactions(channelUrl, count, finalEmojis),
+                sendSadewReactions(channelUrl, finalEmojis)
+            ]);
+
             const elapsed = Date.now() - startTime;
 
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
             // ============================================
-            // ===== PARSE RESPONSE =====
+            // ===== PARSE REACT 01 RESPONSE =====
             // ============================================
-            const data = result.data || {};
+            const data = sasaResult.data || {};
             const res = data.result || {};
 
-            const isSuccess = data.status === true ||
-                              res.message?.toLowerCase().includes('success') ||
-                              res.message?.toLowerCase().includes('queued');
+            const sasaSuccess = sasaResult.success && (
+                data.status === true ||
+                res.message?.toLowerCase().includes('success') ||
+                res.message?.toLowerCase().includes('queued')
+            );
 
-            if (isSuccess) {
-                let msg = `${mono('REACTIONS SUBMITTED')}\n\n`;
+            const sadewSuccessCount = sadewResults.filter(r => r.success).length;
+            const totalSadew = sadewResults.length;
 
-                msg += `${mono('Details:')}\n`;
-                msg += `${mono('Channel')} : ${mono(truncate(res.url || channelUrl, 50))}\n`;
-                msg += `${mono('Count')} : ${mono(String(res.count || count))}\n`;
-                msg += `${mono('Emojis')} : ${emojiString}\n`;
-                msg += `${mono('Engine')} : ${mono(res.engine || 'WP React HUB')}\n`;
-                msg += `${mono('Time')} : ${mono(formatDuration(res.ms || elapsed))}\n\n`;
+            // ============================================
+            // ===== BUILD RESPONSE =====
+            // ============================================
+            let msg = `${mono('REACTIONS SUBMITTED')}\n\n`;
 
-                if (res.message) {
-                    msg += `${mono('Status')} : ${mono(res.message)}\n\n`;
-                }
+            msg += `${mono('Details:')}\n`;
+            msg += `${mono('Channel')} : ${mono(truncate(res.url || channelUrl, 50))}\n`;
+            msg += `${mono('Count')} : ${mono(String(res.count || count))}\n`;
+            msg += `${mono('Emojis')} : ${emojiString}\n`;
+            msg += `${mono('Time')} : ${mono(formatDuration(elapsed))}\n\n`;
 
-                if (res.note) {
-                    msg += `${mono('Note')} :\n${mono(res.note)}\n\n`;
-                }
-
-                msg += `${mono('Powered by')} ${mono('ZETA MD')}`;
-
-                await reply(msg);
-
-                // Success reaction
-                await conn.sendMessage(from, {
-                    react: { text: finalEmojis[0], key: mek.key }
-                }).catch(() => {});
-
+            // ---- REACT 01 API ----
+            msg += `${mono('── REACT 01 API ──')}\n`;
+            if (sasaSuccess) {
+                msg += `${mono('Status')} : ${mono('✅ Success')}\n`;
+                if (res.message) msg += `${mono('Message')} : ${mono(res.message)}\n`;
             } else {
-                let msg = `${mono('API Response')}\n\n`;
-
-                if (res.message) {
-                    msg += `${mono('Message')} : ${mono(res.message)}\n\n`;
-                }
-
-                if (res.note) {
-                    msg += `${mono('Note')} :\n${mono(res.note)}\n\n`;
-                }
-
-                msg += `${mono('Powered by')} ${mono('ZETA MD')}`;
-
-                await reply(msg);
+                msg += `${mono('Status')} : ${mono('❌ Failed')}\n`;
+                if (sasaResult.error) msg += `${mono('Error')} : ${mono(truncate(sasaResult.error, 80))}\n`;
+                if (res.message) msg += `${mono('Message')} : ${mono(res.message)}\n`;
             }
+            msg += `\n`;
+
+            // ---- REACT 02 API ----
+            msg += `${mono('── REACT 02 API ──')}\n`;
+            msg += `${mono('Sent')} : ${mono(`${sadewSuccessCount}/${totalSadew}`)}\n`;
+            for (const r of sadewResults) {
+                const icon = r.success ? '✅' : '❌';
+                msg += `${mono(`${icon} ${r.emoji}`)}\n`;
+            }
+            msg += `\n`;
+
+            if (res.note) {
+                msg += `${mono('Note')} :\n${mono(res.note)}\n\n`;
+            }
+
+            msg += `${mono('Powered by')} ${mono('ZETA MD')}`;
+
+            await reply(msg);
+
+            // Success reaction on user's message
+            await conn.sendMessage(from, {
+                react: { text: finalEmojis[0], key: mek.key }
+            }).catch(() => {});
 
         } catch (error) {
             console.error('❌ WREACT ERROR:', error);
