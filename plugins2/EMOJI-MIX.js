@@ -1,6 +1,4 @@
-
 const axios = require('axios');
-const sharp = require('sharp');
 
 cmd({
     pattern: "emojimix",
@@ -17,26 +15,26 @@ async (conn, mek, m, { from, args, reply }) => {
 
         const input = args.join("");
         const apiUrl = `https://sadewapi.up.railway.app/api/sadew/convert/convert/emojimix?emoji=${encodeURIComponent(input)}`;
+        
+        // 1. API එකට Request එක යැවීම
         const response = await axios.get(apiUrl);
 
         if (!response.data || !response.data.success) {
             return reply("Emoji Mix එක සෑදීමට අපොහොසත් විය. කරුණාකර වෙනත් Emoji 2ක් උත්සාහ කරන්න.");
         }
 
-        // Image එක Download කර Buffer එකක් කර ගැනීම
-        const imageBuffer = (await axios.get(response.data.result.url, { responseType: 'arraybuffer' })).data;
+        // 2. API එකෙන් එන Image URL එක Direct Buffer එකක් ලෙස Download කර ගැනීම
+        const imageUrl = response.data.result.url;
+        const imageResponse = await axios.get(imageUrl, { responseType: 'arraybuffer' });
+        const stickerBuffer = Buffer.from(imageResponse.data);
 
-        // Sharp භාවිතයෙන් WebP (Sticker Format) වලට මාරු කිරීම
-        const stickerBuffer = await sharp(imageBuffer)
-            .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-            .toFormat('webp')
-            .toBuffer();
-
-        // Sticker එක Direct Send කිරීම
-        await conn.sendMessage(from, { sticker: stickerBuffer }, { quoted: mek });
+        // 3. Baileys හරහා Direct Sticker එකක් ලෙස යැවීම
+        await conn.sendMessage(from, { 
+            sticker: stickerBuffer 
+        }, { quoted: mek });
 
     } catch (error) {
         console.error("EmojiMix Plugin Error:", error);
-        reply("An error occurred while creating the sticker.");
+        reply("Sticker එක සාදාගැනීමට නොහැකි විය. කරුණාකර පසුව උත්සාහ කරන්න.");
     }
 });
