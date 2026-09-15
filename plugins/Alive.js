@@ -1,5 +1,3 @@
-// plugins/alive.js
-
 const mongoose = require('mongoose');
 const os = require('os');
 
@@ -7,31 +5,6 @@ const config = require('../config');
 const { cmd } = require('../command');
 const { runtime } = require('../lib/functions');
 
-// ============================================
-// ===== SAFE IMPORTS =====
-// ============================================
-let sendNativeFlowButtons = null;
-try {
-    // ඔබේ project එකේ button helper එකේ path එක මෙතන දාන්න
-    // උදා: require('../lib/buttonHelper');
-    const helper = require('../lib/buttonHelper');
-    sendNativeFlowButtons = helper.sendNativeFlowButtons || null;
-} catch (e) {
-    // Bot එක crash නොවී ඉන්න silent fail
-    sendNativeFlowButtons = null;
-}
-
-// ============================================
-// ===== RESOLVE IMAGE =====
-// ============================================
-function resolveImage(path) {
-    if (!path) return null;
-    return path;
-}
-
-// ============================================
-// ===== SETTINGS SCHEMA =====
-// ============================================
 const SettingsSchema = new mongoose.Schema({
     jid: { type: String, unique: true },
     PREFIX: { type: String, default: config.PREFIX || '.' },
@@ -49,9 +22,6 @@ const normalizeJid = (id) => {
     return id.split('@')[0].split(':')[0] + '@s.whatsapp.net';
 };
 
-// ============================================
-// ===== MAIN COMMAND: .alive =====
-// ============================================
 cmd({
     pattern: 'alive',
     alias: ['status', 'online', 'a'],
@@ -60,10 +30,10 @@ cmd({
     react: '⚡',
     filename: __filename
 },
-async (socket, mek, m, { from, reply, sender }) => {
+async (conn, mek, m, { from, reply }) => {
 
     try {
-        const botJid = normalizeJid(socket.user?.id || from);
+        const botJid = normalizeJid(conn.user?.id || from);
 
         let settings = await UserSettings.findOne({ jid: botJid });
 
@@ -88,14 +58,11 @@ async (socket, mek, m, { from, reply, sender }) => {
 
         const uptime = runtime(process.uptime());
 
-        // ============================================
-        // ===== BUILD ALIVE MESSAGE =====
-        // ============================================
-        let aliveCaption;
+        let aliveMessage;
 
         if (settings.ALIVE_MSG) {
 
-            aliveCaption = settings.ALIVE_MSG
+            aliveMessage = settings.ALIVE_MSG
                 .replace(/%name/g, name)
                 .replace(/%prefix/g, prefix)
                 .replace(/%mode/g, mode)
@@ -104,7 +71,7 @@ async (socket, mek, m, { from, reply, sender }) => {
 
         } else {
 
-            aliveCaption = `
+            aliveMessage = `
 ╭━━━〔 ⚡ *ZETA MINI* ⚡ 〕
 ┃
 ┃        🟢 *I'M ALIVE*
@@ -119,8 +86,7 @@ async (socket, mek, m, { from, reply, sender }) => {
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
 〔 🔥 *QUICK MENU* 〕
-1️⃣  📜 *GET MENU*
-2️⃣  🏓 *PING TEST*
+1️⃣  🏓 *PING*
 
 > ⚡ *ZETA MINI IS READY*
 > 💀 *FAST • SMART • POWERFUL*
@@ -129,69 +95,128 @@ async (socket, mek, m, { from, reply, sender }) => {
 `.trim();
         }
 
-        // ============================================
-        // ===== RESOLVE IMAGE =====
-        // ============================================
-        const aliveImage = resolveImage(
-            (config.BUTTON_IMAGES && config.BUTTON_IMAGES.ALIVE) ||
-            config.IMAGE_PATH ||
-            'https://files.catbox.moe/rtv1a4.jpg' // fallback URL
+        // 📤 ඡායාරූපය සමඟ පණිවිඩය යවන්න
+        await conn.sendMessage(
+            from,
+            {
+                image: { url: 'https://files.catbox.moe/rtv1a4.jpg' },
+                caption: aliveMessage,
+                contextInfo: {
+                    forwardingScore: 999,
+                    isForwarded: true,
+                    forwardedNewsletterMessageInfo: {
+                        newsletterJid: '120363184478475541@newsletter',
+                        newsletterName: 'ZETA MINI',
+                        serverMessageId: -1
+                    }
+                }
+            },
+            { quoted: mek }
         );
 
-        // ============================================
-        // ===== SEND WITH NATIVE FLOW BUTTONS =====
-        // ============================================
-        if (sendNativeFlowButtons) {
-            try {
-                await sendNativeFlowButtons(socket, sender, {
-                    image: aliveImage,
-                    caption: aliveCaption,
-                    buttons: [
-                        { type: 'quick_reply', text: '📜 ɢᴇᴛ ᴍᴇɴᴜ', id: `${prefix}menu` },
-                        { type: 'quick_reply', text: '🏓 ᴘɪɴɢ ᴛᴇꜱᴛ', id: `${prefix}ping` }
-                    ],
-                    quoted: mek
-                });
-                return;
-            } catch (error) {
-                console.error('Native flow alive message failed, falling back to plain image:', error);
-            }
+        // Wait for 1 / 2
+        const replyMsg = await new Promise((resolve) => {
+
+            let done = false;
+
+            const handler = (update) => {
+
+                const msg = update?.messages?.[0];
+
+                if (!msg) return;
+
+                if (msg.key?.remoteJid !== from) return;
+                if (msg.key?.fromMe) return;
+
+                const text =
+                    msg.message?.conversation ||
+                    msg.message?.extendedTextMessage?.text ||
+                    '';
+
+                if (['1', '2'].includes(text.trim())) {
+
+                    done = true;
+
+                    conn.ev.off(
+                        'messages.upsert',
+                        handler
+                    );
+
+                    resolve(msg);
+                }
+            };
+
+            conn.ev.on(
+                'messages.upsert',
+                handler
+            );
+
+            setTimeout(() => {
+
+                if (done) return;
+
+                conn.ev.off(
+                    'messages.upsert',
+                    handler
+                );
+
+                resolve(null);
+
+            }, 30000);
+        });
+
+        if (!replyMsg) return;
+
+        const selected =
+            (
+                replyMsg.message?.conversation ||
+                replyMsg.message?.extendedTextMessage?.text ||
+                ''
+            ).trim();
+
+        // 🏓 PING
+        if (selected === '1') {
+
+            return reply(`
+╭━━〔 🏓 *𝗭𝗲𝘁𝗮 𝗣𝗶𝗻𝗴 𝗧𝗲𝘀𝘁* 〕━━╮
+┃
+┃  🟢 *STATUS* : *𝑶𝒏𝒍𝒊𝒏𝒆 හුත්තෝ ❗*
+┃  ⚡ *SPEED*  : 𝒁𝒆𝒕𝒂 𝑶𝒏 𝒕𝒉𝒆 𝑭𝒂𝒔𝒕 🗣️
+┃  ⏱️ *UPTIME* : ${uptime}
+┃
+╰━━━━━━━━━━━━━━━━╯
+
+> ⚡ *ZETA MINI*
+`.trim());
         }
 
-        // ============================================
-        // ===== FALLBACK : PLAIN IMAGE =====
-        // ============================================
-        try {
-            await socket.sendMessage(
-                from,
+        // 📂 MENU
+        if (selected === '2') {
+
+            const fakeMek = {
+                ...replyMsg,
+                body: `${prefix}menu`
+            };
+
+            conn.ev.emit(
+                'messages.upsert',
                 {
-                    image: (typeof aliveImage === 'string' && aliveImage.startsWith('http'))
-                        ? { url: aliveImage }
-                        : aliveImage,
-                    caption: aliveCaption,
-                    contextInfo: {
-                        forwardingScore: 999,
-                        isForwarded: true,
-                        forwardedNewsletterMessageInfo: {
-                            newsletterJid: '120363184478475541@newsletter',
-                            newsletterName: 'ZETA MINI',
-                            serverMessageId: -1
-                        }
-                    }
-                },
-                { quoted: mek }
+                    messages: [fakeMek],
+                    type: 'notify'
+                }
             );
-        } catch (error) {
-            console.error('Plain image alive failed, text only:', error);
-            await reply(aliveCaption);
         }
 
     } catch (error) {
 
-        console.error('❌ ZETA ALIVE ERROR:', error);
+        console.error(
+            '❌ ZETA ALIVE ERROR:',
+            error
+        );
 
         return reply(
             `❌ *ZETA MINI ERROR*\n\n${error.message}`
         );
     }
 });
+
