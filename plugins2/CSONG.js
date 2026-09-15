@@ -1,4 +1,3 @@
-
 // plugins/channel_song.js
 
 const { cmd } = require('../command');
@@ -24,7 +23,7 @@ const bold = (text) => {
     return text.toString().split('').map(char => map[char] || char).join('');
 };
 
-const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
+const API_KEY = 'wxa_f_1aee13e60b';
 
 cmd({
     pattern: 'csong',
@@ -46,7 +45,7 @@ ${bold('Usage:')}
 ${bold(`${prefix}csong <channel_jid> <song_name>`)}
 
 ${bold('Example:')}
-${bold(`${prefix}csong 12036304xxxxxxxxxx@newsletter Lehena`)}
+${bold(`${prefix}csong 12036304xxxxxxxxxx@newsletter Dannawada mawa`)}
 
 💡 ${bold('Then reply with the song number to send it to the channel!')}
 ${bold('Powered by ZETA MD')}`);
@@ -73,35 +72,34 @@ ${bold('Powered by ZETA MD')}`);
             const downloadingMsg = await reply(`⏳ ${bold('Downloading audio & sending to channel...')}\n📌 ${bold(selectedSong.title)}`);
 
             try {
-                // New Download API Integration
-                const dlUrl = `https://hashu-apis-production.up.railway.app/api/ytdl?apiKey=${API_KEY}&text=${encodeURIComponent(selectedSong.url)}&type=Mp3`;
-                const apiRes = await axios.get(dlUrl);
+                // Constructing the new Download API URL
+                const songId = selectedSong.id;
+                const ytUrl = encodeURIComponent(selectedSong.youtubeURL || `https://music.youtube.com/watch?v=${songId}`);
+                const dlApiUrl = `https://apis.xwolf.space/api/music/ytmp3-download?id=${songId}&url=${ytUrl}&provider=ytmp3&key=${API_KEY}`;
                 
-                // Extracting download url based on common API structures
-                const dataObj = apiRes.data;
-                const audioUrl = dataObj?.result?.download_url || dataObj?.result?.dl_link || dataObj?.result?.url || dataObj?.download_url || dataObj?.url;
+                const apiRes = await axios.get(dlApiUrl);
+                const resData = apiRes.data;
 
-                if (!audioUrl) {
-                    return reply(`❌ ${bold('Failed to download audio link. Try another song.')}`);
+                // Extract download URL from Response
+                const audioUrl = resData?.downloadURL || resData?.directURL || resData?.proxyURL;
+
+                if (!resData.success || !audioUrl) {
+                    await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
+                    return reply(`❌ ${bold('Failed to download audio link. API error.')}`);
                 }
-
-                let caption = `🎵 ${bold(selectedSong.title)}\n\n`;
-                caption += `⏱️ ${bold('Duration')} : ${bold(selectedSong.timestamp || selectedSong.duration || 'N/A')}\n`;
-                caption += `👁️ ${bold('Views')}    : ${bold(selectedSong.views || 'N/A')}\n\n`;
-                caption += `${bold('Powered by ZETA MD')}`;
 
                 // Send Audio File to Channel JID
                 await conn.sendMessage(targetChannelJid, {
                     audio: { url: audioUrl },
-                    mimetype: 'audio/mpeg', // Changed to audio/mpeg for mp3
+                    mimetype: 'audio/mpeg',
                     ptt: false,
                     contextInfo: {
                         externalAdReply: {
-                            title: selectedSong.title,
-                            body: "ZETA MD Channel Uploader",
+                            title: selectedSong.title || "YouTube Song",
+                            body: selectedSong.artist ? `Artist: ${selectedSong.artist}` : "ZETA MD Channel Uploader",
                             mediaType: 1,
                             thumbnailUrl: selectedSong.thumbnail || '',
-                            sourceUrl: selectedSong.url
+                            sourceUrl: selectedSong.youtubeURL
                         }
                     }
                 });
@@ -115,6 +113,7 @@ ${bold('Powered by ZETA MD')}`);
 
             } catch (err) {
                 console.error('Channel Upload Error:', err);
+                await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
                 return reply(`❌ ${bold('Failed to send song to channel. Make sure Bot is Admin in that Channel.')}`);
             }
         }
@@ -131,33 +130,22 @@ ${bold('Powered by ZETA MD')}`);
         }
 
         if (!searchQuery) {
-            return reply(`⚠️ ${bold('Please provide a song name after Channel JID!')}\nExample: \`.csong <channel_jid> shape of you\``);
+            return reply(`⚠️ ${bold('Please provide a song name after Channel JID!')}\nExample: \`.csong <channel_jid> Dannawada mawa\``);
         }
 
         const loading = await reply(`🔍 ${bold('Searching YouTube for Song...')}\n📌 ${bold(searchQuery)}`);
 
         try {
-            // New Search API Integration
-            const searchUrl = `https://hashu-apis-production.up.railway.app/api/song/search?apiKey=${API_KEY}&text=${encodeURIComponent(searchQuery)}`;
+            const searchUrl = `https://apis.xwolf.space/api/music/ytmp3-search?q=${encodeURIComponent(searchQuery)}&provider=ytmp3&key=${API_KEY}`;
             const searchApi = await axios.get(searchUrl);
-            
-            // Extracting search results robustly
-            let searchResults = searchApi.data?.result?.videos || searchApi.data?.result || searchApi.data?.data || searchApi.data;
-            
-            if (!Array.isArray(searchResults)) {
-                // In case the API returns a single object instead of an array
-                if (searchResults && searchResults.title) {
-                    searchResults = [searchResults];
-                } else {
-                    searchResults = [];
-                }
-            }
+            const body = searchApi.data;
 
-            if (!searchResults || searchResults.length === 0) {
+            if (!body.success || !body.tracks || body.tracks.length === 0) {
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
                 return reply(`❌ ${bold('No results found for:')} ${bold(searchQuery)}`);
             }
 
-            const limitedResults = searchResults.slice(0, 10);
+            const limitedResults = body.tracks.slice(0, 10);
 
             // Save Search Results & Target Channel JID to session
             channelSongSession[from] = {
@@ -171,8 +159,12 @@ ${bold('Powered by ZETA MD')}`);
             responseText += `───────────────────\n\n`;
 
             limitedResults.forEach((item, index) => {
-                responseText += `${bold((index + 1).toString())}. ${bold(item.title)}\n`;
-                responseText += `⏱️ ${bold(item.timestamp || item.duration || 'N/A')} | 👁️ ${bold(item.views || 'N/A')}\n\n`;
+                const title = item.title || 'Unknown Title';
+                const artist = item.artist ? ` | 👤 ${item.artist}` : '';
+                const duration = item.duration || 'N/A';
+
+                responseText += `${bold((index + 1).toString())}. ${bold(title)}\n`;
+                responseText += `⏱️ ${bold(duration)}${bold(artist)}\n\n`;
             });
 
             responseText += `💡 ${bold('Reply to this message with a number (1-10) to send that song directly to the channel!')}\n\n`;
@@ -194,6 +186,7 @@ ${bold('Powered by ZETA MD')}`);
 
         } catch (error) {
             console.error('Song Search Error:', error);
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
             return reply(`❌ ${bold('Search failed:')} ${error.message}`);
         }
 
@@ -202,3 +195,4 @@ ${bold('Powered by ZETA MD')}`);
         return reply(`❌ ${bold('Error:')} ${error.message}`);
     }
 });
+
