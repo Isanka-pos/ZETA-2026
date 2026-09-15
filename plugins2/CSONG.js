@@ -24,7 +24,7 @@ const API_KEY = 'wxa_f_1aee13e60b';
 
 cmd({
     pattern: 'csong',
-    alias: ['channelsong', 'cs'],
+    alias: ['channelsong', ''],
     desc: 'Search YouTube song and send to a specific channel',
     category: 'download',
     react: '🎵',
