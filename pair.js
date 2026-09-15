@@ -53,6 +53,48 @@ if (!MONGODB_URI) {
     console.log('⚠️ MONGODB_URI not set — set it in config.js or .env / Railway Variables before starting.');
 }
 
+// ── BAILEYS VERSION CACHE (SPEED CONNECT) ──
+// Kalin hama Pair() call ekaka (restore wela sessions okkoma + aluත් pair
+// request hama ekakma) fetchLatestBaileysVersion() eka call karanawa —
+// eka network round-trip ekak (koche welawakට seconds ganan) hama session
+// ekakටම gaha gaththa. Deploy unu ganම (module load welawema) meka background
+// eken ekvarak fetch karala cache karagena, aye siyalුම Pair() call walata
+// mema cached value eka use karanawa. Eken deploy una ganම restore wena
+// sessions okkoma wada ikman wenawa, aluත් pair karanna innaත් number
+// ekakට code eka ikmanට enawa (network fetch ekak wait karanna one na).
+let cachedBaileysVersion = null;
+let baileysVersionPromise = (async () => {
+    try {
+        const { version } = await fetchLatestBaileysVersion();
+        cachedBaileysVersion = version;
+        console.log('✅ Baileys version cached at startup:', version.join('.'));
+        return version;
+    } catch (e) {
+        console.log('⚠️ Could not pre-fetch Baileys version at startup (will retry per-connection):', e.message);
+        return null;
+    }
+})();
+
+async function getBaileysVersion() {
+    if (cachedBaileysVersion) return cachedBaileysVersion;
+    // Innam startup fetch eka mehema itin dueng nam, eyama ekathu wenna one
+    // (parallel duplicate requests avoid karanna).
+    const fromStartup = await baileysVersionPromise;
+    if (fromStartup) return fromStartup;
+    const { version } = await fetchLatestBaileysVersion();
+    cachedBaileysVersion = version;
+    return version;
+}
+
+// Hama pæya 6ක (6h) yatakota cache eka refresh karanawa, WhatsApp eken
+// version eka bang wechchoth adala welawema fresh eka use wenna (bot connect
+// wenne nathi problem ekak wenna epa kiyala).
+setInterval(() => {
+    fetchLatestBaileysVersion()
+        .then(({ version }) => { cachedBaileysVersion = version; })
+        .catch(() => {}); // fail unoth kalin cached value eka thiyenawa, use karagena innawa
+}, 6 * 60 * 60 * 1000);
+
 // ── DATABASE CONNECTION & INDEX SYNC ──
 mongoose.connect(MONGODB_URI)
     .then(async () => {
@@ -548,7 +590,15 @@ const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false }); // p
 // causing the crash-loop in the Railway logs).
 const reconnectAttempts = {};
 const MAX_RECONNECT_DELAY = 60000; // cap at 60s
-const MAX_STARTUP_CONCURRENCY = 5; // how many sessions to restore in parallel on boot (needs ~4GB+ RAM for 50 sessions)
+// Kalin 5ක් witharak ekapara connect karala, ithuru ewa 4s gap ekakin
+// batch-by-batch connect karapu nisa "එකෙන් එක connect wela ivara unාට
+// passe thamai anith eka connect wenne" widiyata penuna. Dan 25ක් dakwala
+// widiyata wada karala thiyenawa — 5-20 athule number gananak thiyena kenek
+// ta okkoma number ekama batch ekaka, i.e. hariyata okkoma ekapara,
+// connect wenawa. 25ට wada session ganan una nam witharai batching +
+// 4s gap eka (methanin pahalin thiyena for-loop eke) aye activate wenne —
+// eka RAM ivara wela bot eka crash wenna epa kiyala thiyena safety-net eka.
+const MAX_STARTUP_CONCURRENCY = 25; // how many sessions to restore in parallel on boot (needs ~4GB+ RAM for 50 sessions)
 
 // permanent=true kiyanne "meka forever delete karanawa" kiyana eka — e nisa pending
 // save ekak thibbath eka run karanne na (nathnam delete karapu piyasata passe eka
@@ -760,7 +810,7 @@ async function Pair(number, res = null) {
             debouncedSaveSession(sessionId, sessionPath);
         };
 
-        const { version } = await fetchLatestBaileysVersion();
+        const version = await getBaileysVersion();
         const logger = pino({ level: 'silent' });
 
         const sock = makeWASocket({
