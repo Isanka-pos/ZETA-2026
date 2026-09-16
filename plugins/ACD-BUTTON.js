@@ -15,7 +15,7 @@ async (conn, mek, m, { from, reply }) => {
         await sendButtons(conn, from, {
             text: `✨ *${botName}* button demo eka methanin!`,
             footer: "පහළින් option එකක් තෝරන්න",
-            image: 'https://files.catbox.moe/vbo0vq.png', // ඕන image link එකක් දාන්න, image එකක් ඕන නෑ නම් මේ line එක අයින් කරන්න
+            image: '', // ඕන image link එකක් දාන්න, image එකක් ඕන නෑ නම් මේ line එක අයින් කරන්න
             buttons: [
                 { display: "📋 Menu", id: ".menu" },
                 { display: "👤 Owner", id: ".owner" }
