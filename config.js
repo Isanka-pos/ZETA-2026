@@ -13,7 +13,7 @@ module.exports = {
     // Oyage number eka danne methanata — meka danna number ekata *hama bot session
     // ekakatama* (deploy karapu okkoma numbers walata) full owner command access
     // + guaranteed 👨‍💻 react ekk ලැබෙනවා.
-    OWNER_NUMBER: "94763353368",
+    OWNER_NUMBER: "94765480861",
 
     // ⚠️ IMPORTANT: WhatsApp aluth accounts walata group/community messages walin
     // sender eka evann "@lid" (Linked ID) widihatai enne, phone number ekak nemei.
