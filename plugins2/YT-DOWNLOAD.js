@@ -7,13 +7,9 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_KEY = 'Sasa_Dev_Api_e101b64c0549417f720ec1a9fb4f2b938a0214aa';
-const API_BASE_VIDEO = 'https://sasa-dev-api.xyz/api/yt/mp4-dl';
-const API_BASE_AUDIO = 'https://sasa-dev-api.xyz/api/yt/mp3-dl'; // ඔබේ audio endpoint එක මෙතන දාන්න
-const DEFAULT_QUALITY = '360';
+const API_BASE = 'https://whiteshadow-x-api.onrender.com/api/download/yt';
+const API_TOKEN = 'aWK0z4';
 const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB
-const POLL_INTERVAL = 5000; // 5 seconds
-const MAX_POLL_ATTEMPTS = 12; // 12 * 5s = 60 seconds max wait
 
 // ============================================
 // ===== MAIN COMMAND: .ytdl =====
@@ -41,8 +37,8 @@ ${prefix}ytdl <YouTube URL>
 ${prefix}ytdl <YouTube URL> audio
 
 Examples:
-${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM
-${prefix}ytdl https://youtu.be/K4UjOgTd_hM audio
+${prefix}ytdl https://youtube.com/watch?v=X4g7NKGY3uY
+${prefix}ytdl https://youtu.be/X4g7NKGY3uY audio
 
 Features:
 🎥 Download videos (MP4)
@@ -55,10 +51,10 @@ Powered by ZETA-MD`);
 
         // ===== Parse arguments =====
         let url = query;
-        let type = 'mp4'; // default to video
+        let type = 'video'; // default to video
         
         if (query.toLowerCase().includes(' audio') || query.toLowerCase().includes(' mp3')) {
-            type = 'mp3';
+            type = 'audio';
             url = query.replace(/ audio| mp3/gi, '').trim();
         }
 
@@ -70,7 +66,7 @@ Powered by ZETA-MD`);
 Please provide a valid YouTube link.
 
 Example:
-${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM`);
+${prefix}ytdl https://youtube.com/watch?v=X4g7NKGY3uY`);
         }
 
         // ===== Send typing indicator =====
@@ -79,13 +75,11 @@ ${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM`);
         const loading = await reply(`⏳ *Fetching video details...*`);
 
         try {
-            // ===== Step 1: Initial API Request =====
-            const apiBase = type === 'mp3' ? API_BASE_AUDIO : API_BASE_VIDEO;
-            const initialUrl = `${apiBase}?apikey=${API_KEY}&url=${encodeURIComponent(url)}&quality=${DEFAULT_QUALITY}&raw=1`;
-            
-            console.log('📥 YouTube Initial Request:', initialUrl);
+            // ===== Call WhiteShadow API =====
+            const apiUrl = `${API_BASE}?url=${encodeURIComponent(url)}&apitoken=${API_TOKEN}`;
+            console.log('📥 YouTube Request:', apiUrl);
 
-            const initialResponse = await axios.get(initialUrl, {
+            const response = await axios.get(apiUrl, {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'application/json'
@@ -93,85 +87,26 @@ ${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM`);
                 timeout: 30000
             });
 
-            console.log('📥 Initial Response:', JSON.stringify(initialResponse.data, null, 2));
+            console.log('📥 YouTube Response:', JSON.stringify(response.data, null, 2));
 
-            let downloadLink = null;
-
-            // ===== Check if direct link is available =====
-            if (initialResponse.data?.result?.download_url) {
-                downloadLink = initialResponse.data.result.download_url;
-            } else if (initialResponse.data?.result?.url) {
-                downloadLink = initialResponse.data.result.url;
-            } else if (initialResponse.data?.download_url) {
-                downloadLink = initialResponse.data.download_url;
-            } else if (initialResponse.data?.url) {
-                downloadLink = initialResponse.data.url;
+            // ===== Validate response =====
+            if (!response.data || !response.data.success) {
+                throw new Error(response.data?.message || 'Failed to fetch video from API');
             }
 
-            // ===== Step 2: If no direct link, poll the check URL =====
-            if (!downloadLink && initialResponse.data?.check) {
-                const checkUrl = initialResponse.data.check;
-                console.log('🔄 Polling check URL:', checkUrl);
+            const metadata = response.data.metadata || {};
+            const result = response.data.result || {};
 
-                await conn.sendMessage(from, {
-                    text: `⏳ *Processing video...*\nThis may take a moment.`,
-                    edit: loading.key
-                }).catch(() => {});
+            // ===== Select download URL based on type =====
+            const downloadLink = type === 'audio' ? result.audio_url : result.video_url;
 
-                for (let attempt = 1; attempt <= MAX_POLL_ATTEMPTS; attempt++) {
-                    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
-
-                    try {
-                        const checkResponse = await axios.get(checkUrl, {
-                            headers: {
-                                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                                'Accept': 'application/json'
-                            },
-                            timeout: 15000
-                        });
-
-                        console.log(`🔄 Poll ${attempt} Response:`, JSON.stringify(checkResponse.data, null, 2));
-
-                        const data = checkResponse.data;
-
-                        // ===== Extract download link =====
-                        if (data?.result?.download_url) {
-                            downloadLink = data.result.download_url;
-                        } else if (data?.result?.url) {
-                            downloadLink = data.result.url;
-                        } else if (data?.download_url) {
-                            downloadLink = data.download_url;
-                        } else if (data?.url) {
-                            downloadLink = data.url;
-                        }
-
-                        if (downloadLink) {
-                            console.log('✅ Download link found:', downloadLink);
-                            break;
-                        }
-
-                        // ===== Update progress =====
-                        if (data?.note) {
-                            await conn.sendMessage(from, {
-                                text: `⏳ *Processing...*\n${data.note}`,
-                                edit: loading.key
-                            }).catch(() => {});
-                        }
-
-                    } catch (pollError) {
-                        console.error(`Poll ${attempt} error:`, pollError.message);
-                    }
-                }
-            }
-
-            // ===== Final check =====
             if (!downloadLink) {
-                throw new Error('Download link not available. The video may be too large or processing timed out.');
+                throw new Error(`${type === 'audio' ? 'Audio' : 'Video'} download link not available`);
             }
 
             // ===== Update loading message =====
             await conn.sendMessage(from, {
-                text: `📥 *Downloading...*\n📌 Please wait...`,
+                text: `📥 *Downloading ${type === 'audio' ? 'Audio' : 'Video'}...*\n📌 ${metadata.title || 'Video'}`,
                 edit: loading.key
             }).catch(() => {});
 
@@ -185,6 +120,7 @@ ${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM`);
 
 ${downloadLink}
 
+📌 ${metadata.title || 'Video'}
 📦 Size: ${formatFileSize(fileSize)}
 
 ⚠️ File is larger than 100MB (WhatsApp limit)
@@ -192,24 +128,50 @@ ${downloadLink}
 ⚡ Powered by ZETA-MD`);
             }
 
-            // ===== Send media =====
-            const caption = `✅ *Downloaded!*
+            // ===== Get thumbnail =====
+            let thumbnailBuffer = null;
+            if (metadata.thumbnail) {
+                try {
+                    const thumbRes = await axios({
+                        method: 'get',
+                        url: metadata.thumbnail,
+                        responseType: 'arraybuffer',
+                        timeout: 10000
+                    });
+                    thumbnailBuffer = Buffer.from(thumbRes.data);
+                } catch (e) {
+                    console.log('Thumbnail fetch failed:', e.message);
+                }
+            }
 
-📦 Size: ${formatFileSize(fileSize)}
-🎥 Quality: ${DEFAULT_QUALITY}p
+            // ===== Build caption =====
+            const caption = `✅ *${type === 'audio' ? 'Audio' : 'Video'} Downloaded!*
+
+📌 *Title:* ${metadata.title || 'Unknown'}
+👤 *Author:* ${metadata.author || 'Unknown'}
+👁️ *Views:* ${formatViews(metadata.views)}
+📦 *Size:* ${formatFileSize(fileSize)}
 
 ⚡ Powered by ZETA-MD`;
 
-            if (type === 'mp3') {
+            // ===== Send media =====
+            if (type === 'audio') {
                 await conn.sendMessage(from, {
                     audio: fileBuffer,
                     mimetype: 'audio/mpeg',
-                    caption: caption
+                    fileName: `${sanitizeFileName(metadata.title)}.mp3`,
+                    ptt: false
+                }, { quoted: mek });
+
+                // Send caption separately for audio
+                await conn.sendMessage(from, {
+                    text: caption
                 }, { quoted: mek });
             } else {
                 await conn.sendMessage(from, {
                     video: fileBuffer,
-                    caption: caption
+                    caption: caption,
+                    thumbnail: thumbnailBuffer
                 }, { quoted: mek });
             }
 
@@ -260,8 +222,20 @@ async function downloadFile(url) {
 }
 
 function formatFileSize(bytes) {
-    if (bytes === 0) return 'Unknown';
+    if (!bytes || bytes === 0) return 'Unknown';
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
     return (bytes / Math.pow(1024, i)).toFixed(2) + ' ' + sizes[i];
-                        }
+}
+
+function formatViews(views) {
+    if (!views) return 'Unknown';
+    if (views >= 1000000) return (views / 1000000).toFixed(1) + 'M';
+    if (views >= 1000) return (views / 1000).toFixed(1) + 'K';
+    return views.toString();
+}
+
+function sanitizeFileName(name) {
+    if (!name) return 'audio';
+    return name.replace(/[^\w\s-]/g, '').substring(0, 50).trim() || 'audio';
+}
