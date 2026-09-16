@@ -25,16 +25,46 @@ const hasAccess = (sender) => {
 // (adui unoth safer, wadi unoth speed wadi wenawa ethakota risk eka wadi)
 const ADD_DELAY_MS = 2500
 
+// "https://chat.whatsapp.com/XXXX" link ekakin invite code eka pluck karagannawa
+const extractInviteCode = (text) => {
+    if (!text) return null
+    const match = String(text).match(/chat\.whatsapp\.com\/([A-Za-z0-9]+)/)
+    return match ? match[1] : null
+}
+
 cmd({
     pattern: "addall",
-    desc: "Bot use karana user okkoma (UserAuth db eke number okkoma) mema group ekata auto-add karanawa",
+    desc: "Bot use karana user okkoma (UserAuth db eke number okkoma) denapu group link ekata auto-add karanawa",
     category: "owner",
     filename: __filename
 },
-async (conn, mek, m, { from, isGroup, isBotAdmins, sender, reply, isOwner }) => {
-    if (!isGroup) return reply("මෙය update group එකේදී පමණක් run කරන්න.")
+async (conn, mek, m, { sender, reply, isOwner, q }) => {
     if (!isOwner && !hasAccess(sender)) return reply("මෙම command එක භාවිතා කිරීමට ඔබට අවසර නැත! 🚫")
-    if (!isBotAdmins) return reply("මම group එකේ Admin කෙනෙක් නෙවෙයි — කරුණාකර මාව Admin කරලා නැවත try කරන්න. ❌")
+
+    const inviteCode = extractInviteCode(q)
+    if (!inviteCode) return reply("Group invite link එක දෙන්න:\n.addall https://chat.whatsapp.com/XXXXXXXX")
+
+    // Bot dannemarine group ekata already join wela nedda kiyala first check karanawa —
+    // join wela nam group eke JID eka witharak gannawa (aye join wenne na)
+    let groupJid
+    try {
+        const info = await conn.groupGetInviteInfo(inviteCode)
+        groupJid = info.id
+        const alreadyMember = info.participants?.some(p => conn.user?.id && p.id.split('@')[0] === conn.user.id.split(':')[0].split('@')[0])
+        if (!alreadyMember) {
+            await conn.groupAcceptInvite(inviteCode)
+            await sleep(1500) // join eka sync wenna tikak welawak denawa
+        }
+    } catch (e) {
+        return reply("Link එක invalid, expired, හෝ group එකට join වෙන්න බැරි උනා. ❌")
+    }
+
+    const groupMeta = await conn.groupMetadata(groupJid).catch(() => null)
+    if (!groupMeta) return reply("Group එකේ විස්තර ගන්න බැරි උනා. ❌")
+
+    const ownNumber = conn.user.id.split(':')[0].split('@')[0]
+    const isBotAdmin = groupMeta.participants.some(p => p.id.split('@')[0] === ownNumber && (p.admin === 'admin' || p.admin === 'superadmin'))
+    if (!isBotAdmin) return reply("මම මේ group එකේ Admin කෙනෙක් නෙවෙයි — කරුණාකර මාව Admin කරලා නැවත try කරන්න. ❌")
 
     // UserAuth eke thiyena number okkoma distinct widihata gannawa
     const authDocs = await UserAuth.find({}, { number: 1 }).lean()
@@ -42,10 +72,8 @@ async (conn, mek, m, { from, isGroup, isBotAdmins, sender, reply, isOwner }) => 
 
     if (numbers.length === 0) return reply("Database එකේ user කිසිවෙක් හම්බුනේ නෑ.")
 
-    const groupMeta = await conn.groupMetadata(from)
     const existingIds = new Set(groupMeta.participants.map(p => p.id))
-    const inviteCode = await conn.groupInviteCode(from).catch(() => null)
-    const inviteLink = inviteCode ? `https://chat.whatsapp.com/${inviteCode}` : null
+    const inviteLink = `https://chat.whatsapp.com/${inviteCode}`
 
     const toAdd = numbers
         .map(n => n + '@s.whatsapp.net')
@@ -53,13 +81,13 @@ async (conn, mek, m, { from, isGroup, isBotAdmins, sender, reply, isOwner }) => 
 
     if (toAdd.length === 0) return reply("හැමෝම දැනටමත් group එකේ ඉන්නවා! ✅")
 
-    reply(`👥 Users ${toAdd.length} ක් add කිරීම ආරම්භ කරනවා... (~${Math.ceil(toAdd.length * ADD_DELAY_MS / 1000)}s ගතවේවි)`)
+    reply(`👥 Users ${toAdd.length} ක් "${groupMeta.subject}" group එකට add කිරීම ආරම්භ කරනවා... (~${Math.ceil(toAdd.length * ADD_DELAY_MS / 1000)}s ගතවේවි)`)
 
     let added = 0, failed = 0, invited = 0
 
     for (const jid of toAdd) {
         try {
-            const res = await conn.groupParticipantsUpdate(from, [jid], 'add')
+            const res = await conn.groupParticipantsUpdate(groupJid, [jid], 'add')
             const status = res?.[0]?.status
             if (status === '200' || status === 200) {
                 added++
@@ -81,4 +109,3 @@ async (conn, mek, m, { from, isGroup, isBotAdmins, sender, reply, isOwner }) => 
 
     reply(`✅ වැඩේ ඉවරයි!\n➕ Direct add: ${added}\n📩 Invite link යැව්වා: ${invited}\n❌ Fail: ${failed - invited}`)
 })
-
