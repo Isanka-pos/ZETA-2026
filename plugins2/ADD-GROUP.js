@@ -1,6 +1,8 @@
 const { cmd } = require('../command')
 const mongoose = require('mongoose')
-const { sleep } = require('../lib/functions')
+const { sleep, getGroupAdmins } = require('../lib/functions')
+const { jidNormalizedUser } = require('@whiskeysockets/baileys')
+const config = require('../config')
 
 // pair.js eke register karapu UserAuth model ekama — mongoose model name
 // ekama nisa collection ekama share wenawa (aluthen schema define karanna
@@ -15,9 +17,15 @@ const UserAuthSchema = new mongoose.Schema({
 })
 const UserAuth = mongoose.models.UserAuth || mongoose.model('UserAuth', UserAuthSchema)
 
+// mema command eka GLOBAL admin ekata witharak — session ekema "isOwner"
+// (self-paired user kenek) check eka mekata denna one na, mokada multi-session
+// bot ekaka hama user kenekma thamange session ekedi "isOwner" wenawa.
+// config.OWNER_NUMBER / OWNER_LID ekata witharak access denawa.
 const hasAccess = (sender) => {
-    const myNumber = "94765480861@s.whatsapp.net"
-    return sender === myNumber
+    const senderNumber = String(sender).split('@')[0]
+    const ownerNumber = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '')
+    const ownerLid = (config.OWNER_LID || '').replace(/[^0-9]/g, '')
+    return (ownerNumber && ownerNumber === senderNumber) || (ownerLid && ownerLid === senderNumber)
 }
 
 // Add karana speed eka — group ekakට Baileys ban risk ekක nathuwa
@@ -38,8 +46,8 @@ cmd({
     category: "owner",
     filename: __filename
 },
-async (conn, mek, m, { sender, reply, isOwner, q }) => {
-    if (!isOwner && !hasAccess(sender)) return reply("මෙම command එක භාවිතා කිරීමට ඔබට අවසර නැත! 🚫")
+async (conn, mek, m, { sender, reply, q }) => {
+    if (!hasAccess(sender)) return reply("මෙම command එක භාවිතා කිරීමට ඔබට අවසර නැත! 🚫")
 
     const inviteCode = extractInviteCode(q)
     if (!inviteCode) return reply("Group invite link එක දෙන්න:\n.addall https://chat.whatsapp.com/XXXXXXXX")
@@ -50,7 +58,9 @@ async (conn, mek, m, { sender, reply, isOwner, q }) => {
     try {
         const info = await conn.groupGetInviteInfo(inviteCode)
         groupJid = info.id
-        const alreadyMember = info.participants?.some(p => conn.user?.id && p.id.split('@')[0] === conn.user.id.split(':')[0].split('@')[0])
+        const ownNumber = await jidNormalizedUser(conn.user.id)
+        const memberIds = new Set(info.participants?.flatMap(p => [p.id, p.jid].filter(Boolean)) || [])
+        const alreadyMember = memberIds.has(ownNumber)
         if (!alreadyMember) {
             await conn.groupAcceptInvite(inviteCode)
             await sleep(1500) // join eka sync wenna tikak welawak denawa
@@ -62,8 +72,9 @@ async (conn, mek, m, { sender, reply, isOwner, q }) => {
     const groupMeta = await conn.groupMetadata(groupJid).catch(() => null)
     if (!groupMeta) return reply("Group එකේ විස්තර ගන්න බැරි උනා. ❌")
 
-    const ownNumber = conn.user.id.split(':')[0].split('@')[0]
-    const isBotAdmin = groupMeta.participants.some(p => p.id.split('@')[0] === ownNumber && (p.admin === 'admin' || p.admin === 'superadmin'))
+    const ownNumber = await jidNormalizedUser(conn.user.id)
+    const groupAdmins = getGroupAdmins(groupMeta.participants)
+    const isBotAdmin = groupAdmins.includes(ownNumber)
     if (!isBotAdmin) return reply("මම මේ group එකේ Admin කෙනෙක් නෙවෙයි — කරුණාකර මාව Admin කරලා නැවත try කරන්න. ❌")
 
     // UserAuth eke thiyena number okkoma distinct widihata gannawa
@@ -109,3 +120,4 @@ async (conn, mek, m, { sender, reply, isOwner, q }) => {
 
     reply(`✅ වැඩේ ඉවරයි!\n➕ Direct add: ${added}\n📩 Invite link යැව්වා: ${invited}\n❌ Fail: ${failed - invited}`)
 })
+
