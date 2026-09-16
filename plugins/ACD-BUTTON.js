@@ -1,46 +1,30 @@
 // plugins/testbtn.js
-// sendButtons() helper eka hariyata wada karanawada kiyala test karanna.
-// ../lib/buttons.js file eka thiyenna one.
+// mekedi sendButtons() helper eka hariyata wada karanawada kiyala
+// test karanna. ../lib/buttons.js file eka thiyenna one.
 //
 // USAGE: .testbtn
 
 const { sendButtons } = require('../lib/buttons')
 
 cmd({
-    pattern: "btn",
+    pattern: "testbtn",
     desc: "Test the sendButtons() button helper",
     category: "test",
     filename: __filename
 }, async (conn, mek, m, { from, reply }) => {
     try {
         await sendButtons(conn, from, {
-            text: `✨ *${fancy.bold('BUTTON TEST')}* ✨
-
-${fancy.italic('sendButtons() helper eka use karala evapu test message ekak.')}
-
-📋 ${fancy.bold('Details')}
-🔘 ${fancy.bold('Buttons')}: ${fancy.doubleStruck('3')}
-🧪 ${fancy.bold('Type')}: quick_reply + cta_url
-
-${fancy.italic('Panata thiyena buttons click karala test karanna.')}`,
-            footer: `⚡ ${fancy.italic('Button Helper Test')}`,
+            text: "*Button Test* ✅\n\nMeka sendButtons() helper eka use karala evapu message ekak. Panata buttons 3ak thiyenawa — hariyata wada karanawada kiyala check karanna.",
+            footer: "wreact-bot • button test",
+            image: "", // ona nam wenas karanna, illa nathnam meka ain karanna
             buttons: [
-                { display: "🔄 Refresh", id: ".testbtn" },
-                { display: "📜 Menu", id: ".menu" },
-                { display: "🌐 Visit Site", url: "https://github.com" }
+                { display: "🔄 Refresh (quick_reply)", id: ".testbtn" },
+                { display: "📜 Menu (quick_reply)", id: ".menu" },
+                { display: "🌐 Visit Site (cta_url)", url: "https://github.com" }
             ]
         }, mek)
     } catch (error) {
         console.error('❌ TESTBTN ERROR:', error)
-        return reply(`❌ *${fancy.bold('Button send eka fail una')}*
-
-\`${error.message}\`
-
-💡 *${fancy.bold('Check karanna:')}*
-• ${fancy.italic('@whiskeysockets/baileys version eka native flow buttons support karanawada')}
-• ${fancy.italic('WhatsApp client eka (phone/linked device) native flow buttons render karanawada')}
-• ${fancy.italic('WA update ekakin methana behavior wenas wela thiyenna puluwan')}
-
-⚡ ${fancy.italic('Powered by ZETA MD')}`)
+        return reply(`❌ Button send eka fail una:\n\n\`${error.message}\`\n\nMeka pennanne:\n• @whiskeysockets/baileys version eka native flow buttons support karanawada balanna\n• WhatsApp client eka (phone/linked device) native flow buttons render karanna support karanawada balanna — hithanna one, WA update ekakin methana behavior wenas wenna puluwan`)
     }
 })
