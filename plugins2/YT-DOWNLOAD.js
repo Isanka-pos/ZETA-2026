@@ -7,9 +7,13 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_KEY = 'hashu_33b70902c0489263d4eb64fe4e49dad5';
-const API_BASE = 'https://hashu-apis-production.up.railway.app/api/ytdl';
+const API_KEY = 'Sasa_Dev_Api_e101b64c0549417f720ec1a9fb4f2b938a0214aa';
+const API_BASE_VIDEO = 'https://sasa-dev-api.xyz/api/yt/mp4-dl';
+const API_BASE_AUDIO = 'https://sasa-dev-api.xyz/api/yt/mp3-dl'; // ඔබේ audio endpoint එක මෙතන දාන්න
+const DEFAULT_QUALITY = '360';
 const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB
+const POLL_INTERVAL = 5000; // 5 seconds
+const MAX_POLL_ATTEMPTS = 12; // 12 * 5s = 60 seconds max wait
 
 // ============================================
 // ===== MAIN COMMAND: .ytdl =====
@@ -46,10 +50,6 @@ Features:
 📱 Works with any YouTube link
 ⚡ Fast downloads
 
-Supported formats:
-• Video: MP4 240p
-• Audio: MP3 (coming soon)
-
 Powered by ZETA-MD`);
         }
 
@@ -57,7 +57,6 @@ Powered by ZETA-MD`);
         let url = query;
         let type = 'mp4'; // default to video
         
-        // Check if user wants audio
         if (query.toLowerCase().includes(' audio') || query.toLowerCase().includes(' mp3')) {
             type = 'mp3';
             url = query.replace(/ audio| mp3/gi, '').trim();
@@ -77,15 +76,16 @@ ${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM`);
         // ===== Send typing indicator =====
         await conn.sendPresenceUpdate('composing', from);
 
-        // ===== Call API =====
         const loading = await reply(`⏳ *Fetching video details...*`);
 
         try {
-            // ===== Get video info =====
-            const apiUrl = `${API_BASE}?apiKey=${API_KEY}&text=${encodeURIComponent(url)}&type=${type}`;
-            console.log('📥 YouTube Request:', apiUrl);
+            // ===== Step 1: Initial API Request =====
+            const apiBase = type === 'mp3' ? API_BASE_AUDIO : API_BASE_VIDEO;
+            const initialUrl = `${apiBase}?apikey=${API_KEY}&url=${encodeURIComponent(url)}&quality=${DEFAULT_QUALITY}&raw=1`;
+            
+            console.log('📥 YouTube Initial Request:', initialUrl);
 
-            const response = await axios.get(apiUrl, {
+            const initialResponse = await axios.get(initialUrl, {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'application/json'
@@ -93,74 +93,125 @@ ${prefix}ytdl https://youtube.com/watch?v=K4UjOgTd_hM`);
                 timeout: 30000
             });
 
-            console.log('📥 YouTube Response:', JSON.stringify(response.data, null, 2));
+            console.log('📥 Initial Response:', JSON.stringify(initialResponse.data, null, 2));
 
-            // ===== Check response =====
-            if (!response.data || !response.data.success) {
-                throw new Error(response.data?.message || 'Failed to fetch video');
+            let downloadLink = null;
+
+            // ===== Check if direct link is available =====
+            if (initialResponse.data?.result?.download_url) {
+                downloadLink = initialResponse.data.result.download_url;
+            } else if (initialResponse.data?.result?.url) {
+                downloadLink = initialResponse.data.result.url;
+            } else if (initialResponse.data?.download_url) {
+                downloadLink = initialResponse.data.download_url;
+            } else if (initialResponse.data?.url) {
+                downloadLink = initialResponse.data.url;
             }
 
-            const videoData = response.data.results;
-            
-            if (!videoData || !videoData.direct_link) {
-                throw new Error('Download link not available');
+            // ===== Step 2: If no direct link, poll the check URL =====
+            if (!downloadLink && initialResponse.data?.check) {
+                const checkUrl = initialResponse.data.check;
+                console.log('🔄 Polling check URL:', checkUrl);
+
+                await conn.sendMessage(from, {
+                    text: `⏳ *Processing video...*\nThis may take a moment.`,
+                    edit: loading.key
+                }).catch(() => {});
+
+                for (let attempt = 1; attempt <= MAX_POLL_ATTEMPTS; attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
+
+                    try {
+                        const checkResponse = await axios.get(checkUrl, {
+                            headers: {
+                                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                                'Accept': 'application/json'
+                            },
+                            timeout: 15000
+                        });
+
+                        console.log(`🔄 Poll ${attempt} Response:`, JSON.stringify(checkResponse.data, null, 2));
+
+                        const data = checkResponse.data;
+
+                        // ===== Extract download link =====
+                        if (data?.result?.download_url) {
+                            downloadLink = data.result.download_url;
+                        } else if (data?.result?.url) {
+                            downloadLink = data.result.url;
+                        } else if (data?.download_url) {
+                            downloadLink = data.download_url;
+                        } else if (data?.url) {
+                            downloadLink = data.url;
+                        }
+
+                        if (downloadLink) {
+                            console.log('✅ Download link found:', downloadLink);
+                            break;
+                        }
+
+                        // ===== Update progress =====
+                        if (data?.note) {
+                            await conn.sendMessage(from, {
+                                text: `⏳ *Processing...*\n${data.note}`,
+                                edit: loading.key
+                            }).catch(() => {});
+                        }
+
+                    } catch (pollError) {
+                        console.error(`Poll ${attempt} error:`, pollError.message);
+                    }
+                }
+            }
+
+            // ===== Final check =====
+            if (!downloadLink) {
+                throw new Error('Download link not available. The video may be too large or processing timed out.');
             }
 
             // ===== Update loading message =====
             await conn.sendMessage(from, {
-                text: `📥 *Downloading...*\n📌 ${videoData.title || 'Video'}`,
+                text: `📥 *Downloading...*\n📌 Please wait...`,
                 edit: loading.key
             }).catch(() => {});
 
             // ===== Download file =====
-            const fileBuffer = await downloadFile(videoData.direct_link);
+            const fileBuffer = await downloadFile(downloadLink);
             const fileSize = fileBuffer.length;
 
             // ===== Check file size =====
             if (fileSize > MAX_WHATSAPP_SIZE) {
                 return reply(`📥 *Download Link*
 
-${videoData.direct_link}
+${downloadLink}
 
-📌 ${videoData.title || 'Video'}
 📦 Size: ${formatFileSize(fileSize)}
-⏱️ Duration: ${videoData.duration || 'Unknown'}
 
 ⚠️ File is larger than 100MB (WhatsApp limit)
 💡 Open in browser to download
 ⚡ Powered by ZETA-MD`);
             }
 
-            // ===== Get thumbnail =====
-            let thumbnailBuffer = null;
-            if (videoData.thumbnail) {
-                try {
-                    const thumbRes = await axios({
-                        method: 'get',
-                        url: videoData.thumbnail,
-                        responseType: 'arraybuffer',
-                        timeout: 10000
-                    });
-                    thumbnailBuffer = Buffer.from(thumbRes.data);
-                } catch (e) {
-                    console.log('Thumbnail fetch failed:', e.message);
-                }
-            }
+            // ===== Send media =====
+            const caption = `✅ *Downloaded!*
 
-            // ===== Send video =====
-            await conn.sendMessage(from, {
-                video: fileBuffer,
-                caption: `✅ *Video Downloaded!*
-
-📌 ${videoData.title || 'Video'}
 📦 Size: ${formatFileSize(fileSize)}
-⏱️ Duration: ${videoData.duration || 'Unknown'}
-🎥 Quality: ${videoData.quality || '240p'}
-👤 Uploader: ${videoData.uploader || 'Unknown'}
+🎥 Quality: ${DEFAULT_QUALITY}p
 
-⚡ Powered by ZETA-MD`,
-                thumbnail: thumbnailBuffer
-            }, { quoted: mek });
+⚡ Powered by ZETA-MD`;
+
+            if (type === 'mp3') {
+                await conn.sendMessage(from, {
+                    audio: fileBuffer,
+                    mimetype: 'audio/mpeg',
+                    caption: caption
+                }, { quoted: mek });
+            } else {
+                await conn.sendMessage(from, {
+                    video: fileBuffer,
+                    caption: caption
+                }, { quoted: mek });
+            }
 
             // ===== Delete loading message =====
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
@@ -213,4 +264,4 @@ function formatFileSize(bytes) {
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(1024));
     return (bytes / Math.pow(1024, i)).toFixed(2) + ' ' + sizes[i];
-}
+                        }
