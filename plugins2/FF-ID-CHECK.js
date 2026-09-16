@@ -7,8 +7,37 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_BASE = 'https://whiteshadow-x-api.onrender.com/api/tools/ff-search';
-const API_TOKEN = 'aWK0z4';
+const FF_API_URL = 'https://whiteshadow-x-api.onrender.com/api/tools/ff-search';
+const FF_API_TOKEN = 'aWK0z4';
+
+// ============================================
+// ===== STYLISH FONT HELPER (Small Caps) =====
+// ============================================
+const SMALL_CAPS_MAP = {
+    a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ꜰ', g: 'ɢ', h: 'ʜ',
+    i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ', n: 'ɴ', o: 'ᴏ', p: 'ᴘ',
+    q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x',
+    y: 'ʏ', z: 'ᴢ'
+};
+
+function toSmallCaps(text) {
+    return String(text)
+        .toLowerCase()
+        .split('')
+        .map(ch => SMALL_CAPS_MAP[ch] || ch)
+        .join('');
+}
+
+function formatNumber(num) {
+    if (num === undefined || num === null) return '0';
+    return Number(num).toLocaleString('en-US');
+}
+
+function formatDate(unixSeconds) {
+    if (!unixSeconds || unixSeconds === '0') return 'ɴ/ᴀ';
+    const d = new Date(Number(unixSeconds) * 1000);
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+}
 
 // ============================================
 // ===== MAIN COMMAND: .ff =====
@@ -16,193 +45,134 @@ const API_TOKEN = 'aWK0z4';
 
 cmd({
     pattern: 'ff',
-    desc: 'Get Free Fire player info by UID',
+    desc: 'Get Free Fire player stats by UID',
     category: 'tools',
     react: '🎮',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, q }) => {
+async (conn, mek, m, { from, reply, args }) => {
 
     try {
         const prefix = config.PREFIX || '.';
-        const uid = (args && args.join(' ').trim()) || q || '';
+        const uid = args[0]?.trim();
 
         // ===== No UID =====
         if (!uid) {
-            return reply(`🎮 *FREE FIRE PLAYER INFO*
+            return reply(`🎮 *ꜰʀᴇᴇ ꜰɪʀᴇ ꜱᴛᴀᴛꜱ*
 
-Usage:
-${prefix}ff <Player UID>
+ᴜꜱᴀɢᴇ:
+${prefix}ff <uid>
 
-Example:
+ᴇxᴀᴍᴘʟᴇ:
 ${prefix}ff 9666937473
 
-⚡ Powered by ZETA-MD`);
+⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
         }
 
         // ===== Validate UID =====
-        if (!/^\d{5,15}$/.test(uid)) {
-            return reply(`❌ *Invalid UID*\n\nPlease provide a valid Free Fire UID.\n\nExample:\n${prefix}ff 9666937473`);
+        if (!/^\d+$/.test(uid)) {
+            return reply(`❌ *ɪɴᴠᴀʟɪᴅ ᴜɪᴅ*
+
+ᴘʟᴇᴀꜱᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴠᴀʟɪᴅ ɴᴜᴍᴇʀɪᴄ ꜰʀᴇᴇ ꜰɪʀᴇ ᴜɪᴅ.
+
+ᴇxᴀᴍᴘʟᴇ:
+${prefix}ff 9666937473`);
         }
 
-        // ===== Send typing indicator =====
         await conn.sendPresenceUpdate('composing', from);
-
-        const loading = await reply(`⏳ *Fetching Free Fire data...*`);
+        const loading = await reply(`⏳ *ꜰᴇᴛᴄʜɪɴɢ ᴘʟᴀʏᴇʀ ᴅᴀᴛᴀ...*`);
 
         try {
-            // ===== Call API =====
-            const apiUrl = `${API_BASE}?uid=${encodeURIComponent(uid)}&apitoken=${API_TOKEN}`;
-            console.log('🎮 FF Request:', apiUrl);
-
-            const response = await axios.get(apiUrl, {
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    'Accept': 'application/json'
-                },
+            // ===== Fetch player data =====
+            const apiUrl = `${FF_API_URL}?uid=${uid}&apitoken=${FF_API_TOKEN}`;
+            const { data } = await axios.get(apiUrl, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
                 timeout: 30000
             });
 
-            // ===== Validate response =====
-            if (!response.data || !response.data.status || !response.data.data) {
-                throw new Error(response.data?.message || 'Failed to fetch player data');
+            if (!data?.status || !data?.data?.player) {
+                throw new Error('Player not found or data unavailable.');
             }
 
-            const data = response.data.data;
-            const player = data.player || {};
-            const guild = data.guild || {};
-            const social = data.social || {};
-            const credit = data.credit || {};
-            const ban = data.ban || {};
-            const pet = data.pet || {};
+            const { player, guild, social, credit, ban, pet } = data.data;
 
-            // ===== Build caption =====
-            let caption = `🎮 *FREE FIRE PLAYER INFO*\n\n`;
-            caption += `👤 *Nickname:* ${player.nickname || 'Unknown'}\n`;
-            caption += `🆔 *UID:* ${player.accountId || uid}\n`;
-            caption += `🌍 *Region:* ${player.region || 'Unknown'}\n`;
-            caption += `⭐ *Level:* ${player.level || 0}\n`;
-            caption += `📈 *EXP:* ${formatNumber(player.exp)}\n\n`;
-
-            caption += `🏆 *RANK INFO*\n`;
-            caption += `🎖️ *BR Rank:* ${player.rank || 0}\n`;
-            caption += `💎 *BR Points:* ${player.rankingPoints || 0}\n`;
-            caption += `🎯 *CS Rank:* ${player.csRank || 0}\n`;
-            caption += `💠 *CS Points:* ${player.csRankingPoints || 0}\n\n`;
-
-            caption += `📊 *STATS*\n`;
-            caption += `❤️ *Likes:* ${formatNumber(player.liked)}\n`;
-            caption += `🎖️ *Badges:* ${player.badgeCnt || 0}\n`;
-            caption += `💳 *Credit Score:* ${credit.creditScore || 0}\n`;
-            caption += `💎 *Elite Pass:* ${player.hasElitePass ? '✅ Yes' : '❌ No'}\n\n`;
-
-            if (guild.guildName) {
-                caption += `🛡️ *GUILD*\n`;
-                caption += `📛 *Name:* ${guild.guildName}\n`;
-                caption += `⬆️ *Level:* ${guild.guildLevel || 0}\n`;
-                caption += `👥 *Members:* ${guild.memberNum || 0}/${guild.capacity || 0}\n\n`;
-            }
-
-            if (pet.speciesName) {
-                caption += `🐾 *PET*\n`;
-                caption += `🐶 *Name:* ${pet.speciesName}\n`;
-                caption += `⭐ *Level:* ${pet.level || 0}\n`;
-                if (pet.skinName) caption += `🎨 *Skin:* ${pet.skinName}\n`;
-                if (pet.skillName) caption += `✨ *Skill:* ${pet.skillName}\n`;
-                caption += `\n`;
-            }
+            // ===== Build stylish message =====
+            let msg = `🎮 *ꜰʀᴇᴇ ꜰɪʀᴇ ᴘʟᴀʏᴇʀ ɪɴꜰᴏ*\n`;
+            msg += `━━━━━━━━━━━━━━━\n`;
+            msg += `👤 *ɴɪᴄᴋɴᴀᴍᴇ:* ${player.nickname}\n`;
+            msg += `🆔 *ᴜɪᴅ:* ${player.accountId}\n`;
+            msg += `🌍 *ʀᴇɢɪᴏɴ:* ${player.region}\n`;
+            msg += `⭐ *ʟᴇᴠᴇʟ:* ${player.level}\n`;
+            msg += `✨ *ᴇxᴘ:* ${formatNumber(player.exp)}\n`;
+            msg += `🏆 *ʙʀ ʀᴀɴᴋ:* #${formatNumber(player.rank)} (${formatNumber(player.rankingPoints)} ᴘᴛꜱ)\n`;
+            msg += `🎯 *ᴄꜱ ʀᴀɴᴋ:* #${formatNumber(player.csRank)} (${formatNumber(player.csRankingPoints)} ᴘᴛꜱ)\n`;
+            msg += `🎖️ *ʙᴀᴅɢᴇꜱ:* ${formatNumber(player.badgeCnt)}\n`;
+            msg += `❤️ *ʟɪᴋᴇꜱ:* ${formatNumber(player.liked)}\n`;
+            msg += `🎫 *ᴇʟɪᴛᴇ ᴘᴀꜱꜱ:* ${player.hasElitePass ? '✅ ʏᴇꜱ' : '❌ ɴᴏ'}\n`;
+            msg += `📅 *ᴀᴄᴄᴏᴜɴᴛ ᴄʀᴇᴀᴛᴇᴅ:* ${formatDate(player.createAt)}\n`;
+            msg += `🕒 *ʟᴀꜱᴛ ʟᴏɢɪɴ:* ${formatDate(player.lastLoginAt)}\n`;
 
             if (player.equippedCharacter?.name) {
-                caption += `🎭 *CHARACTER:* ${player.equippedCharacter.name}\n\n`;
+                msg += `🧙 *ᴄʜᴀʀᴀᴄᴛᴇʀ:* ${player.equippedCharacter.name}\n`;
             }
 
-            if (player.equippedOutfitItems?.length > 0) {
-                caption += `👕 *OUTFIT (${player.equippedOutfitItems.length} items)*\n`;
-                player.equippedOutfitItems.slice(0, 5).forEach(item => {
-                    caption += `• ${item.name}\n`;
-                });
-                caption += `\n`;
+            if (guild?.guildName) {
+                msg += `━━━━━━━━━━━━━━━\n`;
+                msg += `🛡️ *ɢᴜɪʟᴅ*\n`;
+                msg += `📛 *ɴᴀᴍᴇ:* ${guild.guildName}\n`;
+                msg += `📊 *ʟᴇᴠᴇʟ:* ${guild.guildLevel}\n`;
+                msg += `👥 *ᴍᴇᴍʙᴇʀꜱ:* ${guild.memberNum}/${guild.capacity}\n`;
             }
 
-            if (player.equippedTitle?.name) {
-                caption += `🏷️ *Title:* ${player.equippedTitle.name}\n\n`;
+            if (pet?.speciesName) {
+                msg += `━━━━━━━━━━━━━━━\n`;
+                msg += `🐾 *ᴘᴇᴛ*\n`;
+                msg += `🦊 *ꜱᴘᴇᴄɪᴇꜱ:* ${pet.speciesName}${pet.skinName ? ` (${pet.skinName})` : ''}\n`;
+                msg += `📊 *ʟᴇᴠᴇʟ:* ${pet.level}\n`;
+                if (pet.skillName) msg += `⚡ *ꜱᴋɪʟʟ:* ${pet.skillName}\n`;
             }
 
-            if (social.signature) {
-                const cleanSig = social.signature.replace(/\[[0-9A-Fa-f]{6}\]/g, '');
-                caption += `💬 *Signature:* ${cleanSig}\n\n`;
+            msg += `━━━━━━━━━━━━━━━\n`;
+            msg += `🛡️ *ᴄʀᴇᴅɪᴛ ꜱᴄᴏʀᴇ:* ${credit?.creditScore ?? 'ɴ/ᴀ'}\n`;
+            msg += `🚫 *ʙᴀɴ ꜱᴛᴀᴛᴜꜱ:* ${ban?.isBanned ? `⛔ ʙᴀɴɴᴇᴅ (${ban.status})` : '✅ ɴᴏᴛ ʙᴀɴɴᴇᴅ'}\n`;
+
+            if (social?.signature) {
+                msg += `━━━━━━━━━━━━━━━\n`;
+                msg += `💬 *ꜱɪɢɴᴀᴛᴜʀᴇ:* ${social.signature}\n`;
             }
 
-            const banEmoji = ban.isBanned ? '🚫' : '✅';
-            caption += `${banEmoji} *Ban:* ${ban.status || 'Unknown'}\n`;
+            msg += `━━━━━━━━━━━━━━━\n`;
+            msg += `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`;
 
-            if (player.createAt) {
-                caption += `📅 *Created:* ${formatDate(player.createAt)}\n`;
-            }
-            if (player.lastLoginAt && player.lastLoginAt !== '0') {
-                caption += `🕐 *Last Login:* ${formatDate(player.lastLoginAt)}\n`;
-            }
-
-            caption += `\n⚡ Powered by ZETA-MD`;
-
-            // ===== Send with avatar =====
+            // ===== Send result with avatar as thumbnail if available =====
             if (player.avatarUrl) {
-                try {
-                    const avatarRes = await axios({
-                        method: 'get',
-                        url: player.avatarUrl,
-                        responseType: 'arraybuffer',
-                        timeout: 15000
-                    });
-
-                    await conn.sendMessage(from, {
-                        image: Buffer.from(avatarRes.data),
-                        caption: caption
-                    }, { quoted: mek });
-
-                } catch (imgError) {
-                    console.log('Avatar failed:', imgError.message);
-                    await conn.sendMessage(from, { text: caption }, { quoted: mek });
-                }
+                await conn.sendMessage(from, {
+                    image: { url: player.avatarUrl },
+                    caption: msg
+                }, { quoted: mek });
             } else {
-                await conn.sendMessage(from, { text: caption }, { quoted: mek });
+                await reply(msg);
             }
 
+            // ===== Delete loading message =====
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
         } catch (error) {
-            console.error('❌ FF Error:', error);
+            console.error('❌ FF Stats Error:', error);
+
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-            return reply(`❌ *Failed*\n\n${error.message}\n\n⚡ Powered by ZETA-MD`);
+
+            return reply(`❌ *ꜰᴀɪʟᴇᴅ ᴛᴏ ꜰᴇᴛᴄʜ ᴅᴀᴛᴀ*
+
+${error.message}
+
+ᴘʟᴇᴀꜱᴇ ᴄʜᴇᴄᴋ ᴛʜᴇ ᴜɪᴅ ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ.
+⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
         }
 
     } catch (error) {
-        console.error('❌ FF CMD ERROR:', error);
-        return reply(`❌ *Error:* ${error.message}`);
+        console.error('❌ FF ERROR:', error);
+        return reply(`❌ *ᴇʀʀᴏʀ:* ${error.message}`);
     }
 });
 
-// ============================================
-// ===== HELPER FUNCTIONS =====
-// ============================================
-
-function formatNumber(num) {
-    if (!num && num !== 0) return 'Unknown';
-    const n = Number(num);
-    if (isNaN(n)) return num.toString();
-    if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
-    if (n >= 1000) return (n / 1000).toFixed(2) + 'K';
-    return n.toString();
-}
-
-function formatDate(timestamp) {
-    if (!timestamp || timestamp === '0') return 'Unknown';
-    try {
-        const date = new Date(Number(timestamp) * 1000);
-        return date.toLocaleDateString('en-US', {
-            year: 'numeric', month: 'short', day: 'numeric'
-        });
-    } catch (e) {
-        return 'Unknown';
-    }
-}
