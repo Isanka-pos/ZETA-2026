@@ -1,6 +1,6 @@
 const { cmd } = require('../command')
 const mongoose = require('mongoose')
-const { sleep, getGroupAdmins } = require('../lib/functions')
+const { sleep } = require('../lib/functions')
 const { jidNormalizedUser } = require('@whiskeysockets/baileys')
 const config = require('../config')
 
@@ -72,11 +72,6 @@ async (conn, mek, m, { sender, reply, q }) => {
     const groupMeta = await conn.groupMetadata(groupJid).catch(() => null)
     if (!groupMeta) return reply("Group එකේ විස්තර ගන්න බැරි උනා. ❌")
 
-    const ownNumber = await jidNormalizedUser(conn.user.id)
-    const groupAdmins = getGroupAdmins(groupMeta.participants)
-    const isBotAdmin = groupAdmins.includes(ownNumber)
-    if (!isBotAdmin) return reply("මම මේ group එකේ Admin කෙනෙක් නෙවෙයි — කරුණාකර මාව Admin කරලා නැවත try කරන්න. ❌")
-
     // UserAuth eke thiyena number okkoma distinct widihata gannawa
     const authDocs = await UserAuth.find({}, { number: 1 }).lean()
     const numbers = [...new Set(authDocs.map(d => String(d.number).replace(/[^0-9]/g, '')).filter(Boolean))]
@@ -92,28 +87,54 @@ async (conn, mek, m, { sender, reply, q }) => {
 
     if (toAdd.length === 0) return reply("හැමෝම දැනටමත් group එකේ ඉන්නවා! ✅")
 
+    // getGroupAdmins/id-matching eka @lid accounts walata reliable na —
+    // ඒ නිසා "admin ද නැද්ද" කියලා guess කරනවා වෙනුවට, පළවෙනි add attempt
+    // එකෙන්ම WhatsApp ම දෙන status code එකෙන් තමයි confirm කරන්නේ (100% accurate).
+    const NOT_ADMIN_CODES = new Set(['401', '403'])
+    const isNotAdminError = (e) => {
+        const code = String(e?.output?.statusCode || e?.data?.status || '')
+        return NOT_ADMIN_CODES.has(code) || /not.?authori[sz]ed|forbidden/i.test(e?.message || '')
+    }
+
     reply(`👥 Users ${toAdd.length} ක් "${groupMeta.subject}" group එකට add කිරීම ආරම්භ කරනවා... (~${Math.ceil(toAdd.length * ADD_DELAY_MS / 1000)}s ගතවේවි)`)
 
     let added = 0, failed = 0, invited = 0
+    let attemptIndex = 0
 
     for (const jid of toAdd) {
+        attemptIndex++
         try {
             const res = await conn.groupParticipantsUpdate(groupJid, [jid], 'add')
-            const status = res?.[0]?.status
-            if (status === '200' || status === 200) {
+            const status = String(res?.[0]?.status || '')
+            // "admin nemei" kiyala hithanne palaveni attempt ekedi witharai —
+            // e passe ena 401/403 ona wagayak WhatsApp ge spam-throttle ekak
+            // wenna puluwan (bot admin unath), e nisa e wela normal fail ekak
+            // widihata handle karala loop eka ain karanne na.
+            if (attemptIndex === 1 && NOT_ADMIN_CODES.has(status)) {
+                return reply("මම මේ group එකේ Admin කෙනෙක් නෙවෙයි — කරුණාකර මාව Admin කරලා නැවත try කරන්න. ❌\n(Admin කරාට පස්සේ group එකෙන් ම WhatsApp confirm කරන තුරු මේ check එක fail විය හැක — Admin කරලා විනාඩියක් ඉඳලා නැවත try කරන්න.)")
+            }
+            if (status === '200') {
                 added++
             } else {
-                // Privacy settings hetuwen direct add bara una user ta —
+                // Privacy settings/spam-throttle hetuwen direct add bara una user ta —
                 // invite link eka DM ekakin yawanawa (consent-based fallback)
                 failed++
                 if (inviteLink) {
                     await conn.sendMessage(jid, {
-                        text: `👋 අලුත් updates group එකට direct add කරන්න බැරි උනා (privacy settings). මේ link එකෙන් join වෙන්න:\n${inviteLink}`
+                        text: `👋 අලුත් updates group එකට direct add කරන්න බැරි උනා. මේ link එකෙන් join වෙන්න:\n${inviteLink}`
                     }).then(() => invited++).catch(() => {})
                 }
             }
         } catch (e) {
+            if (attemptIndex === 1 && isNotAdminError(e)) {
+                return reply("මම මේ group එකේ Admin කෙනෙක් නෙවෙයි — කරුණාකර මාව Admin කරලා නැවත try කරන්න. ❌")
+            }
             failed++
+            if (inviteLink) {
+                await conn.sendMessage(jid, {
+                    text: `👋 අලුත් updates group එකට direct add කරන්න බැරි උනා. මේ link එකෙන් join වෙන්න:\n${inviteLink}`
+                }).then(() => invited++).catch(() => {})
+            }
         }
         await sleep(ADD_DELAY_MS)
     }
