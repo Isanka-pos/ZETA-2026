@@ -1,15 +1,13 @@
 // plugins/ytdl.js
 
 const { cmd } = require('../command');
-const axios = require('axios');
+const ytdl = require('@distube/ytdl-core');
 const config = require('../config');
 
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_TOKEN = 'aWK0z4';
-const API_BASE = 'https://whiteshadow-x-api.onrender.com/api/download/ytdlfast';
-const DEFAULT_VIDEO_QUALITY = '360p';
+const DEFAULT_VIDEO_ITAG_QUALITY = '18'; // 360p mp4 (video+audio combined)
 const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB
 
 // ============================================
@@ -72,8 +70,7 @@ ${prefix}ytdl https://youtu.be/M7y9sIvMGjw audio
         }
 
         // ===== Validate YouTube URL =====
-        const youtubeRegex = /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)/;
-        if (!youtubeRegex.test(url)) {
+        if (!ytdl.validateURL(url)) {
             return reply(`❌ *ɪɴᴠᴀʟɪᴅ ʏᴏᴜᴛᴜʙᴇ ᴜʀʟ*
 
 ᴘʟᴇᴀꜱᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴠᴀʟɪᴅ ʏᴏᴜᴛᴜʙᴇ ʟɪɴᴋ.
@@ -86,68 +83,53 @@ ${prefix}ytdl https://youtu.be/M7y9sIvMGjw`);
         const loading = await reply(`⏳ *ꜰᴇᴛᴄʜɪɴɢ ᴠɪᴅᴇᴏ ᴅᴇᴛᴀɪʟꜱ...*`);
 
         try {
-            // ===== Fetch download links =====
-            const apiUrl = `${API_BASE}?url=${encodeURIComponent(url)}&apitoken=${API_TOKEN}`;
-            const { data } = await axios.get(apiUrl, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-                timeout: 30000
-            });
+            // ===== Fetch video info (from this bot's own IP) =====
+            const info = await ytdl.getInfo(url);
+            const title = info.videoDetails.title;
+            const durationSec = Number(info.videoDetails.lengthSeconds || 0);
+            const duration = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, '0')}`;
 
-            if (!data?.success) {
-                throw new Error('Failed to fetch download data from API.');
-            }
-
-            const { metadata, result } = data;
-
-            // ===== Pick the right link =====
-            let pick = null;
-
+            // ===== Pick the right format =====
+            let format;
             if (type === 'audio') {
-                const audioList = result?.audio || [];
-                pick = audioList.find(a => a.format === 'm4a') || audioList[0];
+                format = ytdl.chooseFormat(info.formats, { quality: 'highestaudio', filter: 'audioonly' });
             } else {
-                const videoList = result?.video || [];
-                pick = videoList.find(v => v.quality?.includes(DEFAULT_VIDEO_QUALITY) && v.format === 'mp4')
-                    || videoList.find(v => v.format === 'mp4')
-                    || videoList[0];
+                format = info.formats.find(f => f.itag === Number(DEFAULT_VIDEO_ITAG_QUALITY))
+                    || ytdl.chooseFormat(info.formats, { quality: 'highest', filter: 'audioandvideo' });
             }
 
-            if (!pick?.url) {
-                throw new Error('No downloadable link found for this video.');
+            if (!format) {
+                throw new Error('No downloadable format found for this video.');
+            }
+
+            const approxSize = Number(format.contentLength) || 0;
+            if (approxSize > MAX_WHATSAPP_SIZE) {
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                return reply(`⚠️ *ꜰɪʟᴇ ᴛᴏᴏ ʟᴀʀɢᴇ*
+
+📌 *ᴛɪᴛʟᴇ:* ${title}
+📦 *ꜱɪᴢᴇ:* ${formatFileSize(approxSize)}
+
+ᴛʜɪꜱ ᴠɪᴅᴇᴏ ɪꜱ ʟᴀʀɢᴇʀ ᴛʜᴀɴ 100ᴍʙ (ᴡʜᴀᴛꜱᴀᴘᴘ ʟɪᴍɪᴛ). ᴛʀʏ ᴀ ꜱʜᴏʀᴛᴇʀ ᴠɪᴅᴇᴏ ᴏʀ ᴀᴜᴅɪᴏ.
+⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
             }
 
             // ===== Update loading message =====
             await conn.sendMessage(from, {
-                text: `📥 *ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ...*\n📌 ${metadata?.title || 'Video'}`,
+                text: `📥 *ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ...*\n📌 ${title}`,
                 edit: loading.key
             }).catch(() => {});
 
-            // ===== Download file =====
-            const fileBuffer = await downloadFile(pick.url);
+            // ===== Download the file into memory =====
+            const fileBuffer = await streamToBuffer(ytdl.downloadFromInfo(info, { format }));
             const fileSize = fileBuffer.length;
-
-            // ===== Check file size =====
-            if (fileSize > MAX_WHATSAPP_SIZE) {
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                return reply(`📥 *ᴅᴏᴡɴʟᴏᴀᴅ ʟɪɴᴋ*
-
-${pick.url}
-
-📌 *ᴛɪᴛʟᴇ:* ${metadata?.title || 'N/A'}
-📦 *ꜱɪᴢᴇ:* ${formatFileSize(fileSize)}
-
-⚠️ ꜰɪʟᴇ ɪꜱ ʟᴀʀɢᴇʀ ᴛʜᴀɴ 100ᴍʙ (ᴡʜᴀᴛꜱᴀᴘᴘ ʟɪᴍɪᴛ)
-💡 ᴏᴘᴇɴ ɪɴ ʙʀᴏᴡꜱᴇʀ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ
-⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
-            }
 
             // ===== Send media =====
             const caption = `✅ *ᴅᴏᴡɴʟᴏᴀᴅᴇᴅ!*
 
-📌 *ᴛɪᴛʟᴇ:* ${metadata?.title || 'N/A'}
-⏱️ *ᴅᴜʀᴀᴛɪᴏɴ:* ${metadata?.duration || 'N/A'}
+📌 *ᴛɪᴛʟᴇ:* ${title}
+⏱️ *ᴅᴜʀᴀᴛɪᴏɴ:* ${duration}
 📦 *ꜱɪᴢᴇ:* ${formatFileSize(fileSize)}
-🎞️ *ǫᴜᴀʟɪᴛʏ:* ${pick.quality || 'N/A'}
 
 ⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`;
 
@@ -190,24 +172,23 @@ ${error.message}
 // ===== HELPER FUNCTIONS =====
 // ============================================
 
-async function downloadFile(url) {
-    try {
-        const res = await axios({
-            method: 'get',
-            url: url,
-            responseType: 'arraybuffer',
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'Accept': 'video/mp4, audio/mp4, */*'
-            },
-            timeout: 180000, // 3 minutes
-            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)
-        });
+function streamToBuffer(stream) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let total = 0;
 
-        return Buffer.from(res.data);
-    } catch (error) {
-        throw new Error(`Download failed: ${error.message}`);
-    }
+        stream.on('data', (chunk) => {
+            total += chunk.length;
+            if (total > MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)) {
+                stream.destroy();
+                reject(new Error('File exceeded the maximum allowed size while downloading.'));
+                return;
+            }
+            chunks.push(chunk);
+        });
+        stream.on('end', () => resolve(Buffer.concat(chunks)));
+        stream.on('error', (err) => reject(new Error(`Download failed: ${err.message}`)));
+    });
 }
 
 function formatFileSize(bytes) {
