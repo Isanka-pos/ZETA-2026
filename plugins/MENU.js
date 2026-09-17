@@ -129,7 +129,7 @@ async (conn, mek, m, {
 ┃  👋 𝐇𝐞𝐥𝐥𝐨 : ${pushname}
 ┃  🟢 𝐒𝐭𝐚𝐭𝐮𝐬 : 𝐎𝐧𝐥𝐢𝐧𝐞
 ┃  ⚡ 𝐋𝐚𝐭𝐞𝐧𝐜𝐲 : ${speed}ms
-┃  📦 𝐕𝐞𝐫𝐬𝐢𝐨𝐧 : 6.0.0
+┃  📦 𝐕𝐞𝐫𝐬𝐢𝐨𝐧 : 1.0.0
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
@@ -140,7 +140,6 @@ ${categoryList}
 ╰━━━━━━━━━━━━━━━━━━╯
 
 > ✨ 𝐓𝐚𝐩 𝐚 𝐛𝐮𝐭𝐭𝐨𝐧 𝐛𝐞𝐥𝐨𝐰 𝐭𝐨 𝐨𝐩𝐞𝐧 𝐚 𝐜𝐚𝐭𝐞𝐠𝐨𝐫𝐲
-> ✨ *𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 — 𝐒𝐌𝐀𝐑𝐓 & 𝐅𝐀𝐒𝐓*
 `;
 
         // ── One button per category ──
@@ -157,7 +156,7 @@ ${categoryList}
                 {
                     image: { url: LOGO_URL },
                     caption: menu,
-                    footer: "© ZETA MINI",
+                    footer: "© 𝑷𝒐𝒘𝒆𝒓𝒆𝒅 𝑩𝒚 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
                     buttons,
                     headerType: 4
                 },
