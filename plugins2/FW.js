@@ -15,6 +15,7 @@ function detectMediaType(quoted) {
     if (quoted.stickerMessage)   return '🎨 Sticker';
     if (quoted.conversation || quoted.extendedTextMessage) return '💬 Text';
     if (quoted.viewOnceMessageV2) return '👁️ View Once';
+    if (quoted.reactionMessage)   return '❤️ Reaction';
     return '📦 Message';
 }
 
@@ -41,7 +42,7 @@ function jidTypeLabel(type) {
 }
 
 // ============================================
-// ===== VALIDATE CHANNEL ACCESS =====
+// ===== CHANNEL ACCESS CHECK =====
 // ============================================
 async function checkChannelAccess(conn, jid) {
     try {
@@ -54,12 +55,30 @@ async function checkChannelAccess(conn, jid) {
 }
 
 // ============================================
+// ===== BUILD FORWARD OBJECT (Universal) =====
+// ============================================
+function buildForwardObject(ctx, quotedMsg, from) {
+    // WhatsApp forward API needs the full WAMessage object with both
+    // `key` and `message` for LID / Channel / some groups.
+    return {
+        key: {
+            remoteJid: from,
+            fromMe: false,
+            id: ctx.stanzaId,
+            participant: ctx.participant || undefined
+        },
+        message: quotedMsg,
+        messageTimestamp: ctx.messageTimestamp || Math.floor(Date.now() / 1000)
+    };
+}
+
+// ============================================
 // ===== MAIN CMD: .fw <jid> =====
 // ============================================
 cmd({
     pattern: 'fw',
     alias: ['forward'],
-    desc: 'Forward replied media/message to a JID (contact/group/channel)',
+    desc: 'Forward replied media/message to a JID (contact/group/channel/lid)',
     category: 'tools',
     react: '📤',
     filename: __filename
@@ -85,6 +104,8 @@ async (conn, mek, m, { from, reply, args }) => {
                 `  12036xxxxxxxxx@g.us\n\n` +
                 `📢 *Channel:*\n` +
                 `  12036xxxxxxxxx@newsletter\n\n` +
+                `🔗 *LID:*\n` +
+                `  256985492631789@lid\n\n` +
                 `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
             );
         }
@@ -97,7 +118,8 @@ async (conn, mek, m, { from, reply, args }) => {
                 `ᴄᴏʀʀᴇᴄᴛ ꜰᴏʀᴍᴀᴛꜱ:\n` +
                 `• 94771234567@s.whatsapp.net\n` +
                 `• 12036xxxxxxxxx@g.us\n` +
-                `• 12036xxxxxxxxx@newsletter`
+                `• 12036xxxxxxxxx@newsletter\n` +
+                `• 256985492631789@lid`
             );
         }
 
@@ -112,6 +134,15 @@ async (conn, mek, m, { from, reply, args }) => {
                 `මොකක් හරි message එකකට reply කරලා:\n\n` +
                 `${prefix}fw <jid>\n\n` +
                 `කියලා යවන්න.`
+            );
+        }
+
+        // ===== Sanity: quoted message must have content =====
+        if (!quotedMsg || Object.keys(quotedMsg).length === 0) {
+            return reply(
+                `❌ *ᴍᴇꜱꜱᴀɢᴇ ᴄᴏɴᴛᴇɴᴛ ᴇᴍᴘᴛʏ*\n\n` +
+                `Reply කරපු message එකේ content එකක් නෑ.\n` +
+                `වෙන message එකකට reply කරලා try කරන්න.`
             );
         }
 
@@ -141,48 +172,50 @@ async (conn, mek, m, { from, reply, args }) => {
         );
 
         // ==========================================================
-        // ===== FORWARD LOGIC (Channel vs Contact/Group) =====
+        // ===== FORWARD LOGIC (Universal for all JID types) =====
         // ==========================================================
         let forwardSuccess = false;
         let failReason = '';
 
         try {
-            if (jidType === 'channel') {
-                // ---- CHANNEL: Send the raw quoted message ----
-                // For newsletters, we forward the raw message content.
-                // If it's media, we need to preserve the message key so
-                // WhatsApp server can resolve the media URL.
-                const fakeMsg = {
-                    key: {
-                        remoteJid: from,
-                        fromMe: false,
-                        id: ctx.stanzaId,
-                        participant: ctx.participant || undefined
-                    },
-                    message: quotedMsg
-                };
+            // Build full forward object — works for LID, Channel, Group
+            const forwardObj = buildForwardObject(ctx, quotedMsg, from);
 
-                await conn.sendMessage(targetJid, {
-                    forward: fakeMsg,
-                    force: true
-                });
+            await conn.sendMessage(targetJid, {
+                forward: forwardObj,
+                force: true
+            });
 
-                forwardSuccess = true;
+            forwardSuccess = true;
 
-            } else {
-                // ---- CONTACT / GROUP: Normal forward ----
+        } catch (err) {
+            console.error('❌ Forward error (1st try):', err);
+            failReason = err.message || 'Unknown error';
+
+            // ===== Fallback: try with just quoted message =====
+            try {
                 await conn.sendMessage(targetJid, {
                     forward: quotedMsg,
                     force: true
                 });
-
                 forwardSuccess = true;
-            }
+                failReason = '';
+                console.log('✅ Forward succeeded on fallback');
+            } catch (err2) {
+                console.error('❌ Forward error (2nd try):', err2);
+                failReason = err2.message || failReason;
 
-        } catch (err) {
-            console.error('❌ Forward error:', err);
-            failReason = err.message || 'Unknown error';
-            forwardSuccess = false;
+                // ===== Fallback 3: re-send as normal message (no forward) =====
+                try {
+                    await conn.sendMessage(targetJid, quotedMsg);
+                    forwardSuccess = true;
+                    failReason = '';
+                    console.log('✅ Sent as normal message (no forward)');
+                } catch (err3) {
+                    console.error('❌ Send error (3rd try):', err3);
+                    failReason = err3.message || failReason;
+                }
+            }
         }
 
         // ===== Delete info message =====
@@ -206,6 +239,7 @@ async (conn, mek, m, { from, reply, args }) => {
                 `📌 *ᴄʜᴇᴄᴋ:*\n` +
                 `• Bot එකට target chat එකට access තියෙනවද?\n` +
                 `• Channel එකකට නම් bot *Admin* ද?\n` +
+                `• LID එක valid ද?\n` +
                 `• JID එක හරිද?`
             );
         }
