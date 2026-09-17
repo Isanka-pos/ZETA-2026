@@ -1,13 +1,14 @@
 // plugins/ytdl.js
 
 const { cmd } = require('../command');
-const ytdl = require('@distube/ytdl-core');
+const axios = require('axios');
 const config = require('../config');
 
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const DEFAULT_VIDEO_ITAG_QUALITY = '18'; // 360p mp4 (video+audio combined)
+const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
+const API_BASE = 'https://hashu-apis-production.up.railway.app/api/ytdl';
 const MAX_WHATSAPP_SIZE = 100 * 1024 * 1024; // 100MB
 
 // ============================================
@@ -54,65 +55,45 @@ ${prefix}ytdl <ʏᴏᴜᴛᴜʙᴇ ᴜʀʟ>
 ${prefix}ytdl <ʏᴏᴜᴛᴜʙᴇ ᴜʀʟ> audio
 
 ᴇxᴀᴍᴘʟᴇꜱ:
-${prefix}ytdl https://youtu.be/M7y9sIvMGjw
-${prefix}ytdl https://youtu.be/M7y9sIvMGjw audio
+${prefix}ytdl https://youtu.be/f2-oPDix69U
+${prefix}ytdl https://youtu.be/f2-oPDix69U audio
 
 ⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
         }
 
         // ===== Parse arguments =====
         let url = query;
-        let type = 'video'; // default
+        let type = 'Mp4'; // default video
 
         if (/ (audio|mp3)$/i.test(query)) {
-            type = 'audio';
+            type = 'Mp3';
             url = query.replace(/ (audio|mp3)$/i, '').trim();
         }
 
         // ===== Validate YouTube URL =====
-        if (!ytdl.validateURL(url)) {
+        const youtubeRegex = /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)/;
+        if (!youtubeRegex.test(url)) {
             return reply(`❌ *ɪɴᴠᴀʟɪᴅ ʏᴏᴜᴛᴜʙᴇ ᴜʀʟ*
 
 ᴘʟᴇᴀꜱᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴠᴀʟɪᴅ ʏᴏᴜᴛᴜʙᴇ ʟɪɴᴋ.
 
 ᴇxᴀᴍᴘʟᴇ:
-${prefix}ytdl https://youtu.be/M7y9sIvMGjw`);
+${prefix}ytdl https://youtu.be/f2-oPDix69U`);
         }
 
         await conn.sendPresenceUpdate('composing', from);
         const loading = await reply(`⏳ *ꜰᴇᴛᴄʜɪɴɢ ᴠɪᴅᴇᴏ ᴅᴇᴛᴀɪʟꜱ...*`);
 
         try {
-            // ===== Fetch video info (from this bot's own IP) =====
-            const info = await ytdl.getInfo(url);
-            const title = info.videoDetails.title;
-            const durationSec = Number(info.videoDetails.lengthSeconds || 0);
-            const duration = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, '0')}`;
+            // ===== Fetch download link =====
+            const apiUrl = `${API_BASE}?apiKey=${API_KEY}&text=${encodeURIComponent(url)}&type=${type}`;
+            const { data } = await axios.get(apiUrl, { timeout: 60000 });
 
-            // ===== Pick the right format =====
-            let format;
-            if (type === 'audio') {
-                format = ytdl.chooseFormat(info.formats, { quality: 'highestaudio', filter: 'audioonly' });
-            } else {
-                format = info.formats.find(f => f.itag === Number(DEFAULT_VIDEO_ITAG_QUALITY))
-                    || ytdl.chooseFormat(info.formats, { quality: 'highest', filter: 'audioandvideo' });
+            if (!data?.success || !data?.results?.direct_link) {
+                throw new Error(data?.message || 'Failed to fetch download link from API.');
             }
 
-            if (!format) {
-                throw new Error('No downloadable format found for this video.');
-            }
-
-            const approxSize = Number(format.contentLength) || 0;
-            if (approxSize > MAX_WHATSAPP_SIZE) {
-                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                return reply(`⚠️ *ꜰɪʟᴇ ᴛᴏᴏ ʟᴀʀɢᴇ*
-
-📌 *ᴛɪᴛʟᴇ:* ${title}
-📦 *ꜱɪᴢᴇ:* ${formatFileSize(approxSize)}
-
-ᴛʜɪꜱ ᴠɪᴅᴇᴏ ɪꜱ ʟᴀʀɢᴇʀ ᴛʜᴀɴ 100ᴍʙ (ᴡʜᴀᴛꜱᴀᴘᴘ ʟɪᴍɪᴛ). ᴛʀʏ ᴀ ꜱʜᴏʀᴛᴇʀ ᴠɪᴅᴇᴏ ᴏʀ ᴀᴜᴅɪᴏ.
-⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
-            }
+            const { title, duration, uploader, quality, direct_link } = data.results;
 
             // ===== Update loading message =====
             await conn.sendMessage(from, {
@@ -120,23 +101,40 @@ ${prefix}ytdl https://youtu.be/M7y9sIvMGjw`);
                 edit: loading.key
             }).catch(() => {});
 
-            // ===== Download the file into memory =====
-            const fileBuffer = await streamToBuffer(ytdl.downloadFromInfo(info, { format }));
+            // ===== Download file =====
+            const fileBuffer = await downloadFile(direct_link);
             const fileSize = fileBuffer.length;
+
+            // ===== Check file size =====
+            if (fileSize > MAX_WHATSAPP_SIZE) {
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                return reply(`📥 *ᴅᴏᴡɴʟᴏᴀᴅ ʟɪɴᴋ*
+
+${direct_link}
+
+📌 *ᴛɪᴛʟᴇ:* ${title}
+📦 *ꜱɪᴢᴇ:* ${formatFileSize(fileSize)}
+
+⚠️ ꜰɪʟᴇ ɪꜱ ʟᴀʀɢᴇʀ ᴛʜᴀɴ 100ᴍʙ (ᴡʜᴀᴛꜱᴀᴘᴘ ʟɪᴍɪᴛ)
+💡 ᴏᴘᴇɴ ɪɴ ʙʀᴏᴡꜱᴇʀ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ
+⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
+            }
 
             // ===== Send media =====
             const caption = `✅ *ᴅᴏᴡɴʟᴏᴀᴅᴇᴅ!*
 
 📌 *ᴛɪᴛʟᴇ:* ${title}
-⏱️ *ᴅᴜʀᴀᴛɪᴏɴ:* ${duration}
+⏱️ *ᴅᴜʀᴀᴛɪᴏɴ:* ${duration || 'N/A'}
+👤 *ᴜᴘʟᴏᴀᴅᴇʀ:* ${uploader || 'N/A'}
 📦 *ꜱɪᴢᴇ:* ${formatFileSize(fileSize)}
+🎞️ *ǫᴜᴀʟɪᴛʏ:* ${quality || 'N/A'}
 
 ⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`;
 
-            if (type === 'audio') {
+            if (type === 'Mp3') {
                 await conn.sendMessage(from, {
                     audio: fileBuffer,
-                    mimetype: 'audio/mp4',
+                    mimetype: 'audio/mpeg',
                     caption
                 }, { quoted: mek });
             } else {
@@ -172,23 +170,24 @@ ${error.message}
 // ===== HELPER FUNCTIONS =====
 // ============================================
 
-function streamToBuffer(stream) {
-    return new Promise((resolve, reject) => {
-        const chunks = [];
-        let total = 0;
-
-        stream.on('data', (chunk) => {
-            total += chunk.length;
-            if (total > MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)) {
-                stream.destroy();
-                reject(new Error('File exceeded the maximum allowed size while downloading.'));
-                return;
-            }
-            chunks.push(chunk);
+async function downloadFile(url) {
+    try {
+        const res = await axios({
+            method: 'get',
+            url: url,
+            responseType: 'arraybuffer',
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'Accept': 'video/mp4, audio/mpeg, */*'
+            },
+            timeout: 180000, // 3 minutes
+            maxContentLength: MAX_WHATSAPP_SIZE + (10 * 1024 * 1024)
         });
-        stream.on('end', () => resolve(Buffer.concat(chunks)));
-        stream.on('error', (err) => reject(new Error(`Download failed: ${err.message}`)));
-    });
+
+        return Buffer.from(res.data);
+    } catch (error) {
+        throw new Error(`Download failed: ${error.message}`);
+    }
 }
 
 function formatFileSize(bytes) {
