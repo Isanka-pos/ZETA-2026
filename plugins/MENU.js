@@ -34,8 +34,9 @@ for (const section of SECTIONS) {
 // instead of silently disappearing from the menu.
 const DEFAULT_SECTION_KEY = "7";
 
-// Commands that shouldn't appear as a menu item themselves.
-const HIDDEN_PATTERNS = new Set(["menu"]);
+// Commands that shouldn't appear as a menu item themselves — the main
+// menu command plus the 8 hidden per-category button commands below.
+const HIDDEN_PATTERNS = new Set(["menu", "cat1", "cat2", "cat3", "cat4", "cat5", "cat6", "cat7", "cat8"]);
 
 function buildCategories() {
     const categories = {};
@@ -62,7 +63,7 @@ function buildCategoryText(key) {
     const categories = buildCategories();
     const cat = categories[key];
 
-    if (!cat) return "❌ *Invalid Number*\n\nPlease reply with a number between *1 - 8*.";
+    if (!cat) return "❌ *Invalid Category*";
 
     const lines = cat.items
         .map((c, i) => `┃ ${String(i + 1).padStart(2, "0")} │ .${c}`)
@@ -79,6 +80,27 @@ ${lines || "┃  (no commands here yet)"}
 `;
 }
 
+// ── One hidden command per category button ──
+// Pressing a menu button sends its buttonId as a normal command
+// (e.g. "{prefix}cat1"), so each of these just replies with that
+// category's command list — same buildCategoryText() used before.
+for (const section of SECTIONS) {
+    cmd({
+        pattern: `cat${section.key}`,
+        dontAddCommandList: true,
+        category: "main",
+        filename: __filename
+    },
+    async (conn, mek, m, { from, reply }) => {
+        try {
+            await conn.sendMessage(from, { text: buildCategoryText(section.key) }, { quoted: mek });
+        } catch (e) {
+            console.log(e);
+            reply("❌ Error loading category.");
+        }
+    });
+}
+
 cmd({
     pattern: "menu",
     react: "🧬",
@@ -88,12 +110,14 @@ cmd({
 },
 async (conn, mek, m, {
     from,
-    pushname
+    pushname,
+    prefix
 }) => {
 
     try {
 
         const speed = Math.floor(Math.random() * 100);
+        const pfx = prefix || ".";
 
         const categoryList = Object.entries(buildCategories())
             .map(([num, cat]) => `┃  ${num}  ➜  ${cat.title}`)
@@ -115,95 +139,60 @@ ${categoryList}
 ┃
 ╰━━━━━━━━━━━━━━━━━━╯
 
-╭━━〔 📌 𝐇𝐎𝐖 𝐓𝐎 𝐔𝐒𝐄 〕
-┃
-┃  *Reply with *1 - 8*
-┃  *Select a category*
-┃  *View all commands*
-┃
-╰━━━━━━━━━━━━━━━━━━╯
-
+> ✨ 𝐓𝐚𝐩 𝐚 𝐛𝐮𝐭𝐭𝐨𝐧 𝐛𝐞𝐥𝐨𝐰 𝐭𝐨 𝐨𝐩𝐞𝐧 𝐚 𝐜𝐚𝐭𝐞𝐠𝐨𝐫𝐲
 > ✨ *𝐙𝐄𝐓𝐀 𝐌𝐈𝐍𝐈 — 𝐒𝐌𝐀𝐑𝐓 & 𝐅𝐀𝐒𝐓*
 `;
 
-        // SEND MENU WITH LOGO IMAGE + CAPTION
+        // ── One button per category ──
+        const buttons = SECTIONS.map(section => ({
+            buttonId: `${pfx}cat${section.key}`,
+            buttonText: { displayText: section.title },
+            type: 1
+        }));
+
         let sentMsg;
         try {
             sentMsg = await conn.sendMessage(
                 from,
                 {
                     image: { url: LOGO_URL },
-                    caption: menu
+                    caption: menu,
+                    footer: "© ZETA MINI",
+                    buttons,
+                    headerType: 4
                 },
-                {
-                    quoted: mek
-                }
+                { quoted: mek }
             );
         } catch (imgErr) {
-            // Fallback to text-only if the image fails to load
-            console.log("MENU LOGO LOAD FAILED, sending text only =>", imgErr.message);
-            sentMsg = await conn.sendMessage(
-                from,
-                {
-                    text: menu
-                },
-                {
-                    quoted: mek
-                }
-            );
+            console.log("MENU IMAGE+BUTTONS FAILED, falling back to text =>", imgErr.message);
+            try {
+                sentMsg = await conn.sendMessage(
+                    from,
+                    { text: menu, footer: "© ZETA MINI", buttons, headerType: 1 },
+                    { quoted: mek }
+                );
+            } catch (btnErr) {
+                console.log("MENU BUTTONS FAILED, sending plain text =>", btnErr.message);
+                sentMsg = await conn.sendMessage(from, { text: menu }, { quoted: mek });
+            }
         }
-
-        const messageID = sentMsg.key.id;
 
         // SEND VOICE CLIP RIGHT AFTER THE MENU (no ffmpeg needed)
-        try {
-            await conn.sendMessage(
-                from,
-                {
-                    audio: { url: VOICE_URL },
-                    mimetype: "audio/mpeg",
-                    ptt: false
-                },
-                {
-                    quoted: mek
-                }
-            );
-        } catch (audioErr) {
-            console.log("MENU VOICE CLIP FAILED =>", audioErr.message);
+        if (VOICE_URL) {
+            try {
+                await conn.sendMessage(
+                    from,
+                    { audio: { url: VOICE_URL }, mimetype: "audio/mpeg", ptt: false },
+                    { quoted: mek }
+                );
+            } catch (audioErr) {
+                console.log("MENU VOICE CLIP FAILED =>", audioErr.message);
+            }
         }
-
-        const listener = async ({ messages }) => {
-
-            const msg = messages[0];
-
-            if (!msg.message) return;
-
-            const text =
-                msg.message.conversation ||
-                msg.message.extendedTextMessage?.text;
-
-            const replyId =
-                msg.message.extendedTextMessage?.contextInfo?.stanzaId;
-
-            if (replyId !== messageID) return;
-
-            const txt = buildCategoryText((text || "").trim());
-
-            await conn.sendMessage(
-                from,
-                {
-                    text: txt
-                },
-                {
-                    quoted: msg
-                }
-            );
-        };
-
-        conn.ev.on("messages.upsert", listener);
 
     } catch (e) {
         console.log(e);
     }
 
 });
+
