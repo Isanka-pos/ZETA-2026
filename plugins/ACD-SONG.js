@@ -1,13 +1,19 @@
+// plugins/song.js
+
 const { cmd } = require("../command");
 const axios = require('axios');
 const https = require('https');
 const http = require('http');
+const config = require('../config');
 
 const API_KEY = 'wxa_f_1aee13e60b';
 const SEARCH_API = 'https://apix.wolvarex.com/api/music/ytmp3-search';
 const DL_API = 'https://apix.wolvarex.com/api/music/ytmp3-download';
 const MAX_WA_BYTES = 60 * 1024 * 1024;
 
+// ============================================
+// ===== HELPERS =====
+// ============================================
 function sanitizeFileName(name) {
   return (name || 'song')
     .replace(/[\/\\:*?"<>|]/g, '')
@@ -89,7 +95,10 @@ async function getDownloadUrl(id, youtubeURL) {
   return { url: direct, title: res.data.title || null };
 }
 
-async function downloadAndSend({ conn, mek, from, item }) {
+// ============================================
+// ===== DOWNLOAD + SEND (buttons සමඟ) =====
+// ============================================
+async function downloadAndSend({ conn, mek, from, item, prefix }) {
   const loading = await conn.sendMessage(
     from,
     { text: '📥 *Song prepare වෙමින්...*' },
@@ -115,10 +124,9 @@ async function downloadAndSend({ conn, mek, from, item }) {
       throw new Error(`File download fail HTTP ${status} size ${buffer.length}`);
     }
 
-    // MP3 header check — ID3 හෝ 0xFFFB (MP3 frame sync)
     const isMP3 =
-      (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) || // "ID3"
-      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0); // MP3 sync
+      (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
+      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
 
     if (!isMP3) {
       throw new Error('Downloaded file is not a valid MP3');
@@ -147,19 +155,42 @@ async function downloadAndSend({ conn, mek, from, item }) {
     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
     const thumb = item.thumbnail;
+
+    // ✅ RESULT BUTTONS — Audio send එකට පස්සේ පෙන්නනවා
+    const resultButtons = [
+      { buttonId: `${prefix}song ${item.title.slice(0, 30)}`, buttonText: { displayText: '🔄 𝐀𝐆𝐀𝐈𝐍' }, type: 1 },
+      { buttonId: `${prefix}menu`, buttonText: { displayText: '🏠 𝐌𝐄𝐍𝐔' }, type: 1 }
+    ];
+
+    // Caption + thumbnail
     if (thumb && /^https?:\/\//i.test(thumb)) {
       try {
-        await conn.sendMessage(from, { image: { url: thumb }, caption }, { quoted: mek });
+        await conn.sendMessage(from, {
+          image: { url: thumb },
+          caption,
+          footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+          buttons: resultButtons,
+          headerType: 4
+        }, { quoted: mek });
+      } catch (_) {
+        await conn.sendMessage(from, { image: { url: thumb }, caption }, { quoted: mek }).catch(() => {});
+      }
+    } else {
+      try {
+        await conn.sendMessage(from, {
+          text: caption,
+          footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+          buttons: resultButtons,
+          headerType: 1
+        }, { quoted: mek });
       } catch (_) {
         await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
       }
-    } else {
-      await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
     }
 
     const fileName = `${sanitizeFileName(title)}.mp3`;
 
-    // ✅ NORMAL AUDIO MESSAGE (PTT නෙවෙයි)
+    // Audio
     try {
       await conn.sendMessage(
         from,
@@ -167,7 +198,7 @@ async function downloadAndSend({ conn, mek, from, item }) {
           audio: buffer,
           mimetype: 'audio/mpeg',
           fileName: fileName,
-          ptt: false,          // ← voice clip නෙවෙයි, normal audio
+          ptt: false,
         },
         { quoted: mek }
       );
@@ -195,6 +226,9 @@ async function downloadAndSend({ conn, mek, from, item }) {
   }
 }
 
+// ============================================
+// ===== MAIN CMD: .song <query> =====
+// ============================================
 cmd({
   pattern: "song",
   desc: "Search & download song (ZETA Music)",
@@ -203,14 +237,15 @@ cmd({
   filename: __filename
 },
 async (conn, mek, m, { from, q, reply }) => {
-  const prefix = ".";
+  const prefix = config.PREFIX || ".";
   const args = q ? q.trim().split(/\s+/) : [];
 
+  // ===== No query → help =====
   if (!args.length) {
-    return conn.sendMessage(
-      from,
-      { text: `⚡ *සින්දුවේ නම දාන්න*\n\n💡 \`${prefix}song dannawada mawa\`` },
-      { quoted: mek }
+    return reply(
+      `⚡ *සින්දුවේ නම දාන්න*\n\n` +
+      `💡 \`${prefix}song dannawada mawa\`\n\n` +
+      `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
     );
   }
 
@@ -226,7 +261,7 @@ async (conn, mek, m, { from, q, reply }) => {
 
     const cleaned = tracks
       .filter((t) => t && t.id && t.youtubeURL)
-      .slice(0, 15)
+      .slice(0, 10) // WhatsApp buttons max ~10
       .map((t, i) => ({
         index: i + 1,
         id: t.id,
@@ -245,6 +280,7 @@ async (conn, mek, m, { from, q, reply }) => {
       });
     }
 
+    // ===== List text =====
     let list = `╭───「 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 」───╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
     cleaned.forEach((item) => {
       list +=
@@ -252,25 +288,57 @@ async (conn, mek, m, { from, q, reply }) => {
         `│      👤 ${String(item.artist).slice(0, 28)}\n` +
         `│      ⏱ ${item.duration}\n│\n`;
     });
-    list += `│  👇 *Reply with number (1-${cleaned.length})*\n│  ⏳ 30 sec\n╰──────────────────────╯`;
+    list += `│  👇 *Tap a button below*\n│  ⏳ 45 sec\n╰──────────────────────╯`;
 
     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
+    // ===== SEARCH RESULT BUTTONS (1-10) =====
+    const searchButtons = cleaned.map((item, i) => ({
+      buttonId: `${prefix}song_pick ${item.index}`,
+      buttonText: { displayText: `${item.index}. ${item.title.slice(0, 20)}` },
+      type: 1
+    }));
+
+    // Cancel button
+    searchButtons.push({
+      buttonId: `${prefix}song_cancel`,
+      buttonText: { displayText: '❌ 𝐂𝐀𝐍𝐂𝐄𝐋' },
+      type: 1
+    });
+
     let sentMsg;
-    if (cleaned[0].thumbnail && /^https?:\/\//i.test(cleaned[0].thumbnail)) {
-      try {
+    try {
+      if (cleaned[0].thumbnail && /^https?:\/\//i.test(cleaned[0].thumbnail)) {
         sentMsg = await conn.sendMessage(
           from,
-          { image: { url: cleaned[0].thumbnail }, caption: list },
+          {
+            image: { url: cleaned[0].thumbnail },
+            caption: list,
+            footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+            buttons: searchButtons,
+            headerType: 4
+          },
           { quoted: mek }
         );
-      } catch (_) {
-        sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
+      } else {
+        sentMsg = await conn.sendMessage(
+          from,
+          {
+            text: list,
+            footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+            buttons: searchButtons,
+            headerType: 1
+          },
+          { quoted: mek }
+        );
       }
-    } else {
+    } catch (btnErr) {
+      // Buttons fail වුණොත් number reply method එකට fallback
+      console.log('[SONG] buttons failed, fallback to text =>', btnErr.message);
       sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
     }
 
+    // ===== Reply listener (both button + number reply) =====
     const replyMsg = await new Promise((resolve) => {
       let done = false;
 
@@ -280,21 +348,45 @@ async (conn, mek, m, { from, q, reply }) => {
         if (msg.key?.remoteJid !== from) return;
         if (msg.key?.fromMe) return;
 
-        const text =
+        const rawText =
           msg.message?.conversation ||
           msg.message?.extendedTextMessage?.text ||
           '';
 
-        const trimmed = text.trim();
-        const quotedId =
-          msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
+        const trimmed = rawText.trim();
+        const lowerTrimmed = trimmed.toLowerCase();
 
-        if (/^\d+$/.test(trimmed) && quotedId === sentMsg?.key?.id) {
-          const num = parseInt(trimmed, 10);
+        // === Cancel button ===
+        if (/^\.?song_cancel$/i.test(lowerTrimmed)) {
+          done = true;
+          conn.ev.off('messages.upsert', handler);
+          return resolve({ cancel: true, msg });
+        }
+
+        // === Pick button (.song_pick 3) ===
+        const pickMatch = lowerTrimmed.match(/^\.?song_pick\s+(\d+)$/);
+        if (pickMatch) {
+          const num = parseInt(pickMatch[1], 10);
           if (num >= 1 && num <= cleaned.length) {
             done = true;
             conn.ev.off('messages.upsert', handler);
-            resolve({ msg, num });
+            return resolve({ msg, num });
+          }
+        }
+
+        // === Number reply (quoted or not) ===
+        if (/^\d+$/.test(trimmed)) {
+          const num = parseInt(trimmed, 10);
+          const quotedId =
+            msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
+          if (
+            (quotedId === sentMsg?.key?.id || !quotedId) &&
+            num >= 1 &&
+            num <= cleaned.length
+          ) {
+            done = true;
+            conn.ev.off('messages.upsert', handler);
+            return resolve({ msg, num });
           }
         }
       };
@@ -305,10 +397,20 @@ async (conn, mek, m, { from, q, reply }) => {
         if (done) return;
         conn.ev.off('messages.upsert', handler);
         resolve(null);
-      }, 30000);
+      }, 45000);
     });
 
-    if (!replyMsg) return;
+    if (!replyMsg) {
+      return conn.sendMessage(from, {
+        text: '⏳ *Timeout* — ආයෙ `.song` යවන්න.',
+      }).catch(() => {});
+    }
+
+    if (replyMsg.cancel) {
+      return conn.sendMessage(from, {
+        text: '❌ *Search cancelled.*',
+      }).catch(() => {});
+    }
 
     const selectedItem = cleaned[replyMsg.num - 1];
 
@@ -317,6 +419,7 @@ async (conn, mek, m, { from, q, reply }) => {
       mek: replyMsg.msg,
       from,
       item: selectedItem,
+      prefix,
     });
 
   } catch (err) {
