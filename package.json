@@ -1,70 +1,36 @@
-module.exports = {
-    PREFIX: ".",
-    AUTO_READ_STATUS: true,
-    AUTO_REACT: false,
-
-    // Pairing code eka ".../pair" walin ganna gaman "DNUZ...." wage random
-    // eka nathuwa, methana danna 8-character code ekama ellenne (dnuzi/baileys
-    // eke custom pairing code feature eka). EXACTLY 8 characters ona —
-    // wenas nam requestPairingCode() eken error eyi. Uppercase letters/numbers
-    // witharak use karanna (WhatsApp app eke type karanna one nisa).
-    CUSTOM_PAIRING_CODE: "ZETAMINI",
-
-    // Default bot name eka - settings walin wenas karanna puluwan, ehema
-    // wenas nokaruwoth me default eka thamai hama command ekakama pennanne.
-    BOT_NAME: "ZETA-MD-MINI-V7",
-
-    // Bot owner ge personal WhatsApp number eka (country code samaga, + / spaces nathuwa,
-    // uda: "94711234567"). Meka danna owner commands walata full access denna, saha
-    // owner number eken ena messages walata group/DM දෙකේම 100% auto-react wenna.
-    // Oyage number eka danne methanata — meka danna number ekata *hama bot session
-    // ekakatama* (deploy karapu okkoma numbers walata) full owner command access
-    // + guaranteed 👨‍💻 react ekk ලැබෙනවා.
-    OWNER_NUMBER: "94765480861",
-
-    // ⚠️ IMPORTANT: WhatsApp aluth accounts walata group/community messages walin
-    // sender eka evann "@lid" (Linked ID) widihatai enne, phone number ekak nemei.
-    // Eka nisama "isOwner" check eka podi welawaka fail wela, owner commands
-    // (bot remove karanawa wage) wada karanne na. Meka fix karanna, oyage LID
-    // eka methanata danna:
-    //   1) Bot ekata ".getlid" kiyala evanna (nathnam WhatsApp > Settings > oyage
-    //      profile ekේ ID eka check karanna), output eka number widihata enawa.
-    //   2) E number eka (@lid kොටස ain karala) methanata danna, e.g. "275441403342909"
-    // Danne nathnam empty widihata thiyanna puluwan, ethakota phone-number check eka
-    // witharai wenne (agee ithin bot remove wage owner commands samahara welavata
-    // fail wenna puluwan).
-    OWNER_LID: "71777963270259",
-
-    NEWSLETTER_JID: "120363410770961681@newsletter",
-    AUTO_TYPING: true,
-    REACT_EMOJIS: ['❤','💕','😻','🧡','💛','💚','💙','💜','🎉','👋'],
-    // Owner ge message ekakට react karanna use wena emoji eka (👨‍💻 = "owner" badge widihata)
-    OWNER_REACT_EMOJI: "👨‍💻",
-
-    // ⚠️ Oyage decision eken methana hardcode kala (Railway Variables use karanne na
-    // widiyata). Meka danna one: aye methana thibba eka mokuth GitHub ekata push
-    // unoth, wena kenekuta zip eka evva unoth — meka wisin database password eka
-    // aye leak wenna puluwan. process.env eken denna nam eka override wela wada karai.
-    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://isankamalith00_db_user:qswj4SS61UmDpq0s@cluster0.rhp8xrl.mongodb.net/?appName=Cluster0",
-
-    // ⚠️ Wenama Mongo Atlas cluster ekක් — number ekak ekwara pair unahama methanata
-    // save wela, ayeth e number ekama pair karanna giyoth block karanna use wenne.
-    // Atlas eke aluth cluster ekk hadala, e connection string eka methanata danna
-    // (nathnam Railway/Heroku Variables walata SECOND_MONGODB_URI widihata danna).
-    SECOND_MONGODB_URI: process.env.SECOND_MONGODB_URI || "",
-
-    // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
-    // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
-    // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
-    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com/mypanel.html",
-
-    // /dashboard access karanna one password eka.
-    ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000",
-
-    // Heroku eke deployed app eke ROOT public URL eka (PANEL_BASE_URL eken /mypanel.html
-    // wage path ekak nathuwa, host eka witharak). Meka self-ping (keepAliveServer) eka
-    // Heroku router eka handapu "real" traffic widiyata evanna use wenne — eka wenama
-    // eco dyno eka 30min traffic naethi welawaka sleep wenawa nawathinne me nisai.
-    // Nathnam Heroku Config Vars walata APP_URL widiyata danna.
-    APP_URL: process.env.APP_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com"
-};
+{
+  "name": "dina-bot",
+  "version": "1.0.0",
+  "description": "Multi-session WhatsApp Bot with Plugin System",
+  "main": "pair.js",
+  "scripts": {
+    "start": "node pair.js",
+    "dev": "nodemon pair.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "npm:@dnuzi/baileys@latest",
+    "axios": "^1.6.0",
+    "cheerio": "^1.0.0",
+    "express": "^4.18.2",
+    "yt-search": "^2.10.4",
+    "api-dylux": "^1.8.5",
+    "file-type": "^18.0.0", 
+    "fs-extra": "^11.1.1",
+    "mime-types": "^2.1.35",
+    "mongoose": "^8.0.0",
+    "node-cache": "^5.1.2",
+    "pino": "^8.16.1",
+    "qrcode-terminal": "^0.12.0",
+    "yt-search": "^2.10.4",
+    "fluent-ffmpeg": "^2.1.2",
+    "ffmpeg": "^1.1.3",
+    "sakubilzz": "^1.0.2",
+    "@distube/ytdl-core": "^4.16.12"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
