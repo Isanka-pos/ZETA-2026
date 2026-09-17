@@ -1,384 +1,248 @@
-// plugins/song.js
+// plugins/channel_song.js
 
-const { cmd } = require("../command");
+const { cmd } = require('../command');
 const axios = require('axios');
-const https = require('https');
-const http = require('http');
 const config = require('../config');
-const { mp3ToVoiceNote, generateWaveform, estimateDuration } = require('../lib/voice');
+
+// Bold Sans Serif Font (𝗔, 𝗕, 𝗖)
+const bold = (text) => {
+    const map = {
+        'A': '𝗔', 'B': '𝗕', 'C': '𝗖', 'D': '𝗗', 'E': '𝗘', 'F': '𝗙', 'G': '𝗚',
+        'H': '𝗛', 'I': '𝗜', 'J': '𝗝', 'K': '𝗞', 'L': '𝗟', 'M': '𝗠', 'N': '𝗡',
+        'O': '𝗢', 'P': '𝗣', 'Q': '𝗤', 'R': '𝗥', 'S': '𝗦', 'T': '𝗧', 'U': '𝗨',
+        'V': '𝗩', 'W': '𝗪', 'X': '𝗫', 'Y': '𝗬', 'Z': '𝗭',
+        'a': '𝗮', 'b': '𝗯', 'c': '𝗰', 'd': '𝗱', 'e': '𝗲', 'f': '𝗳', 'g': '𝗴',
+        'h': '𝗵', 'i': '𝗶', 'j': '𝗷', 'k': '𝗸', 'l': '𝗹', 'm': '𝗺', 'n': '𝗻',
+        'o': '𝗼', 'p': '𝗽', 'q': '𝗾', 'r': '𝗿', 's': '𝘀', 't': '𝘁', 'u': '𝘂',
+        'v': '𝘃', 'w': '𝘄', 'x': '𝘅', 'y': '𝘆', 'z': '𝘇',
+        '0': '𝟬', '1': '𝟭', '2': '𝟮', '3': '𝟯', '4': '𝟰', '5': '𝟱', '6': '𝟲', '7': '𝟳', '8': '𝟴', '9': '𝟵'
+    };
+    return text.toString().split('').map(char => map[char] || char).join('');
+};
 
 const API_KEY = 'wxa_f_1aee13e60b';
-const SEARCH_API = 'https://apix.wolvarex.com/api/music/ytmp3-search';
-const DL_API = 'https://apix.wolvarex.com/api/music/ytmp3-download';
-const MAX_WA_BYTES = 60 * 1024 * 1024;
 
-// ============================================
-// ===== ACTIVE SESSIONS =====
-// ============================================
-const activeSongs = new Map();
-
-function setSession(jid, data) {
-    activeSongs.set(jid, { ...data, expiresAt: Date.now() + 45000 });
-}
-function getSession(jid) {
-    const s = activeSongs.get(jid);
-    if (!s) return null;
-    if (Date.now() > s.expiresAt) {
-        activeSongs.delete(jid);
-        return null;
-    }
-    return s;
-}
-function clearSession(jid) { activeSongs.delete(jid); }
-
-// ============================================
-// ===== HELPERS =====
-// ============================================
-function sanitizeFileName(name) {
-    return (name || 'song')
-        .replace(/[\/\\:*?"<>|]/g, '')
-        .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
-        .trim().substring(0, 50) || 'song';
+// Pull whatever role field the metadata response actually has (WA's own
+// GraphQL response shape isn't strictly documented), so we can warn early
+// instead of silently failing after the user already picked a song.
+function extractViewerRole(metadata) {
+    return metadata?.viewer_metadata?.role
+        || metadata?.viewer_metadata?.viewer_role
+        || metadata?.role
+        || null;
 }
 
-function downloadBuffer(url, redirects = 0) {
-    return new Promise((resolve, reject) => {
-        if (redirects > 6) return reject(new Error('Too many redirects'));
-        const lib = url.startsWith('https') ? https : http;
-        const req = lib.get(url, {
-            timeout: 180000,
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                Accept: 'audio/mpeg,audio/*,*/*',
-                'Accept-Encoding': 'identity',
-                Referer: 'https://www.youtube.com/',
-            },
-        }, (res) => {
-            if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-                res.resume();
-                return downloadBuffer(res.headers.location, redirects + 1).then(resolve, reject);
-            }
-            const chunks = [];
-            let total = 0;
-            res.on('data', (c) => {
-                chunks.push(c);
-                total += c.length;
-                if (total > MAX_WA_BYTES + 8 * 1024 * 1024) {
-                    req.destroy();
-                    reject(new Error('File too large'));
-                }
-            });
-            res.on('end', () => resolve({
-                status: res.statusCode || 0,
-                contentType: String(res.headers['content-type'] || ''),
-                buffer: Buffer.concat(chunks),
-            }));
-            res.on('error', reject);
-        });
-        req.on('timeout', () => { req.destroy(); reject(new Error('Download timeout')); });
-        req.on('error', reject);
-    });
-}
-
-async function searchTracks(query) {
-    const res = await axios.get(SEARCH_API, {
-        params: { q: query, provider: 'ytmp3', key: API_KEY },
-        timeout: 45000,
-        validateStatus: () => true,
-    });
-    if (res.status !== 200 || !res.data) throw new Error(`Search HTTP ${res.status}`);
-    if (res.data.success === false) throw new Error(res.data.message || 'Search failed');
-    return Array.isArray(res.data.tracks) ? res.data.tracks : [];
-}
-
-async function getDownloadUrl(id, youtubeURL) {
-    const res = await axios.get(DL_API, {
-        params: { id, url: youtubeURL, provider: 'ytmp3', key: API_KEY },
-        timeout: 60000,
-        validateStatus: () => true,
-    });
-    if (res.status !== 200 || !res.data) throw new Error(`DL HTTP ${res.status}`);
-    if (res.data.success === false) throw new Error(res.data.message || 'DL failed');
-    const direct = res.data.directURL || res.data.downloadURL || res.data.proxyURL;
-    if (!direct) throw new Error('No download URL in response');
-    return { url: direct, title: res.data.title || null };
-}
-
-// ============================================
-// ===== DOWNLOAD + SEND (Voice + Image) =====
-// ============================================
-async function downloadAndSend({ conn, mek, from, item, prefix }) {
-    const loading = await conn.sendMessage(from,
-        { text: '📥 *Song prepare වෙමින්...*' }, { quoted: mek });
-
+cmd({
+    pattern: 'csong',
+    alias: ['channelsong'],
+    desc: 'Search YouTube song and send to a specific channel',
+    category: 'download',
+    react: '🎵',
+    filename: __filename
+},
+async (conn, mek, m, { from, reply, args, sender }) => {
     try {
-        await conn.sendMessage(from,
-            { text: '🔗 *Download link ලබාගනිමින්...*', edit: loading.key }).catch(() => {});
+        const prefix = config.PREFIX || '.';
+        const fullInput = args.join(' ').trim();
 
-        const dl = await getDownloadUrl(item.id, item.youtubeURL);
+        const inputParts = fullInput.split(' ');
+        const targetChannelJid = inputParts[0];
+        const searchQuery = inputParts.slice(1).join(' ');
 
-        await conn.sendMessage(from,
-            { text: '⬇️ *MP3 download කරමින්...*', edit: loading.key }).catch(() => {});
+        if (!targetChannelJid || (!targetChannelJid.includes('@newsletter') && !targetChannelJid.includes('@g.us'))) {
+            return reply(`🎵 ${bold('CHANNEL SONG DOWNLOADER')}
 
-        const { status, buffer } = await downloadBuffer(dl.url);
+${bold('Usage:')}
+${bold(`${prefix}csong <channel_jid> <song_name>`)}
 
-        if (status !== 200 || buffer.length < 5000) {
-            throw new Error(`Download fail HTTP ${status} size ${buffer.length}`);
+${bold('Example:')}
+${bold(`${prefix}csong 12036304xxxxxxxxxx@newsletter Dannawada mawa`)}
+
+💡 ${bold('Then reply with the song number to send it to the channel!')}
+${bold('Powered by ZETA MD')}`);
         }
 
-        const isMP3 =
-            (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
-            (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
-
-        if (!isMP3) throw new Error('Downloaded file is not a valid MP3');
-
-        const title = dl.title || item.title || 'Song';
-        const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
-
-        if (buffer.length > MAX_WA_BYTES) {
-            return conn.sendMessage(from, {
-                text: `❌ File ලොකුයි (*${sizeMB} MB*). WhatsApp limit 60MB.`,
-                edit: loading.key,
-            });
+        if (!searchQuery) {
+            return reply(`⚠️ ${bold('Please provide a song name after Channel JID!')}\nExample: \`.csong <channel_jid> Dannawada mawa\``);
         }
 
-        // ===== 1. IMAGE + CAPTION (Screenshot එකේ වගේ) =====
-        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-        const thumb = item.thumbnail;
-        const caption =
-            `🌸 *Now Playing* 🌸\n\n` +
-            `🎧 *Title* : ${String(title).slice(0, 60)}\n\n` +
-            `⏱️ *Duration* : ${item.duration || 'N/A'}\n` +
-            `👁️ *Views* : ${item.views || 'N/A'}\n` +
-            `👤 *Channel* : ${String(item.artist || 'Unknown').slice(0, 40)}\n` +
-            `🕒 *Uploaded* : ${item.uploaded || 'N/A'}\n\n` +
-            `🔗 ${item.youtubeURL || ''}\n\n` +
-            `✨ *Enjoy your music* 🎧\n` +
-            `╰☆彡 *LØVƐŁƴ VIBE* 🌸 彡☆`;
-
-        if (thumb && /^https?:\/\//i.test(thumb)) {
+        // ── Pre-flight check: does this channel exist, and can we actually
+        //    post to it? Catching this NOW (before the user picks a song)
+        //    avoids the old "search worked, pick worked, then silent fail
+        //    at the very end" problem.
+        if (targetChannelJid.includes('@newsletter')) {
             try {
-                await conn.sendMessage(from, {
-                    image: { url: thumb },
-                    caption,
-                }, { quoted: mek });
-            } catch (_) {
-                await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
+                const metadata = await conn.newsletterMetadata('jid', targetChannelJid);
+                if (!metadata) {
+                    return reply(`❌ ${bold('Channel not found.')} Check the JID and try again.`);
+                }
+                const role = extractViewerRole(metadata);
+                if (role && !['ADMIN', 'OWNER'].includes(String(role).toUpperCase())) {
+                    return reply(`⚠️ ${bold('Bot is not an admin/owner of that channel')} (role: ${role}).\nOnly channel admins can post — make the bot an admin first.`);
+                }
+            } catch (metaErr) {
+                return reply(`❌ ${bold('Could not load that channel.')} Make sure the JID is correct and the bot has access.\n\n_${metaErr.message}_`);
             }
-        } else {
-            await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
         }
 
-        // ===== 2. VOICE NOTE (PTT) =====
-        await conn.sendMessage(from,
-            { text: '🎙️ *Voice note එක හදමින්...*', edit: loading.key }).catch(() => {});
+        const loading = await reply(`🔍 ${bold('Searching YouTube for Song...')}\n📌 ${bold(searchQuery)}`);
 
-        let voiceBuffer;
-        try {
-            voiceBuffer = await mp3ToVoiceNote(buffer);
-        } catch (convErr) {
-            console.error('[SONG] Voice conversion fail:', convErr.message);
-            // Fallback: normal audio විදිහට යවනවා
-            return conn.sendMessage(from, {
-                text: `⚠️ Voice note conversion fail.\nNormal audio විදිහට යවනවා...`,
-            }).then(() => conn.sendMessage(from, {
-                audio: buffer,
-                mimetype: 'audio/mpeg',
-                fileName: `${sanitizeFileName(title)}.mp3`,
-                ptt: false,
-            }, { quoted: mek })).catch(() => {});
+        // Search API Request
+        const searchUrl = `https://apis.xwolf.space/api/music/ytmp3-search?q=${encodeURIComponent(searchQuery)}&provider=ytmp3&key=${API_KEY}`;
+        const searchApi = await axios.get(searchUrl).catch(() => null);
+
+        if (!searchApi || !searchApi.data || !searchApi.data.success || !searchApi.data.tracks) {
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            return reply(`❌ ${bold('No results found for:')} ${bold(searchQuery)}`);
         }
 
-        const duration = item.duration_seconds || estimateDuration(buffer);
-        const waveform = generateWaveform(64, title.length);
+        const limitedResults = searchApi.data.tracks.slice(0, 10);
 
-        // ==========================================================
-        // ===== SEND AS PTT VOICE NOTE (screenshot වගේ) =====
-        // ==========================================================
-        await conn.sendMessage(from, {
-            audio: voiceBuffer,
-            mimetype: 'audio/ogg; codecs=opus',
-            ptt: true,
-            waveform: waveform,
-            seconds: duration,
-        }, { quoted: mek });
+        let responseText = `🎵 ${bold('CHANNEL SONG SEARCH')}\n\n`;
+        responseText += `📢 ${bold('Target Channel')} : ${bold(targetChannelJid)}\n`;
+        responseText += `🔍 ${bold('Query')} : ${bold(searchQuery)}\n\n`;
+        responseText += `───────────────────\n\n`;
 
-        console.log('[SONG] ✅ Voice note sent');
+        limitedResults.forEach((item, index) => {
+            const title = item.title || 'Unknown Title';
+            const artist = item.artist ? ` | 👤 ${item.artist}` : '';
+            const duration = item.duration || 'N/A';
 
-    } catch (err) {
-        console.error('Song Download Error:', err.message);
-        await conn.sendMessage(from, {
-            text: `❌ Song download fail.\n\n\`${err.message}\``,
-            edit: loading.key,
-        }).catch(() => {});
-    }
-}
-
-// ============================================
-// ===== MAIN CMD: .song <query> =====
-// ============================================
-cmd({
-    pattern: "song",
-    desc: "Search & download song (voice note)",
-    category: "download",
-    react: "🎵",
-    filename: __filename
-},
-async (conn, mek, m, { from, q, reply, sender }) => {
-    const prefix = config.PREFIX || ".";
-    const args = q ? q.trim().split(/\s+/) : [];
-
-    if (!args.length) {
-        return reply(
-            `⚡ *සින්දුවේ නම දාන්න*\n\n` +
-            `💡 \`${prefix}song dannawada mawa\`\n\n` +
-            `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
-        );
-    }
-
-    const query = args.join(' ').trim();
-    const loading = await conn.sendMessage(from,
-        { text: '🔍 *Song හොයමින්...*' }, { quoted: mek });
-
-    try {
-        const tracks = await searchTracks(query);
-
-        const cleaned = tracks
-            .filter((t) => t && t.id && t.youtubeURL)
-            .slice(0, 10)
-            .map((t, i) => ({
-                index: i + 1,
-                id: t.id,
-                title: t.title || 'Untitled',
-                artist: t.artist || 'Unknown',
-                duration: t.duration || 'N/A',
-                thumbnail: t.thumbnail || null,
-                youtubeURL: t.youtubeURL,
-                views: t.views || null,
-                uploaded: t.uploaded || null,
-            }));
-
-        if (!cleaned.length) {
-            return conn.sendMessage(from, {
-                text: '❌ Results හමු නොවීය.',
-                edit: loading.key,
-            });
-        }
-
-        // ===== List text =====
-        let list = `╭──〔 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 〕──╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
-        cleaned.forEach((item) => {
-            list +=
-                `│  *${item.index}.* ${String(item.title).slice(0, 40)}\n` +
-                `│      👤 ${String(item.artist).slice(0, 28)}\n` +
-                `│      ⏱ ${item.duration}\n│\n`;
-        });
-        list += `│  👇 *Number එකක් reply කරන්න (1-${cleaned.length})*\n│  ⏳ 45 sec\n╰──────────────────╯`;
-
-        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-
-        const searchButtons = cleaned.map((item) => ({
-            buttonId: `${prefix}song_pick ${item.index}`,
-            buttonText: { displayText: `${item.index}. ${item.title.slice(0, 18)}` },
-            type: 1
-        }));
-        searchButtons.push({
-            buttonId: `${prefix}song_cancel`,
-            buttonText: { displayText: '❌ 𝐂𝐀𝐍𝐂𝐄𝐋' },
-            type: 1
+            responseText += `${bold((index + 1).toString())}. ${bold(title)}\n`;
+            responseText += `⏱️ ${bold(duration)}${bold(artist)}\n\n`;
         });
 
-        let sentMsg;
+        responseText += `💡 ${bold('Reply to this message with a number (1-10) to send that song directly to the channel!')}\n\n`;
+        responseText += `${bold('Powered by ZETA MD')}`;
+
         try {
-            if (cleaned[0].thumbnail && /^https?:\/\//i.test(cleaned[0].thumbnail)) {
-                sentMsg = await conn.sendMessage(from, {
-                    image: { url: cleaned[0].thumbnail },
-                    caption: list,
-                    footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
-                    buttons: searchButtons,
-                    headerType: 4
-                }, { quoted: mek });
-            } else {
-                sentMsg = await conn.sendMessage(from, {
-                    text: list,
-                    footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
-                    buttons: searchButtons,
-                    headerType: 1
-                }, { quoted: mek });
+            await conn.sendMessage(from, { text: responseText, edit: loading.key });
+        } catch (_) {
+            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            await reply(responseText);
+        }
+
+        await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
+
+        // Event Listener Logic
+        let isAnswered = false;
+
+        const messageHandler = async (update) => {
+            try {
+                const msg = update?.messages?.[0];
+                if (!msg || isAnswered) return;
+                if (msg.key?.remoteJid !== from || msg.key?.fromMe) return;
+
+                // Only the person who ran .csong can pick a number — anyone
+                // else replying "3" in the chat shouldn't be able to hijack it.
+                const replySenderJid = msg.key?.participant || msg.key?.remoteJid;
+                if (sender && replySenderJid && replySenderJid !== sender) return;
+
+                const text = (
+                    msg.message?.conversation ||
+                    msg.message?.extendedTextMessage?.text ||
+                    ''
+                ).trim();
+
+                if (/^\d+$/.test(text)) {
+                    const num = parseInt(text);
+                    if (num >= 1 && num <= limitedResults.length) {
+                        isAnswered = true;
+                        conn.ev.off('messages.upsert', messageHandler);
+
+                        const selectedIndex = num - 1;
+                        const selectedSong = limitedResults[selectedIndex];
+
+                        const downloadingMsg = await reply(`⏳ ${bold('Downloading audio & sending to channel...')}\n📌 ${bold(selectedSong.title)}`);
+
+                        const songId = selectedSong.id;
+                        const ytUrl = encodeURIComponent(selectedSong.youtubeURL || `https://music.youtube.com/watch?v=${songId}`);
+                        const dlApiUrl = `https://apis.xwolf.space/api/music/ytmp3-download?id=${songId}&url=${ytUrl}&provider=ytmp3&key=${API_KEY}`;
+
+                        const apiRes = await axios.get(dlApiUrl).catch(() => null);
+                        const resData = apiRes?.data;
+                        const audioUrl = resData?.downloadURL || resData?.directURL || resData?.proxyURL;
+
+                        if (!resData || !resData.success || !audioUrl) {
+                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
+                            return reply(`❌ ${bold('Failed to download audio. API Error.')}`);
+                        }
+
+                        // ============================================
+                        // 1️⃣ පළමුව CHANNEL එකට CAPTION MESSAGE එක යැවීම
+                        // ============================================
+                        let channelCaption = `╭━━━〔 🎵 *NEW SONG UPLOAD* 🎵 〕━━━╮\n\n`;
+                        channelCaption += `🎶 *Title*    : ${selectedSong.title || 'Unknown'}\n`;
+                        channelCaption += `👤 *Artist*   : ${selectedSong.artist || 'Unknown'}\n`;
+                        channelCaption += `⏱️ *Duration* : ${selectedSong.duration || 'N/A'}\n\n`;
+                        channelCaption += `╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n`;
+                        channelCaption += `> ⚡ *Uploaded by ZETA MD Bot*`;
+
+                        try {
+                            if (selectedSong.thumbnail) {
+                                await conn.sendMessage(targetChannelJid, {
+                                    image: { url: selectedSong.thumbnail },
+                                    caption: channelCaption
+                                });
+                            } else {
+                                await conn.sendMessage(targetChannelJid, { text: channelCaption });
+                            }
+                        } catch (captionErr) {
+                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
+                            return reply(`❌ ${bold('Failed to post caption to channel.')}\n_${captionErr.message}_\n\nMake sure the bot is an *admin* of that channel.`);
+                        }
+
+                        // ============================================
+                        // 2️⃣ ඊට පසු AUDIO FILE එක CHANNEL එකට යැවීම
+                        // ============================================
+                        // Download the audio ourselves first instead of handing WA the
+                        // raw third-party URL — more reliable (some hosts block direct
+                        // fetch-on-upload / redirect weirdly), and lets us confirm the
+                        // download actually succeeded before we even try to post.
+                        try {
+                            const audioRes = await axios.get(audioUrl, { responseType: 'arraybuffer', timeout: 60000 });
+                            const audioBuffer = Buffer.from(audioRes.data);
+
+                            if (!audioBuffer || audioBuffer.length < 1000) {
+                                throw new Error('Downloaded audio file is empty or too small — likely a dead link.');
+                            }
+
+                            // NOTE: no contextInfo/externalAdReply here — channels reject
+                            // some quoted/ad-style metadata on media posts, which was
+                            // silently killing the whole send.
+                            await conn.sendMessage(targetChannelJid, {
+                                audio: audioBuffer,
+                                mimetype: 'audio/mpeg',
+                                ptt: false, // Voice Note එකක් ලෙස යැවීමට true කරන්න
+                                fileName: `${selectedSong.title || 'song'}.mp3`
+                            });
+                        } catch (audioErr) {
+                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
+                            return reply(`⚠️ ${bold('Caption posted, but the audio file failed to send.')}\n_${audioErr.message}_`);
+                        }
+
+                        // User හට සාර්ථක වූ බව දැනුම් දීම
+                        await conn.sendMessage(from, { text: `✅ ${bold('Song and Caption successfully uploaded to Channel!')}` }, { quoted: msg });
+                        await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
+                    }
+                }
+            } catch (err) {
+                console.error("Channel Upload Error:", err);
+                return reply(`❌ ${bold('Failed to send to channel. Make sure Bot is Admin in that channel.')}`);
             }
-        } catch (btnErr) {
-            console.log('[SONG] buttons failed →', btnErr.message);
-            sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
-        }
+        };
 
-        setSession(sender, {
-            results: cleaned,
-            query,
-            sentMsgId: sentMsg?.key?.id,
-            from,
-            mek,
-            prefix,
-        });
+        conn.ev.on('messages.upsert', messageHandler);
 
-    } catch (err) {
-        console.error('Song Search Error:', err.message);
-        await conn.sendMessage(from, {
-            text: `❌ \`${err.message}\``,
-            edit: loading.key,
-        }).catch(() => {});
+        setTimeout(() => {
+            if (!isAnswered) {
+                conn.ev.off('messages.upsert', messageHandler);
+            }
+        }, 60000);
+
+    } catch (error) {
+        console.error('❌ CSONG ERROR:', error);
+        return reply(`❌ ${bold('Error:')} ${error.message}`);
     }
 });
 
-// ============================================
-// ===== PICK HANDLERS =====
-// ============================================
-cmd({
-    pattern: "song_pick",
-    dontAddCommandList: true,
-    category: "",
-    filename: __filename
-},
-async (conn, mek, m, { from, q, reply, sender }) => {
-    const num = parseInt((q || '').trim(), 10);
-    await handlePick(conn, mek, from, sender, num, reply);
-});
-
-cmd({
-    pattern: "song_cancel",
-    dontAddCommandList: true,
-    category: "",
-    filename: __filename
-},
-async (conn, mek, m, { from, reply, sender }) => {
-    clearSession(sender);
-    return reply('❌ *Search cancelled.*');
-});
-
-async function handlePick(conn, mek, from, sender, num, reply) {
-    const session = getSession(sender);
-    if (!session) {
-        return reply('⏳ *Session expire වුණා.* ආයෙ `.song` යවන්න.');
-    }
-    if (!num || num < 1 || num > session.results.length) {
-        return reply(`❌ 1 සහ ${session.results.length} අතර number එකක් දෙන්න.`);
-    }
-    clearSession(sender);
-    const item = session.results[num - 1];
-    return downloadAndSend({ conn, mek, from, item, prefix: session.prefix });
-}
-
-// ===== Number-only fallback (1-10) =====
-for (const n of [1,2,3,4,5,6,7,8,9,10]) {
-    cmd({
-        pattern: String(n),
-        dontAddCommandList: true,
-        category: "download",
-        filename: __filename
-    },
-    async (conn, mek, m, { from, reply, sender }) => {
-        const session = getSession(sender);
-        if (!session) return;
-        return handlePick(conn, mek, from, sender, n, reply);
-    });
-    }
