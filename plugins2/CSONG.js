@@ -171,12 +171,23 @@ ${bold('Powered by ZETA MD')}`);
                         // ============================================
                         // 1️⃣ පළමුව CHANNEL එකට CAPTION MESSAGE එක යැවීම
                         // ============================================
-                        let channelCaption = `╭━━━〔 🎵 *NEW SONG UPLOAD* 🎵 〕━━━╮\n\n`;
-                        channelCaption += `🎶 *Title*    : ${selectedSong.title || 'Unknown'}\n`;
-                        channelCaption += `👤 *Artist*   : ${selectedSong.artist || 'Unknown'}\n`;
-                        channelCaption += `⏱️ *Duration* : ${selectedSong.duration || 'N/A'}\n\n`;
-                        channelCaption += `╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n`;
-                        channelCaption += `> ⚡ *Uploaded by ZETA MD Bot*`;
+                        const viewsRaw = selectedSong.views || selectedSong.viewCount || selectedSong.view_count;
+                        const views = viewsRaw
+                            ? (isNaN(Number(viewsRaw)) ? viewsRaw : Number(viewsRaw).toLocaleString())
+                            : 'N/A';
+                        const channelName = selectedSong.channel || selectedSong.artist || 'Unknown';
+                        const uploaded = selectedSong.uploaded || selectedSong.uploadedAt || selectedSong.ago || selectedSong.publishDate || 'N/A';
+                        const link = selectedSong.youtubeURL || (songId ? `https://youtube.com/watch?v=${songId}` : 'N/A');
+
+                        let channelCaption = `🌸 𝑵𝒐𝒘 𝑷𝒍𝒂𝒚𝒊𝒏𝒈 🌸\n\n`;
+                        channelCaption += `🎶 𝑻𝒊𝒕𝒍𝒆 : ${selectedSong.title || 'Unknown'}\n\n`;
+                        channelCaption += `⏱ 𝑫𝒖𝒓𝒂𝒕𝒊𝒐𝒏 : ${selectedSong.duration || 'N/A'}\n`;
+                        channelCaption += `👁 𝑽𝒊𝒆𝒘𝒔 : ${views}\n`;
+                        channelCaption += `👤 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : ${channelName}\n`;
+                        channelCaption += `🕒 𝑼𝒑𝒍𝒐𝒂𝒅𝒆𝒅 : ${uploaded}\n\n`;
+                        channelCaption += `🔗 ${link}\n\n`;
+                        channelCaption += `✨ 𝑬𝒏𝒋𝒐𝒚 𝒚𝒐𝒖𝒓 𝒎𝒖𝒔𝒊𝒄 🎧\n`;
+                        channelCaption += `> ★彡 𝒁𝑬𝑻𝑨 𝑴𝑫 🧃🌸 彡★`;
 
                         try {
                             if (selectedSong.thumbnail) {
@@ -193,12 +204,15 @@ ${bold('Powered by ZETA MD')}`);
                         }
 
                         // ============================================
-                        // 2️⃣ ඊට පසු AUDIO FILE එක CHANNEL එකට යැවීම
+                        // 2️⃣ ඊට පසු SONG FILE එක CHANNEL එකට යැවීම
                         // ============================================
-                        // Download the audio ourselves first instead of handing WA the
-                        // raw third-party URL — more reliable (some hosts block direct
-                        // fetch-on-upload / redirect weirdly), and lets us confirm the
-                        // download actually succeeded before we even try to post.
+                        // WhatsApp Channels don't reliably render "audio"-type
+                        // messages on every client version yet — shows up as
+                        // "your version of WhatsApp doesn't support it" for
+                        // viewers even though the send itself succeeds. Sending
+                        // it as a "document" (an .mp3 file) instead is the
+                        // reliable way to actually deliver the song — channels
+                        // fully support document/file posts.
                         try {
                             const audioRes = await axios.get(audioUrl, { responseType: 'arraybuffer', timeout: 60000 });
                             const audioBuffer = Buffer.from(audioRes.data);
@@ -211,10 +225,10 @@ ${bold('Powered by ZETA MD')}`);
                             // some quoted/ad-style metadata on media posts, which was
                             // silently killing the whole send.
                             await conn.sendMessage(targetChannelJid, {
-                                audio: audioBuffer,
+                                document: audioBuffer,
                                 mimetype: 'audio/mpeg',
-                                ptt: false, // Voice Note එකක් ලෙස යැවීමට true කරන්න
-                                fileName: `${selectedSong.title || 'song'}.mp3`
+                                fileName: `${selectedSong.title || 'song'}.mp3`,
+                                caption: `🎵 ${selectedSong.title || 'Song'}`
                             });
                         } catch (audioErr) {
                             await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
