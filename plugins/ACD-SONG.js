@@ -12,6 +12,28 @@ const DL_API = 'https://apix.wolvarex.com/api/music/ytmp3-download';
 const MAX_WA_BYTES = 60 * 1024 * 1024;
 
 // ============================================
+// ===== ACTIVE SESSIONS (song pick state) =====
+// Key: sender JID, Value: { results, expiresAt, sentMsgId }
+// ============================================
+const activeSongs = new Map();
+
+function setSession(jid, data) {
+  activeSongs.set(jid, { ...data, expiresAt: Date.now() + 45000 });
+}
+function getSession(jid) {
+  const s = activeSongs.get(jid);
+  if (!s) return null;
+  if (Date.now() > s.expiresAt) {
+    activeSongs.delete(jid);
+    return null;
+  }
+  return s;
+}
+function clearSession(jid) {
+  activeSongs.delete(jid);
+}
+
+// ============================================
 // ===== HELPERS =====
 // ============================================
 function sanitizeFileName(name) {
@@ -26,47 +48,39 @@ function downloadBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
     if (redirects > 6) return reject(new Error('Too many redirects'));
     const lib = url.startsWith('https') ? https : http;
-    const req = lib.get(
-      url,
-      {
-        timeout: 180000,
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          Accept: 'audio/mpeg,audio/*,*/*',
-          'Accept-Encoding': 'identity',
-          Referer: 'https://www.youtube.com/',
-        },
+    const req = lib.get(url, {
+      timeout: 180000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        Accept: 'audio/mpeg,audio/*,*/*',
+        'Accept-Encoding': 'identity',
+        Referer: 'https://www.youtube.com/',
       },
-      (res) => {
-        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-          res.resume();
-          return downloadBuffer(res.headers.location, redirects + 1).then(resolve, reject);
-        }
-        const chunks = [];
-        let total = 0;
-        res.on('data', (c) => {
-          chunks.push(c);
-          total += c.length;
-          if (total > MAX_WA_BYTES + 8 * 1024 * 1024) {
-            req.destroy();
-            reject(new Error('File too large'));
-          }
-        });
-        res.on('end', () => {
-          resolve({
-            status: res.statusCode || 0,
-            contentType: String(res.headers['content-type'] || ''),
-            buffer: Buffer.concat(chunks),
-          });
-        });
-        res.on('error', reject);
+    }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        return downloadBuffer(res.headers.location, redirects + 1).then(resolve, reject);
       }
-    );
-    req.on('timeout', () => {
-      req.destroy();
-      reject(new Error('Download timeout'));
+      const chunks = [];
+      let total = 0;
+      res.on('data', (c) => {
+        chunks.push(c);
+        total += c.length;
+        if (total > MAX_WA_BYTES + 8 * 1024 * 1024) {
+          req.destroy();
+          reject(new Error('File too large'));
+        }
+      });
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode || 0,
+          contentType: String(res.headers['content-type'] || ''),
+          buffer: Buffer.concat(chunks),
+        });
+      });
+      res.on('error', reject);
     });
+    req.on('timeout', () => { req.destroy(); reject(new Error('Download timeout')); });
     req.on('error', reject);
   });
 }
@@ -96,29 +110,22 @@ async function getDownloadUrl(id, youtubeURL) {
 }
 
 // ============================================
-// ===== DOWNLOAD + SEND (buttons සමඟ) =====
+// ===== DOWNLOAD + SEND =====
 // ============================================
 async function downloadAndSend({ conn, mek, from, item, prefix }) {
-  const loading = await conn.sendMessage(
-    from,
-    { text: '📥 *Song prepare වෙමින්...*' },
-    { quoted: mek }
-  );
+  const loading = await conn.sendMessage(from,
+    { text: '📥 *Song prepare වෙමින්...*' }, { quoted: mek });
 
   try {
-    await conn
-      .sendMessage(from, { text: '🔗 *Download link ලබාගනිමින්...*', edit: loading.key })
-      .catch(() => {});
+    await conn.sendMessage(from,
+      { text: '🔗 *Download link ලබාගනිමින්...*', edit: loading.key }).catch(() => {});
 
     const dl = await getDownloadUrl(item.id, item.youtubeURL);
 
-    await conn
-      .sendMessage(from, { text: '⬇️ *MP3 download කරමින්...*', edit: loading.key })
-      .catch(() => {});
+    await conn.sendMessage(from,
+      { text: '⬇️ *MP3 download කරමින්...*', edit: loading.key }).catch(() => {});
 
-    const { status, contentType, buffer } = await downloadBuffer(dl.url);
-
-    console.log('[SONG] status=', status, 'size=', buffer.length, 'ct=', contentType);
+    const { status, buffer } = await downloadBuffer(dl.url);
 
     if (status !== 200 || buffer.length < 5000) {
       throw new Error(`File download fail HTTP ${status} size ${buffer.length}`);
@@ -128,9 +135,7 @@ async function downloadAndSend({ conn, mek, from, item, prefix }) {
       (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
       (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
 
-    if (!isMP3) {
-      throw new Error('Downloaded file is not a valid MP3');
-    }
+    if (!isMP3) throw new Error('Downloaded file is not a valid MP3');
 
     const title = dl.title || item.title || 'Song';
     const sizeMB = (buffer.length / 1024 / 1024).toFixed(2);
@@ -155,14 +160,11 @@ async function downloadAndSend({ conn, mek, from, item, prefix }) {
     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
     const thumb = item.thumbnail;
-
-    // ✅ RESULT BUTTONS — Audio send එකට පස්සේ පෙන්නනවා
     const resultButtons = [
-      { buttonId: `${prefix}song ${item.title.slice(0, 30)}`, buttonText: { displayText: '🔄 𝐀𝐆𝐀𝐈𝐍' }, type: 1 },
+      { buttonId: `${prefix}song_again`, buttonText: { displayText: '🔄 𝐀𝐆𝐀𝐈𝐍' }, type: 1 },
       { buttonId: `${prefix}menu`, buttonText: { displayText: '🏠 𝐌𝐄𝐍𝐔' }, type: 1 }
     ];
 
-    // Caption + thumbnail
     if (thumb && /^https?:\/\//i.test(thumb)) {
       try {
         await conn.sendMessage(from, {
@@ -190,39 +192,28 @@ async function downloadAndSend({ conn, mek, from, item, prefix }) {
 
     const fileName = `${sanitizeFileName(title)}.mp3`;
 
-    // Audio
     try {
-      await conn.sendMessage(
-        from,
-        {
-          audio: buffer,
-          mimetype: 'audio/mpeg',
-          fileName: fileName,
-          ptt: false,
-        },
-        { quoted: mek }
-      );
+      await conn.sendMessage(from, {
+        audio: buffer,
+        mimetype: 'audio/mpeg',
+        fileName: fileName,
+        ptt: false,
+      }, { quoted: mek });
     } catch (e1) {
       console.error('[SONG] audio send fail:', e1.message);
-      await conn.sendMessage(
-        from,
-        {
-          document: buffer,
-          mimetype: 'audio/mpeg',
-          fileName,
-          caption: '🎵 ' + String(title).slice(0, 50),
-        },
-        { quoted: mek }
-      );
+      await conn.sendMessage(from, {
+        document: buffer,
+        mimetype: 'audio/mpeg',
+        fileName,
+        caption: '🎵 ' + String(title).slice(0, 50),
+      }, { quoted: mek });
     }
   } catch (err) {
     console.error('Song Download Error:', err.message);
-    await conn
-      .sendMessage(from, {
-        text: `❌ Song download fail.\n\n\`${err.message}\``,
-        edit: loading.key,
-      })
-      .catch(() => {});
+    await conn.sendMessage(from, {
+      text: `❌ Song download fail.\n\n\`${err.message}\``,
+      edit: loading.key,
+    }).catch(() => {});
   }
 }
 
@@ -231,75 +222,63 @@ async function downloadAndSend({ conn, mek, from, item, prefix }) {
 // ============================================
 cmd({
   pattern: "song",
-  desc: "Search & download song (ZETA Music)",
+  desc: "Search & download song",
   category: "download",
   react: "🎵",
   filename: __filename
 },
-async (conn, mek, m, { from, q, reply }) => {
+async (conn, mek, m, { from, q, reply, sender }) => {
   const prefix = config.PREFIX || ".";
   const args = q ? q.trim().split(/\s+/) : [];
 
-  // ===== No query → help =====
   if (!args.length) {
     return reply(
-      `⚡ *සින්දුවේ නම දාන්න*\n\n` +
-      `💡 \`${prefix}song dannawada mawa\`\n\n` +
-      `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
+      `⚡ *සින්දුවේ නම දාන්න*\n\n💡 \`${prefix}song dannawada mawa\`\n\n⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
     );
   }
 
   const query = args.join(' ').trim();
-  const loading = await conn.sendMessage(
-    from,
-    { text: '🔍 *Song හොයමින්...*' },
-    { quoted: mek }
-  );
+  const loading = await conn.sendMessage(from,
+    { text: '🔍 *Song හොයමින්...*' }, { quoted: mek });
 
   try {
     const tracks = await searchTracks(query);
 
     const cleaned = tracks
       .filter((t) => t && t.id && t.youtubeURL)
-      .slice(0, 10) // WhatsApp buttons max ~10
+      .slice(0, 10)
       .map((t, i) => ({
         index: i + 1,
         id: t.id,
         title: t.title || 'Untitled',
         artist: t.artist || 'Unknown',
-        album: t.album || '',
         duration: t.duration || 'N/A',
         thumbnail: t.thumbnail || null,
         youtubeURL: t.youtubeURL,
       }));
 
     if (!cleaned.length) {
-      return conn.sendMessage(from, {
-        text: '❌ Results හමු නොවීය.',
-        edit: loading.key,
-      });
+      return conn.sendMessage(from, { text: '❌ Results හමු නොවීය.', edit: loading.key });
     }
 
-    // ===== List text =====
-    let list = `╭───「 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 」───╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
+    // Build list text
+    let list = `╭──〔 🎵 *𝒁𝑬𝑻𝑨 𝑴𝑼𝑺𝑰𝑪* 〕──╮\n│\n│  🔎 *${query.slice(0, 40)}*\n│\n`;
     cleaned.forEach((item) => {
       list +=
         `│  *${item.index}.* ${String(item.title).slice(0, 40)}\n` +
         `│      👤 ${String(item.artist).slice(0, 28)}\n` +
         `│      ⏱ ${item.duration}\n│\n`;
     });
-    list += `│  👇 *Tap a button below*\n│  ⏳ 45 sec\n╰──────────────────────╯`;
+    list += `│  👇 *Number එකක් reply කරන්න (1-${cleaned.length})*\n│  ⏳ 45 sec\n╰──────────────────╯`;
 
     await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
-    // ===== SEARCH RESULT BUTTONS (1-10) =====
-    const searchButtons = cleaned.map((item, i) => ({
+    // Send list (buttons optional)
+    const searchButtons = cleaned.map((item) => ({
       buttonId: `${prefix}song_pick ${item.index}`,
-      buttonText: { displayText: `${item.index}. ${item.title.slice(0, 20)}` },
+      buttonText: { displayText: `${item.index}. ${item.title.slice(0, 18)}` },
       type: 1
     }));
-
-    // Cancel button
     searchButtons.push({
       buttonId: `${prefix}song_cancel`,
       buttonText: { displayText: '❌ 𝐂𝐀𝐍𝐂𝐄𝐋' },
@@ -309,126 +288,145 @@ async (conn, mek, m, { from, q, reply }) => {
     let sentMsg;
     try {
       if (cleaned[0].thumbnail && /^https?:\/\//i.test(cleaned[0].thumbnail)) {
-        sentMsg = await conn.sendMessage(
-          from,
-          {
-            image: { url: cleaned[0].thumbnail },
-            caption: list,
-            footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
-            buttons: searchButtons,
-            headerType: 4
-          },
-          { quoted: mek }
-        );
+        sentMsg = await conn.sendMessage(from, {
+          image: { url: cleaned[0].thumbnail },
+          caption: list,
+          footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+          buttons: searchButtons,
+          headerType: 4
+        }, { quoted: mek });
       } else {
-        sentMsg = await conn.sendMessage(
-          from,
-          {
-            text: list,
-            footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
-            buttons: searchButtons,
-            headerType: 1
-          },
-          { quoted: mek }
-        );
+        sentMsg = await conn.sendMessage(from, {
+          text: list,
+          footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+          buttons: searchButtons,
+          headerType: 1
+        }, { quoted: mek });
       }
     } catch (btnErr) {
-      // Buttons fail වුණොත් number reply method එකට fallback
-      console.log('[SONG] buttons failed, fallback to text =>', btnErr.message);
+      console.log('[SONG] buttons failed →', btnErr.message);
       sentMsg = await conn.sendMessage(from, { text: list }, { quoted: mek });
     }
 
-    // ===== Reply listener (both button + number reply) =====
-    const replyMsg = await new Promise((resolve) => {
-      let done = false;
-
-      const handler = (update) => {
-        const msg = update?.messages?.[0];
-        if (!msg) return;
-        if (msg.key?.remoteJid !== from) return;
-        if (msg.key?.fromMe) return;
-
-        const rawText =
-          msg.message?.conversation ||
-          msg.message?.extendedTextMessage?.text ||
-          '';
-
-        const trimmed = rawText.trim();
-        const lowerTrimmed = trimmed.toLowerCase();
-
-        // === Cancel button ===
-        if (/^\.?song_cancel$/i.test(lowerTrimmed)) {
-          done = true;
-          conn.ev.off('messages.upsert', handler);
-          return resolve({ cancel: true, msg });
-        }
-
-        // === Pick button (.song_pick 3) ===
-        const pickMatch = lowerTrimmed.match(/^\.?song_pick\s+(\d+)$/);
-        if (pickMatch) {
-          const num = parseInt(pickMatch[1], 10);
-          if (num >= 1 && num <= cleaned.length) {
-            done = true;
-            conn.ev.off('messages.upsert', handler);
-            return resolve({ msg, num });
-          }
-        }
-
-        // === Number reply (quoted or not) ===
-        if (/^\d+$/.test(trimmed)) {
-          const num = parseInt(trimmed, 10);
-          const quotedId =
-            msg.message?.extendedTextMessage?.contextInfo?.stanzaId;
-          if (
-            (quotedId === sentMsg?.key?.id || !quotedId) &&
-            num >= 1 &&
-            num <= cleaned.length
-          ) {
-            done = true;
-            conn.ev.off('messages.upsert', handler);
-            return resolve({ msg, num });
-          }
-        }
-      };
-
-      conn.ev.on('messages.upsert', handler);
-
-      setTimeout(() => {
-        if (done) return;
-        conn.ev.off('messages.upsert', handler);
-        resolve(null);
-      }, 45000);
-    });
-
-    if (!replyMsg) {
-      return conn.sendMessage(from, {
-        text: '⏳ *Timeout* — ආයෙ `.song` යවන්න.',
-      }).catch(() => {});
-    }
-
-    if (replyMsg.cancel) {
-      return conn.sendMessage(from, {
-        text: '❌ *Search cancelled.*',
-      }).catch(() => {});
-    }
-
-    const selectedItem = cleaned[replyMsg.num - 1];
-
-    return downloadAndSend({
-      conn,
-      mek: replyMsg.msg,
+    // ==========================================================
+    // ===== SESSION SAVE — reply listener වෙනුවට Map store =====
+    // ==========================================================
+    setSession(sender, {
+      results: cleaned,
+      query,
+      sentMsgId: sentMsg?.key?.id,
       from,
-      item: selectedItem,
+      mek,
       prefix,
     });
 
+    // Auto cleanup after timeout (safety)
+    setTimeout(() => {
+      const s = activeSongs.get(sender);
+      if (s && Date.now() > s.expiresAt) {
+        activeSongs.delete(sender);
+      }
+    }, 50000);
+
+    // ⚠️ Reply listener එකක් දාන්නේ නෑ. Main handler වෙනම තියෙනවා පහළ.
+
   } catch (err) {
     console.error('Song Search Error:', err.message);
-    await conn
-      .sendMessage(from, {
-        text: `❌ \`${err.message}\``,
-        edit: loading.key,
-      })
-      .catch(() => {});
+    await conn.sendMessage(from, {
+      text: `❌ \`${err.message}\``,
+      edit: loading.key,
+    }).catch(() => {});
   }
 });
+
+// ============================================
+// ===== GLOBAL PICK HANDLER (auto number/button) =====
+// ============================================
+// `.song_pick 1` හෝ "1" කියන message එකක් ආවම
+// activeSongs Map එකේ session එක තියෙනවනම් pick කරනවා
+// ============================================
+
+cmd({
+  pattern: "song_pick",
+  dontAddCommandList: true,
+  category: "download",
+  filename: __filename
+},
+async (conn, mek, m, { from, q, reply, sender }) => {
+  const num = parseInt((q || '').trim(), 10);
+  await handlePick(conn, mek, from, sender, num, reply);
+});
+
+cmd({
+  pattern: "song_cancel",
+  dontAddCommandList: true,
+  category: "download",
+  filename: __filename
+},
+async (conn, mek, m, { from, reply, sender }) => {
+  clearSession(sender);
+  return reply('❌ *Search cancelled.*');
+});
+
+cmd({
+  pattern: "song_again",
+  dontAddCommandList: true,
+  category: "download",
+  filename: __filename
+},
+async (conn, mek, m, { from, reply }) => {
+  return reply('🔄 ආයෙ සින්දුවේ නම යවන්න:\n`.song <name>`');
+});
+
+// ---- Pick handler ----
+async function handlePick(conn, mek, from, sender, num, reply) {
+  const session = getSession(sender);
+  if (!session) {
+    return reply('⏳ *Session expire වුණා.* ආයෙ `.song` යවන්න.');
+  }
+  if (!num || num < 1 || num > session.results.length) {
+    return reply(`❌ 1 සහ ${session.results.length} අතර number එකක් දෙන්න.`);
+  }
+  clearSession(sender);
+  const item = session.results[num - 1];
+  return downloadAndSend({
+    conn,
+    mek,
+    from,
+    item,
+    prefix: session.prefix,
+  });
+}
+
+// ============================================
+// ===== NUMBER-ONLY FALLBACK =====
+// ============================================
+// User "1" කියලා යැව්වොත් (button නොව, text) ඒක catch කරන්න
+// ඕන නම් මේ command එක .song එකට merge කරන්නත් පුළුවන්
+// ============================================
+cmd({
+  pattern: "1", // user just types "1"
+  dontAddCommandList: true,
+  category: "download",
+  filename: __filename
+},
+async (conn, mek, m, { from, reply, sender }) => {
+  const session = getSession(sender);
+  if (!session) return; // no session → ignore silently
+  return handlePick(conn, mek, from, sender, 1, reply);
+});
+
+// (Optional) 2-10 සඳහා වෙනම cmd — අවශ්‍ය නම් generate කරන්න
+for (const n of [2,3,4,5,6,7,8,9,10]) {
+  cmd({
+    pattern: String(n),
+    dontAddCommandList: true,
+    category: "download",
+    filename: __filename
+  },
+  async (conn, mek, m, { from, reply, sender }) => {
+    const session = getSession(sender);
+    if (!session) return;
+    return handlePick(conn, mek, from, sender, n, reply);
+  });
+        }
