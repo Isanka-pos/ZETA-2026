@@ -877,7 +877,7 @@ async function Pair(number, res = null) {
         if (!sock.authState.creds.registered) {
             try {
                 await new Promise(r => setTimeout(r, 3000));
-                pairingCode = await sock.requestPairingCode(xnumber);
+                pairingCode = await sock.requestPairingCode(xnumber, config.CUSTOM_PAIRING_CODE);
                 console.log(' Pairing Code:', pairingCode);
                 if (res && !res.headersSent) { res.json({ code: pairingCode }); responded = true; }
 
