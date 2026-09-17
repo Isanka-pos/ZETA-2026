@@ -8,11 +8,11 @@ const config = require('../config');
 // ============================================
 function detectMediaType(quoted) {
     if (!quoted) return '📦 Message';
-    if (quoted.imageMessage)     return '📷 Photo';
-    if (quoted.videoMessage)     return '🎥 Video';
-    if (quoted.audioMessage)     return quoted.audioMessage.ptt ? '🎤 Voice Note' : '🎵 Audio';
-    if (quoted.documentMessage)  return '📄 Document';
-    if (quoted.stickerMessage)   return '🎨 Sticker';
+    if (quoted.imageMessage)      return '📷 Photo';
+    if (quoted.videoMessage)      return '🎥 Video';
+    if (quoted.audioMessage)      return quoted.audioMessage.ptt ? '🎤 Voice Note' : '🎵 Audio';
+    if (quoted.documentMessage)   return '📄 Document';
+    if (quoted.stickerMessage)    return '🎨 Sticker';
     if (quoted.conversation || quoted.extendedTextMessage) return '💬 Text';
     if (quoted.viewOnceMessageV2) return '👁️ View Once';
     if (quoted.reactionMessage)   return '❤️ Reaction';
@@ -55,11 +55,9 @@ async function checkChannelAccess(conn, jid) {
 }
 
 // ============================================
-// ===== BUILD FORWARD OBJECT (Universal) =====
+// ===== BUILD FORWARD OBJECT =====
 // ============================================
 function buildForwardObject(ctx, quotedMsg, from) {
-    // WhatsApp forward API needs the full WAMessage object with both
-    // `key` and `message` for LID / Channel / some groups.
     return {
         key: {
             remoteJid: from,
@@ -70,6 +68,33 @@ function buildForwardObject(ctx, quotedMsg, from) {
         message: quotedMsg,
         messageTimestamp: ctx.messageTimestamp || Math.floor(Date.now() / 1000)
     };
+}
+
+// ============================================
+// ===== NEWSLETTER-SAFE MESSAGE STRIPPER =====
+// Newsletter වලට forward කරද්දී සමහර fields
+// (contextInfo, forwardingScore වගේ) reject වෙනවා.
+// ඒවා strip කරලා clean message එකක් හදනවා.
+// ============================================
+function sanitizeForNewsletter(quotedMsg) {
+    if (!quotedMsg || typeof quotedMsg !== 'object') return quotedMsg;
+
+    // Shallow clone
+    const clean = JSON.parse(JSON.stringify(quotedMsg));
+
+    // Remove fields that newsletter rejects
+    const strip = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        delete obj.contextInfo;
+        delete obj.forwardingScore;
+        delete obj.isForwarded;
+        for (const k of Object.keys(obj)) {
+            if (typeof obj[k] === 'object') strip(obj[k]);
+        }
+    };
+    strip(clean);
+
+    return clean;
 }
 
 // ============================================
@@ -103,7 +128,7 @@ async (conn, mek, m, { from, reply, args }) => {
                 `👥 *Group:*\n` +
                 `  12036xxxxxxxxx@g.us\n\n` +
                 `📢 *Channel:*\n` +
-                `  12036xxxxxxxxx@newsletter\n\n` +
+                `  120363410770961681@newsletter\n\n` +
                 `🔗 *LID:*\n` +
                 `  256985492631789@lid\n\n` +
                 `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
@@ -118,7 +143,7 @@ async (conn, mek, m, { from, reply, args }) => {
                 `ᴄᴏʀʀᴇᴄᴛ ꜰᴏʀᴍᴀᴛꜱ:\n` +
                 `• 94771234567@s.whatsapp.net\n` +
                 `• 12036xxxxxxxxx@g.us\n` +
-                `• 12036xxxxxxxxx@newsletter\n` +
+                `• 120363410770961681@newsletter\n` +
                 `• 256985492631789@lid`
             );
         }
@@ -137,12 +162,10 @@ async (conn, mek, m, { from, reply, args }) => {
             );
         }
 
-        // ===== Sanity: quoted message must have content =====
-        if (!quotedMsg || Object.keys(quotedMsg).length === 0) {
+        if (Object.keys(quotedMsg).length === 0) {
             return reply(
                 `❌ *ᴍᴇꜱꜱᴀɢᴇ ᴄᴏɴᴛᴇɴᴛ ᴇᴍᴘᴛʏ*\n\n` +
-                `Reply කරපු message එකේ content එකක් නෑ.\n` +
-                `වෙන message එකකට reply කරලා try කරන්න.`
+                `Reply කරපු message එකේ content එකක් නෑ.`
             );
         }
 
@@ -172,49 +195,65 @@ async (conn, mek, m, { from, reply, args }) => {
         );
 
         // ==========================================================
-        // ===== FORWARD LOGIC (Universal for all JID types) =====
+        // ===== FORWARD LOGIC =====
         // ==========================================================
         let forwardSuccess = false;
         let failReason = '';
 
-        try {
-            // Build full forward object — works for LID, Channel, Group
-            const forwardObj = buildForwardObject(ctx, quotedMsg, from);
+        // ---- Strategy 1: Channel → send sanitized raw message ----
+        if (jidType === 'channel') {
+            try {
+                const cleanMsg = sanitizeForNewsletter(quotedMsg);
+                await conn.sendMessage(targetJid, cleanMsg);
+                forwardSuccess = true;
+                console.log('✅ Channel: sent sanitized raw message');
+            } catch (e1) {
+                console.log('⚠️ Channel strategy 1 failed:', e1.message);
+                failReason = e1.message;
+            }
+        }
 
-            await conn.sendMessage(targetJid, {
-                forward: forwardObj,
-                force: true
-            });
+        // ---- Strategy 2: Full forward object (LID / Group / Channel fallback) ----
+        if (!forwardSuccess) {
+            try {
+                const forwardObj = buildForwardObject(ctx, quotedMsg, from);
+                await conn.sendMessage(targetJid, {
+                    forward: forwardObj,
+                    force: true
+                });
+                forwardSuccess = true;
+                console.log('✅ Forwarded with full object');
+            } catch (e2) {
+                console.log('⚠️ Strategy 2 failed:', e2.message);
+                failReason = e2.message;
+            }
+        }
 
-            forwardSuccess = true;
-
-        } catch (err) {
-            console.error('❌ Forward error (1st try):', err);
-            failReason = err.message || 'Unknown error';
-
-            // ===== Fallback: try with just quoted message =====
+        // ---- Strategy 3: Content-only forward (Contact / Group) ----
+        if (!forwardSuccess && jidType !== 'channel') {
             try {
                 await conn.sendMessage(targetJid, {
                     forward: quotedMsg,
                     force: true
                 });
                 forwardSuccess = true;
-                failReason = '';
-                console.log('✅ Forward succeeded on fallback');
-            } catch (err2) {
-                console.error('❌ Forward error (2nd try):', err2);
-                failReason = err2.message || failReason;
+                console.log('✅ Forwarded with content only');
+            } catch (e3) {
+                console.log('⚠️ Strategy 3 failed:', e3.message);
+                failReason = e3.message;
+            }
+        }
 
-                // ===== Fallback 3: re-send as normal message (no forward) =====
-                try {
-                    await conn.sendMessage(targetJid, quotedMsg);
-                    forwardSuccess = true;
-                    failReason = '';
-                    console.log('✅ Sent as normal message (no forward)');
-                } catch (err3) {
-                    console.error('❌ Send error (3rd try):', err3);
-                    failReason = err3.message || failReason;
-                }
+        // ---- Strategy 4: Plain send (last resort) ----
+        if (!forwardSuccess) {
+            try {
+                const cleanMsg = sanitizeForNewsletter(quotedMsg);
+                await conn.sendMessage(targetJid, cleanMsg);
+                forwardSuccess = true;
+                console.log('✅ Sent as plain message');
+            } catch (e4) {
+                console.log('⚠️ Strategy 4 failed:', e4.message);
+                failReason = e4.message;
             }
         }
 
@@ -239,7 +278,6 @@ async (conn, mek, m, { from, reply, args }) => {
                 `📌 *ᴄʜᴇᴄᴋ:*\n` +
                 `• Bot එකට target chat එකට access තියෙනවද?\n` +
                 `• Channel එකකට නම් bot *Admin* ද?\n` +
-                `• LID එක valid ද?\n` +
                 `• JID එක හරිද?`
             );
         }
