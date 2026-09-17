@@ -1,36 +1,33 @@
+// plugins2/BUTTON-TEST.js
+// Simple button test plugin — same native button format Kadiya uses.
+// Command: .btest
+
 const { cmd } = require('../command');
 
 cmd({
-    pattern: "hashiya",
-    desc: "Get bot menu",
-    category: "main",
+    pattern: 'btest',
+    desc: 'Test native WhatsApp buttons',
+    category: 'test',
+    react: '🔘',
+    filename: __filename
 },
-async (conn, mek, m, { reply }) => {
-    
-    // මේක අනිවාර්යයෙන්ම පේනවා
-    const sections = [
-        {
-            title: "🚀 DOWNLOAD COMMANDS",
-            rows: [
-                { title: "Song Downloader", rowId: ".song", description: "සින්දු බාගත කිරීමට" },
-                { title: "Video Downloader", rowId: ".video", description: "වීඩියෝ බාගත කිරීමට" }
-            ]
-        },
-        {
-            title: "⚙️ TOOLS",
-            rows: [
-                { title: "Google Search", rowId: ".google", description: "ගූගල් සර්ච්" },
-                { title: "Weather Info", rowId: ".weather", description: "කාලගුණ විද්‍යාව" }
-            ]
-        }
-    ];
+async (conn, mek, m, { from, reply }) => {
+    try {
+        const buttons = [
+            { buttonId: '.ping', buttonText: { displayText: '🏓 Ping' }, type: 1 },
+            { buttonId: '.alive', buttonText: { displayText: '⚡ Alive' }, type: 1 },
+            { buttonId: '.menu', buttonText: { displayText: '📋 Menu' }, type: 1 }
+        ];
 
-    const listMessage = {
-        text: `👋 ආයුබෝවන් *MR HASHUU*!\nDCT BOT මෙනු එකට සාදරයෙන් පිළිගනිමු.\n\nපහත මෙනු එකෙන් අවශ්‍ය දේ තෝරන්න:`,
-        footer: "DCT BOT 2026",
-        buttonText: "මෙනු එක බලන්න",
-        sections: sections
-    };
+        await conn.sendMessage(from, {
+            text: '🔘 *Button Test*\n\nButtons below should show up and each one runs its command when tapped.',
+            footer: '© ZETA MD',
+            buttons,
+            headerType: 1
+        }, { quoted: mek });
 
-    await conn.sendMessage(m.chat, listMessage, { quoted: mek });
+    } catch (error) {
+        console.error('❌ BUTTON-TEST ERROR:', error);
+        return reply(`❌ Button send failed: ${error.message}`);
+    }
 });
