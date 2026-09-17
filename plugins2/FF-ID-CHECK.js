@@ -97,14 +97,6 @@ function buildStatsMessage(info) {
 
 // ============================================
 // ===== SINGLE CMD: .ff =====
-// සියලුම buttons මේ එකම handler එකට එනවා
-// Pattern:
-//   .ff <uid>              → fetch stats
-//   .ff                    → help + buttons
-//   .ff help               → help
-//   .ff example            → example
-//   .ff again <uid>        → re-fetch
-//   .ff share <uid>        → share info
 // ============================================
 cmd({
     pattern: 'ff',
@@ -119,9 +111,7 @@ async (conn, mek, m, { from, reply, args }) => {
     const sub = (args[0] || '').toLowerCase().trim();
     const uid = args[1]?.trim();
 
-    // ==========================================================
-    // ===== SUB-COMMAND: .ff example =====
-    // ==========================================================
+    // ===== SUB: .ff example =====
     if (sub === 'example') {
         return reply(
             `💡 *ꜰʀᴇᴇ ꜰɪʀᴇ ᴜɪᴅ ᴇxᴀᴍᴘʟᴇ*\n` +
@@ -132,23 +122,7 @@ async (conn, mek, m, { from, reply, args }) => {
         );
     }
 
-    // ==========================================================
-    // ===== SUB-COMMAND: .ff share <uid> =====
-    // ==========================================================
-    if (sub === 'share') {
-        return reply(
-            `📤 *ꜱʜᴀʀᴇ ᴛʜɪꜱ ʀᴇꜱᴜʟᴛ*\n` +
-            `━━━━━━━━━━━━━━━\n\n` +
-            `🆔 ᴜɪᴅ: \`${uid || '—'}\`\n\n` +
-            `මේ chat එක friend කෙනෙක්ට forward කරන්න\n` +
-            `එයාටත් Free Fire stats බලාගන්න පුළුවන්! 🎮\n\n` +
-            `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
-        );
-    }
-
-    // ==========================================================
-    // ===== SUB-COMMAND: .ff again <uid> =====
-    // ==========================================================
+    // ===== SUB: .ff again <uid> =====
     if (sub === 'again') {
         if (!uid || !/^\d+$/.test(uid)) {
             return reply(`❌ *ᴜɪᴅ ᴍɪꜱꜱɪɴɢ ᴏʀ ɪɴᴠᴀʟɪᴅ*`);
@@ -156,23 +130,17 @@ async (conn, mek, m, { from, reply, args }) => {
         return runFetch(conn, mek, from, reply, uid, prefix);
     }
 
-    // ==========================================================
-    // ===== SUB-COMMAND: .ff help =====
-    // ==========================================================
+    // ===== SUB: .ff help =====
     if (sub === 'help') {
         return sendHelp(conn, mek, from, reply, prefix);
     }
 
-    // ==========================================================
     // ===== NO ARGS → help + buttons =====
-    // ==========================================================
     if (!sub) {
         return sendHelp(conn, mek, from, reply, prefix);
     }
 
-    // ==========================================================
     // ===== .ff <uid> → fetch stats =====
-    // ==========================================================
     if (!/^\d+$/.test(sub)) {
         return reply(
             `❌ *ɪɴᴠᴀʟɪᴅ ᴜɪᴅ*\n\n` +
@@ -185,7 +153,7 @@ async (conn, mek, m, { from, reply, args }) => {
 });
 
 // ============================================
-// ===== HELP SENDER (buttons සමඟ) =====
+// ===== HELP SENDER =====
 // ============================================
 async function sendHelp(conn, mek, from, reply, prefix) {
     const helpText =
@@ -225,8 +193,8 @@ async function runFetch(conn, mek, from, reply, uid, prefix) {
         const msg = buildStatsMessage(info);
         const player = info.player;
 
+        // 🔄 AGAIN + 🏠 MENU විතරයි (SHARE අයින් කළා)
         const resultButtons = [
-            { buttonId: `${prefix}ff share ${player.accountId}`, buttonText: { displayText: '📤 𝐒𝐇𝐀𝐑𝐄' }, type: 1 },
             { buttonId: `${prefix}ff again ${player.accountId}`, buttonText: { displayText: '🔄 𝐀𝐆𝐀𝐈𝐍' }, type: 1 },
             { buttonId: `${prefix}menu`,                          buttonText: { displayText: '🏠 𝐌𝐄𝐍𝐔' },   type: 1 }
         ];
@@ -249,7 +217,6 @@ async function runFetch(conn, mek, from, reply, uid, prefix) {
                 }, { quoted: mek });
             }
         } catch (sendErr) {
-            // buttons fail වුණොත් fallback
             console.log('[ff] result buttons failed =>', sendErr.message);
             if (player.avatarUrl) {
                 await conn.sendMessage(from,
@@ -270,4 +237,4 @@ async function runFetch(conn, mek, from, reply, uid, prefix) {
             `ᴘʟᴇᴀꜱᴇ ᴄʜᴇᴄᴋ ᴛʜᴇ ᴜɪᴅ ᴀɴᴅ ᴛʀʏ ᴀɢᴀɪɴ.\n⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
         );
     }
-            }
+}
