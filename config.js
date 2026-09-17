@@ -3,6 +3,13 @@ module.exports = {
     AUTO_READ_STATUS: true,
     AUTO_REACT: false,
 
+    // Pairing code eka ".../pair" walin ganna gaman "DNUZ...." wage random
+    // eka nathuwa, methana danna 8-character code ekama ellenne (dnuzi/baileys
+    // eke custom pairing code feature eka). EXACTLY 8 characters ona —
+    // wenas nam requestPairingCode() eken error eyi. Uppercase letters/numbers
+    // witharak use karanna (WhatsApp app eke type karanna one nisa).
+    CUSTOM_PAIRING_CODE: "ZETAMINI",
+
     // Default bot name eka - settings walin wenas karanna puluwan, ehema
     // wenas nokaruwoth me default eka thamai hama command ekakama pennanne.
     BOT_NAME: "ZETA-MD-MINI-V7",
