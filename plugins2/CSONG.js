@@ -1,315 +1,317 @@
-// plugins/channel_song.js
+// plugins2/CSONG-TTS.js
+// Ported to ZETA MD's plugin structure (cmd() from ../command) — same
+// download → TTS intro → concat → opus voice-note → raw newsletter node
+// logic as the original, just wired into this bot's dispatcher/ctx instead
+// of the source bot's `module.exports = { name, aliases, execute(...) }`
+// format.
 
 const { cmd } = require('../command');
-const axios = require('axios');
 const config = require('../config');
-const fs = require('fs');
-const path = require('path');
-const ffmpeg = require('fluent-ffmpeg');
 
-const TMP = path.join(__dirname, '../tmp');
-if (!fs.existsSync(TMP)) fs.mkdirSync(TMP, { recursive: true });
+const DEFAULT_THUMBNAIL = 'https://files.catbox.moe/rtv1a4.jpg';
 
-// Bold Sans Serif Font (𝗔, 𝗕, 𝗖)
-const bold = (text) => {
-    const map = {
-        'A': '𝗔', 'B': '𝗕', 'C': '𝗖', 'D': '𝗗', 'E': '𝗘', 'F': '𝗙', 'G': '𝗚',
-        'H': '𝗛', 'I': '𝗜', 'J': '𝗝', 'K': '𝗞', 'L': '𝗟', 'M': '𝗠', 'N': '𝗡',
-        'O': '𝗢', 'P': '𝗣', 'Q': '𝗤', 'R': '𝗥', 'S': '𝗦', 'T': '𝗧', 'U': '𝗨',
-        'V': '𝗩', 'W': '𝗪', 'X': '𝗫', 'Y': '𝗬', 'Z': '𝗭',
-        'a': '𝗮', 'b': '𝗯', 'c': '𝗰', 'd': '𝗱', 'e': '𝗲', 'f': '𝗳', 'g': '𝗴',
-        'h': '𝗵', 'i': '𝗶', 'j': '𝗷', 'k': '𝗸', 'l': '𝗹', 'm': '𝗺', 'n': '𝗻',
-        'o': '𝗼', 'p': '𝗽', 'q': '𝗾', 'r': '𝗿', 's': '𝘀', 't': '𝘁', 'u': '𝘂',
-        'v': '𝘃', 'w': '𝘄', 'x': '𝘅', 'y': '𝘆', 'z': '𝘇',
-        '0': '𝟬', '1': '𝟭', '2': '𝟮', '3': '𝟯', '4': '𝟰', '5': '𝟱', '6': '𝟲', '7': '𝟳', '8': '𝟴', '9': '𝟵'
-    };
-    return text.toString().split('').map(char => map[char] || char).join('');
-};
+// Customize these two directly here — the original read them per-owner from
+// its own env system (readEnvSync), which this bot doesn't have.
+const CSONG_INTRO_TEXT = '𝑷𝒐𝒘𝒆𝒓𝒆𝒅 𝑩𝒚 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊';
+const CSONG_MSG_TEMPLATE =
+`╭─❀───────────❀─╮
+   🍃 𝑵𝒐𝒘 𝑷𝒍𝒂𝒚𝒊𝒏𝒈 🍃
+╰─❀───────────❀─╮
 
-const API_KEY = 'wxa_f_1aee13e60b';
+ 🌸 𝑻𝒊𝒕𝒍𝒆    : {title}
+ 🫧 𝑫𝒖𝒓𝒂𝒕𝒊𝒐𝒏 : {duration}
+ 🧊 𝑽𝒊𝒆𝒘𝒔    : {views}
+ 🦋 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : {author}
+ 🛰️ 𝑼𝒑𝒍𝒐𝒂𝒅𝒆𝒅 : {ago}
 
-// Pull whatever role field the metadata response actually has (WA's own
-// GraphQL response shape isn't strictly documented), so we can warn early
-// instead of silently failing after the user already picked a song.
-function extractViewerRole(metadata) {
-    return metadata?.viewer_metadata?.role
-        || metadata?.viewer_metadata?.viewer_role
-        || metadata?.role
-        || null;
+ 🔗 {videoUrl}
+
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+   🕊️ 𝑬𝒏𝒋𝒐𝒚 𝒚𝒐𝒖𝒓 𝒎𝒖𝒔𝒊𝒄
+┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈`;
+
+async function sendNewsletterMedia(sock, jid, media, type, caption = '', options = {}) {
+    const {
+        generateWAMessage,
+        encodeNewsletterMessage,
+        unixTimestampSeconds,
+        generateMessageID
+    } = await import('@whiskeysockets/baileys');
+
+    try {
+        const mediaSource = (typeof media === 'string' && (media.startsWith('http') || media.startsWith('./')))
+            ? { url: media }
+            : media;
+
+        let content = {};
+
+        if (type === 'image') {
+            content = { image: mediaSource, caption: caption };
+        } else if (type === 'video') {
+            content = { video: mediaSource, caption: caption };
+        } else if (type === 'audio') {
+            content = {
+                audio: mediaSource,
+                ptt: options.ptt || false,
+                mimetype: 'audio/ogg; codecs=opus'
+            };
+
+            if (options.ptt) {
+                content.waveform = options.waveform && options.waveform.length
+                    ? new Uint8Array(options.waveform)
+                    : new Uint8Array([0, 0, 50, 100, 150, 200, 150, 100, 50, 0, 120, 180, 250, 180, 120, 0]);
+            }
+        } else {
+            content = { document: mediaSource, caption: caption, mimetype: options.mimetype || 'application/pdf' };
+        }
+
+        const fullMsg = await generateWAMessage(jid, content, {
+            logger: sock.logger,
+            userJid: sock.user.id,
+            upload: async (readStream, opts) => {
+                return sock.waUploadToServer(readStream, {
+                    ...opts,
+                    newsletter: true
+                });
+            }
+        });
+
+        const msgId = generateMessageID();
+        const messageProto = fullMsg.message;
+        const encodedBytes = encodeNewsletterMessage(messageProto);
+
+        const stanza = {
+            tag: 'message',
+            attrs: {
+                to: jid,
+                id: msgId,
+                type: 'media'
+            },
+            content: [
+                {
+                    tag: 'plaintext',
+                    attrs: {
+                        mediatype: type === 'audio' ? 'audio' : type
+                    },
+                    content: encodedBytes
+                }
+            ]
+        };
+
+        await sock.sendNode(stanza);
+
+        return {
+            key: { remoteJid: jid, fromMe: true, id: msgId },
+            message: messageProto,
+            messageTimestamp: unixTimestampSeconds()
+        };
+
+    } catch (error) {
+        console.log('[csong] sendNewsletterMedia error:', error.message);
+        return null;
+    }
 }
 
 cmd({
-    pattern: 'csong',
-    alias: ['channelsong'],
-    desc: 'Search YouTube song and send to a specific channel',
-    category: 'download',
-    react: '🎵',
+    pattern: 'csongtts',
+    aliases: ['cst'],
+    desc: 'Search, download and post a song to a WhatsApp channel (with TTS intro)',
+    category: 'tools',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, sender }) => {
+async (conn, mek, m, { from, reply, args }) => {
+
     try {
-        const prefix = config.PREFIX || '.';
-        const fullInput = args.join(' ').trim();
+        const axios  = require('axios');
+        const yts    = require('yt-search');
+        const fs     = require('fs');
+        const path   = require('path');
+        const ffmpeg = require('fluent-ffmpeg');
 
-        const inputParts = fullInput.split(' ');
-        const targetChannelJid = inputParts[0];
-        const searchQuery = inputParts.slice(1).join(' ');
-
-        if (!targetChannelJid || (!targetChannelJid.includes('@newsletter') && !targetChannelJid.includes('@g.us'))) {
-            return reply(`🎵 ${bold('CHANNEL SONG DOWNLOADER')}
-
-${bold('Usage:')}
-${bold(`${prefix}csong <channel_jid> <song_name>`)}
-
-${bold('Example:')}
-${bold(`${prefix}csong 12036304xxxxxxxxxx@newsletter Dannawada mawa`)}
-
-💡 ${bold('Then reply with the song number to send it to the channel!')}
-${bold('Powered by ZETA MD')}`);
-        }
-
-        if (!searchQuery) {
-            return reply(`⚠️ ${bold('Please provide a song name after Channel JID!')}\nExample: \`.csong <channel_jid> Dannawada mawa\``);
-        }
-
-        // ── Pre-flight check: does this channel exist, and can we actually
-        //    post to it? Catching this NOW (before the user picks a song)
-        //    avoids the old "search worked, pick worked, then silent fail
-        //    at the very end" problem.
-        if (targetChannelJid.includes('@newsletter')) {
+        // Same reliability-ordered ffmpeg binary lookup as channel_song.js —
+        // @ffmpeg-installer/ffmpeg first (plain npm install, no postinstall
+        // network fetch), then ffmpeg-static, then system PATH.
+        (function setupFfmpegPath() {
             try {
-                const metadata = await conn.newsletterMetadata('jid', targetChannelJid);
-                if (!metadata) {
-                    return reply(`❌ ${bold('Channel not found.')} Check the JID and try again.`);
-                }
-                const role = extractViewerRole(metadata);
-                if (role && !['ADMIN', 'OWNER'].includes(String(role).toUpperCase())) {
-                    return reply(`⚠️ ${bold('Bot is not an admin/owner of that channel')} (role: ${role}).\nOnly channel admins can post — make the bot an admin first.`);
-                }
-            } catch (metaErr) {
-                return reply(`❌ ${bold('Could not load that channel.')} Make sure the JID is correct and the bot has access.\n\n_${metaErr.message}_`);
+                const p = require('@ffmpeg-installer/ffmpeg').path;
+                if (p && fs.existsSync(p)) return ffmpeg.setFfmpegPath(p);
+            } catch (_) {}
+            try {
+                const p = require('ffmpeg-static');
+                if (p && fs.existsSync(p)) return ffmpeg.setFfmpegPath(p);
+            } catch (_) {}
+        })();
+
+        const YT_API = 'https://mr-thinuzz-api-build.zone.id/api/ytmp3/download';
+        const YT_API_KEY = 'key_094bb23f6672ed25';
+
+        if (!args || args.length < 2) {
+            return reply(
+                `╭─❀───────────❀─╮\n` +
+                `   🍃 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 𝑺𝒐𝒏𝒈 🍃\n` +
+                `╰─❀───────────❀─╮\n\n` +
+                ` 📌 𝑼𝒔𝒂𝒈𝒆   : .csong <channel_jid> <song name>\n` +
+                ` 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : .csong 120363409995383814@newsletter Shape of You`
+            );
+        }
+
+        const channelJid = args[0];
+        const songQuery  = args.slice(1).join(' ');
+
+        if (!channelJid.endsWith('@newsletter')) {
+            return reply(`🌙 𝑰𝒏𝒗𝒂𝒍𝒊𝒅 𝒄𝒉𝒂𝒏𝒏𝒆𝒍 𝑱𝑰𝑫!\n\n 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : 120363409995383814@newsletter`);
+        }
+
+        if (!songQuery) {
+            return reply(`🌙 𝑷𝒍𝒆𝒂𝒔𝒆 𝒑𝒓𝒐𝒗𝒊𝒅𝒆 𝒂 𝒔𝒐𝒏𝒈 𝒏𝒂𝒎𝒆!\n\n 📌 𝑬𝒙𝒂𝒎𝒑𝒍𝒆 : .csong 120363409995383814@newsletter Shape of You`);
+        }
+
+        await reply(`🔍 𝑺𝒆𝒂𝒓𝒄𝒉𝒊𝒏𝒈 𝒇𝒐𝒓 *${songQuery}*... 🍃`);
+
+        const searchResult = await yts(songQuery);
+        if (!searchResult.videos.length) {
+            return reply(`🌙 𝑵𝒐 𝒓𝒆𝒔𝒖𝒍𝒕𝒔 𝒇𝒐𝒖𝒏𝒅!`);
+        }
+
+        const video     = searchResult.videos[0];
+        const videoUrl  = video.url;
+        const title     = video.title;
+        const duration  = video.timestamp;
+        const thumbnail = video.thumbnail;
+        const views     = video.views;
+        const author    = video.author?.name || 'Unknown';
+        const ago       = video.ago || '';
+
+        let downloadUrl = null;
+        try {
+            const apiResp = await axios.get(YT_API, {
+                params: { url: videoUrl, apiKey: YT_API_KEY },
+                timeout: 30000
+            });
+            const data = apiResp.data;
+            if (data?.status && data?.data?.links?.audio) downloadUrl = data.data.links.audio;
+        } catch (e) {
+            console.log('[csong] API error:', e.message);
+        }
+
+        if (!downloadUrl) {
+            return reply(`🌙 𝑫𝒐𝒘𝒏𝒍𝒐𝒂𝒅 𝒍𝒊𝒏𝒌 𝒏𝒐𝒕 𝒇𝒐𝒖𝒏𝒅!`);
+        }
+
+        await reply(`🌸 𝑭𝒐𝒖𝒏𝒅! 𝑪𝒐𝒏𝒗𝒆𝒓𝒕𝒊𝒏𝒈 & 𝒔𝒆𝒏𝒅𝒊𝒏𝒈 𝒕𝒐 𝒄𝒉𝒂𝒏𝒏𝒆𝒍... 🎵`);
+
+        const unique  = Date.now();
+        const tempDir = path.join(__dirname, '../tmp');
+        if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true });
+
+        const mp3Path   = path.join(tempDir, `csong_${unique}.mp3`);
+        const introPath = path.join(tempDir, `intro_${unique}.mp3`);
+        const mixPath   = path.join(tempDir, `mix_${unique}.mp3`);
+        const opusPath  = path.join(tempDir, `csong_${unique}.opus`);
+
+        const audioResponse = await axios.get(downloadUrl, {
+            responseType: 'arraybuffer',
+            timeout: 120000,
+            maxContentLength: Infinity,
+            maxBodyLength: Infinity,
+            headers: { 'User-Agent': 'Mozilla/5.0' }
+        });
+        fs.writeFileSync(mp3Path, Buffer.from(audioResponse.data));
+
+        let hasIntro = false;
+        try {
+            const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(CSONG_INTRO_TEXT)}&tl=en&client=tw-ob`;
+            const introResp = await axios.get(ttsUrl, { responseType: 'arraybuffer', timeout: 15000 });
+            fs.writeFileSync(introPath, Buffer.from(introResp.data));
+            hasIntro = true;
+        } catch (e) {
+            console.log('[csong] TTS intro skip:', e.message);
+        }
+
+        await new Promise((resolve, reject) => {
+            if (hasIntro) {
+                ffmpeg()
+                    .input(introPath)
+                    .input(mp3Path)
+                    .complexFilter([
+                        '[0:a]volume=2.0[intro]',
+                        '[1:a]volume=1.0[song]',
+                        '[intro][song]concat=n=2:v=0:a=1[out]'
+                    ])
+                    .outputOptions(['-map [out]'])
+                    .audioCodec('libmp3lame')
+                    .format('mp3')
+                    .on('end', resolve)
+                    .on('error', reject)
+                    .save(mixPath);
+            } else {
+                fs.copyFileSync(mp3Path, mixPath);
+                resolve();
             }
-        }
-
-        const loading = await reply(`🔍 ${bold('Searching YouTube for Song...')}\n📌 ${bold(searchQuery)}`);
-
-        // Search API Request
-        const searchUrl = `https://apis.xwolf.space/api/music/ytmp3-search?q=${encodeURIComponent(searchQuery)}&provider=ytmp3&key=${API_KEY}`;
-        const searchApi = await axios.get(searchUrl).catch(() => null);
-
-        if (!searchApi || !searchApi.data || !searchApi.data.success || !searchApi.data.tracks) {
-            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-            return reply(`❌ ${bold('No results found for:')} ${bold(searchQuery)}`);
-        }
-
-        const limitedResults = searchApi.data.tracks.slice(0, 10);
-
-        let responseText = `🎵 ${bold('CHANNEL SONG SEARCH')}\n\n`;
-        responseText += `📢 ${bold('Target Channel')} : ${bold(targetChannelJid)}\n`;
-        responseText += `🔍 ${bold('Query')} : ${bold(searchQuery)}\n\n`;
-        responseText += `───────────────────\n\n`;
-
-        limitedResults.forEach((item, index) => {
-            const title = item.title || 'Unknown Title';
-            const artist = item.artist ? ` | 👤 ${item.artist}` : '';
-            const duration = item.duration || 'N/A';
-
-            responseText += `${bold((index + 1).toString())}. ${bold(title)}\n`;
-            responseText += `⏱️ ${bold(duration)}${bold(artist)}\n\n`;
         });
 
-        responseText += `💡 ${bold('Reply to this message with a number (1-10) to send that song directly to the channel!')}\n\n`;
-        responseText += `${bold('Powered by ZETA MD')}`;
+        await new Promise((resolve, reject) => {
+            ffmpeg(mixPath)
+                .audioBitrate(64)
+                .audioCodec('libopus')
+                .format('opus')
+                .on('end', resolve)
+                .on('error', reject)
+                .save(opusPath);
+        });
 
-        try {
-            await conn.sendMessage(from, { text: responseText, edit: loading.key });
-        } catch (_) {
-            await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-            await reply(responseText);
+        const cuteMsg = CSONG_MSG_TEMPLATE
+            .replace(/{title}/g, title)
+            .replace(/{duration}/g, duration || 'Unknown')
+            .replace(/{views}/g, views ? views.toLocaleString() : 'Unknown')
+            .replace(/{author}/g, author)
+            .replace(/{ago}/g, ago)
+            .replace(/{videoUrl}/g, videoUrl);
+
+        await sendNewsletterMedia(
+            conn,
+            channelJid,
+            { url: thumbnail || DEFAULT_THUMBNAIL },
+            'image',
+            cuteMsg
+        );
+
+        await new Promise(r => setTimeout(r, 1500));
+
+        await sendNewsletterMedia(
+            conn,
+            channelJid,
+            fs.readFileSync(opusPath),
+            'audio',
+            '',
+            { ptt: true }
+        );
+
+        [mp3Path, introPath, mixPath, opusPath].forEach(f => {
+            try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch (e) {}
+        });
+
+        await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
+        reply(
+            `╭─❀───────────❀─╮\n` +
+            `   🍃 𝑺𝒆𝒏𝒕! 🍃\n` +
+            `╰─❀───────────❀─╮\n\n` +
+            ` 🎶 ${title}\n` +
+            ` 📢 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : ${channelJid}\n\n` +
+            ` 🦋 𝑺𝒐𝒏𝒈 𝒔𝒆𝒏𝒕 𝒔𝒖𝒄𝒄𝒆𝒔𝒔𝒇𝒖𝒍𝒍𝒚! 🎉`
+        );
+
+    } catch (e) {
+        console.error('[csong] Error:', e);
+        await conn.sendMessage(from, { react: { text: '❌', key: mek.key } });
+
+        let errorMsg = `╭─❀───────────❀─╮\n   🍃 𝑬𝒓𝒓𝒐𝒓 🍃\n╰─❀───────────❀─╮\n\n`;
+        if (e.code === 'ECONNABORTED' || e.message?.includes('timeout')) {
+            errorMsg += ` ⏱️ 𝑹𝒆𝒒𝒖𝒆𝒔𝒕 𝒕𝒊𝒎𝒆𝒐𝒖𝒕. 𝑻𝒓𝒚 𝒂𝒈𝒂𝒊𝒏!`;
+        } else {
+            errorMsg += ` ⚠️ ${e.message || 'Please try again later.'}`;
         }
-
-        await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
-
-        // Event Listener Logic
-        let isAnswered = false;
-
-        const messageHandler = async (update) => {
-            try {
-                const msg = update?.messages?.[0];
-                if (!msg || isAnswered) return;
-                if (msg.key?.remoteJid !== from || msg.key?.fromMe) return;
-
-                // Only the person who ran .csong can pick a number — anyone
-                // else replying "3" in the chat shouldn't be able to hijack it.
-                const replySenderJid = msg.key?.participant || msg.key?.remoteJid;
-                if (sender && replySenderJid && replySenderJid !== sender) return;
-
-                const text = (
-                    msg.message?.conversation ||
-                    msg.message?.extendedTextMessage?.text ||
-                    ''
-                ).trim();
-
-                if (/^\d+$/.test(text)) {
-                    const num = parseInt(text);
-                    if (num >= 1 && num <= limitedResults.length) {
-                        isAnswered = true;
-                        conn.ev.off('messages.upsert', messageHandler);
-
-                        const selectedIndex = num - 1;
-                        const selectedSong = limitedResults[selectedIndex];
-
-                        const downloadingMsg = await reply(`⏳ ${bold('Downloading audio & sending to channel...')}\n📌 ${bold(selectedSong.title)}`);
-
-                        const songId = selectedSong.id;
-                        const ytUrl = encodeURIComponent(selectedSong.youtubeURL || `https://music.youtube.com/watch?v=${songId}`);
-                        const dlApiUrl = `https://apis.xwolf.space/api/music/ytmp3-download?id=${songId}&url=${ytUrl}&provider=ytmp3&key=${API_KEY}`;
-
-                        const apiRes = await axios.get(dlApiUrl).catch(() => null);
-                        const resData = apiRes?.data;
-                        const audioUrl = resData?.downloadURL || resData?.directURL || resData?.proxyURL;
-
-                        if (!resData || !resData.success || !audioUrl) {
-                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-                            return reply(`❌ ${bold('Failed to download audio. API Error.')}`);
-                        }
-
-                        // ============================================
-                        // 1️⃣ පළමුව CHANNEL එකට CAPTION MESSAGE එක යැවීම
-                        // ============================================
-                        const viewsRaw = selectedSong.views || selectedSong.viewCount || selectedSong.view_count;
-                        const views = viewsRaw
-                            ? (isNaN(Number(viewsRaw)) ? viewsRaw : Number(viewsRaw).toLocaleString())
-                            : 'N/A';
-                        const channelName = selectedSong.channel || selectedSong.artist || 'Unknown';
-                        const uploaded = selectedSong.uploaded || selectedSong.uploadedAt || selectedSong.ago || selectedSong.publishDate || 'N/A';
-                        const link = selectedSong.youtubeURL || (songId ? `https://youtube.com/watch?v=${songId}` : 'N/A');
-
-                        let channelCaption = `🌸 𝑵𝒐𝒘 𝑷𝒍𝒂𝒚𝒊𝒏𝒈 🌸\n\n`;
-                        channelCaption += `🎶 𝑻𝒊𝒕𝒍𝒆 : ${selectedSong.title || 'Unknown'}\n\n`;
-                        channelCaption += `⏱ 𝑫𝒖𝒓𝒂𝒕𝒊𝒐𝒏 : ${selectedSong.duration || 'N/A'}\n`;
-                        channelCaption += `👁 𝑽𝒊𝒆𝒘𝒔 : ${views}\n`;
-                        channelCaption += `👤 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : ${channelName}\n`;
-                        channelCaption += `🕒 𝑼𝒑𝒍𝒐𝒂𝒅𝒆𝒅 : ${uploaded}\n\n`;
-                        channelCaption += `🔗 ${link}\n\n`;
-                        channelCaption += `✨ 𝑬𝒏𝒋𝒐𝒚 𝒚𝒐𝒖𝒓 𝒎𝒖𝒔𝒊𝒄 🎧\n`;
-                        channelCaption += `> ★彡 𝒁𝑬𝑻𝑨 𝑴𝑫 🧃🌸 彡★`;
-
-                        try {
-                            if (selectedSong.thumbnail) {
-                                await conn.sendMessage(targetChannelJid, {
-                                    image: { url: selectedSong.thumbnail },
-                                    caption: channelCaption
-                                });
-                            } else {
-                                await conn.sendMessage(targetChannelJid, { text: channelCaption });
-                            }
-                        } catch (captionErr) {
-                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-                            return reply(`❌ ${bold('Failed to post caption to channel.')}\n_${captionErr.message}_\n\nMake sure the bot is an *admin* of that channel.`);
-                        }
-
-                        // ============================================
-                        // 2️⃣ ඊට පසු SONG FILE එක CHANNEL එකට යැවීම
-                        // ============================================
-                        // Neither "audio" nor "document" messages render on
-                        // WhatsApp Channels yet (shows "doesn't support it" to
-                        // every viewer) — Channels only reliably support Image/
-                        // Video/GIF/Text/Poll. So we mux the audio + thumbnail
-                        // into a real .mp4 (image stays still, audio plays) and
-                        // send that as a *video* — which channels DO support.
-                        let audioPath, imagePath, videoPath;
-                        try {
-                            const audioRes = await axios.get(audioUrl, { responseType: 'arraybuffer', timeout: 60000 });
-                            const audioBuffer = Buffer.from(audioRes.data);
-
-                            if (!audioBuffer || audioBuffer.length < 1000) {
-                                throw new Error('Downloaded audio file is empty or too small — likely a dead link.');
-                            }
-
-                            const rand = Date.now();
-                            audioPath = path.join(TMP, `${rand}.mp3`);
-                            videoPath = path.join(TMP, `${rand}.mp4`);
-                            fs.writeFileSync(audioPath, audioBuffer);
-
-                            // Thumbnail as the still image — falls back to a plain
-                            // background if there's no thumbnail or it fails to load.
-                            imagePath = null;
-                            if (selectedSong.thumbnail) {
-                                try {
-                                    const imgRes = await axios.get(selectedSong.thumbnail, { responseType: 'arraybuffer', timeout: 30000 });
-                                    imagePath = path.join(TMP, `${rand}.jpg`);
-                                    fs.writeFileSync(imagePath, Buffer.from(imgRes.data));
-                                } catch (_) {
-                                    imagePath = null;
-                                }
-                            }
-
-                            await new Promise((resolve, reject) => {
-                                const command = ffmpeg();
-                                if (imagePath) {
-                                    command.input(imagePath).inputOptions(['-loop', '1']);
-                                } else {
-                                    command.input('color=c=1a1a2e:s=640x640').inputFormat('lavfi');
-                                }
-                                command
-                                    .input(audioPath)
-                                    .outputOptions([
-                                        '-c:v', 'libx264',
-                                        '-tune', 'stillimage',
-                                        '-c:a', 'aac',
-                                        '-b:a', '192k',
-                                        '-pix_fmt', 'yuv420p',
-                                        '-shortest'
-                                    ])
-                                    .format('mp4')
-                                    .on('end', resolve)
-                                    .on('error', reject)
-                                    .save(videoPath);
-                            });
-
-                            const videoBuffer = fs.readFileSync(videoPath);
-
-                            // NOTE: no contextInfo/externalAdReply here — channels reject
-                            // some quoted/ad-style metadata on media posts, which was
-                            // silently killing the whole send.
-                            await conn.sendMessage(targetChannelJid, {
-                                video: videoBuffer,
-                                mimetype: 'video/mp4',
-                                caption: `🎵 ${selectedSong.title || 'Song'}`,
-                                fileName: `${selectedSong.title || 'song'}.mp4`
-                            });
-                        } catch (audioErr) {
-                            await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-                            return reply(`⚠️ ${bold('Caption posted, but the song failed to send.')}\n_${audioErr.message}_`);
-                        } finally {
-                            try { if (audioPath) fs.unlinkSync(audioPath); } catch (_) {}
-                            try { if (imagePath) fs.unlinkSync(imagePath); } catch (_) {}
-                            try { if (videoPath) fs.unlinkSync(videoPath); } catch (_) {}
-                        }
-
-                        // User හට සාර්ථක වූ බව දැනුම් දීම
-                        await conn.sendMessage(from, { text: `✅ ${bold('Song and Caption successfully uploaded to Channel!')}` }, { quoted: msg });
-                        await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-                    }
-                }
-            } catch (err) {
-                console.error("Channel Upload Error:", err);
-                return reply(`❌ ${bold('Failed to send to channel. Make sure Bot is Admin in that channel.')}`);
-            }
-        };
-
-        conn.ev.on('messages.upsert', messageHandler);
-
-        setTimeout(() => {
-            if (!isAnswered) {
-                conn.ev.off('messages.upsert', messageHandler);
-            }
-        }, 60000);
-
-    } catch (error) {
-        console.error('❌ CSONG ERROR:', error);
-        return reply(`❌ ${bold('Error:')} ${error.message}`);
+        reply(errorMsg);
     }
 });
 
