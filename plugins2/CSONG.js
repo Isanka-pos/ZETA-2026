@@ -3,6 +3,12 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
+const fs = require('fs');
+const path = require('path');
+const ffmpeg = require('fluent-ffmpeg');
+
+const TMP = path.join(__dirname, '../tmp');
+if (!fs.existsSync(TMP)) fs.mkdirSync(TMP, { recursive: true });
 
 // Bold Sans Serif Font (𝗔, 𝗕, 𝗖)
 const bold = (text) => {
@@ -206,13 +212,13 @@ ${bold('Powered by ZETA MD')}`);
                         // ============================================
                         // 2️⃣ ඊට පසු SONG FILE එක CHANNEL එකට යැවීම
                         // ============================================
-                        // WhatsApp Channels don't reliably render "audio"-type
-                        // messages on every client version yet — shows up as
-                        // "your version of WhatsApp doesn't support it" for
-                        // viewers even though the send itself succeeds. Sending
-                        // it as a "document" (an .mp3 file) instead is the
-                        // reliable way to actually deliver the song — channels
-                        // fully support document/file posts.
+                        // Neither "audio" nor "document" messages render on
+                        // WhatsApp Channels yet (shows "doesn't support it" to
+                        // every viewer) — Channels only reliably support Image/
+                        // Video/GIF/Text/Poll. So we mux the audio + thumbnail
+                        // into a real .mp4 (image stays still, audio plays) and
+                        // send that as a *video* — which channels DO support.
+                        let audioPath, imagePath, videoPath;
                         try {
                             const audioRes = await axios.get(audioUrl, { responseType: 'arraybuffer', timeout: 60000 });
                             const audioBuffer = Buffer.from(audioRes.data);
@@ -221,18 +227,65 @@ ${bold('Powered by ZETA MD')}`);
                                 throw new Error('Downloaded audio file is empty or too small — likely a dead link.');
                             }
 
+                            const rand = Date.now();
+                            audioPath = path.join(TMP, `${rand}.mp3`);
+                            videoPath = path.join(TMP, `${rand}.mp4`);
+                            fs.writeFileSync(audioPath, audioBuffer);
+
+                            // Thumbnail as the still image — falls back to a plain
+                            // background if there's no thumbnail or it fails to load.
+                            imagePath = null;
+                            if (selectedSong.thumbnail) {
+                                try {
+                                    const imgRes = await axios.get(selectedSong.thumbnail, { responseType: 'arraybuffer', timeout: 30000 });
+                                    imagePath = path.join(TMP, `${rand}.jpg`);
+                                    fs.writeFileSync(imagePath, Buffer.from(imgRes.data));
+                                } catch (_) {
+                                    imagePath = null;
+                                }
+                            }
+
+                            await new Promise((resolve, reject) => {
+                                const command = ffmpeg();
+                                if (imagePath) {
+                                    command.input(imagePath).inputOptions(['-loop', '1']);
+                                } else {
+                                    command.input('color=c=1a1a2e:s=640x640').inputFormat('lavfi');
+                                }
+                                command
+                                    .input(audioPath)
+                                    .outputOptions([
+                                        '-c:v', 'libx264',
+                                        '-tune', 'stillimage',
+                                        '-c:a', 'aac',
+                                        '-b:a', '192k',
+                                        '-pix_fmt', 'yuv420p',
+                                        '-shortest'
+                                    ])
+                                    .format('mp4')
+                                    .on('end', resolve)
+                                    .on('error', reject)
+                                    .save(videoPath);
+                            });
+
+                            const videoBuffer = fs.readFileSync(videoPath);
+
                             // NOTE: no contextInfo/externalAdReply here — channels reject
                             // some quoted/ad-style metadata on media posts, which was
                             // silently killing the whole send.
                             await conn.sendMessage(targetChannelJid, {
-                                document: audioBuffer,
-                                mimetype: 'audio/mpeg',
-                                fileName: `${selectedSong.title || 'song'}.mp3`,
-                                caption: `🎵 ${selectedSong.title || 'Song'}`
+                                video: videoBuffer,
+                                mimetype: 'video/mp4',
+                                caption: `🎵 ${selectedSong.title || 'Song'}`,
+                                fileName: `${selectedSong.title || 'song'}.mp4`
                             });
                         } catch (audioErr) {
                             await conn.sendMessage(from, { delete: downloadingMsg.key }).catch(() => {});
-                            return reply(`⚠️ ${bold('Caption posted, but the audio file failed to send.')}\n_${audioErr.message}_`);
+                            return reply(`⚠️ ${bold('Caption posted, but the song failed to send.')}\n_${audioErr.message}_`);
+                        } finally {
+                            try { if (audioPath) fs.unlinkSync(audioPath); } catch (_) {}
+                            try { if (imagePath) fs.unlinkSync(imagePath); } catch (_) {}
+                            try { if (videoPath) fs.unlinkSync(videoPath); } catch (_) {}
                         }
 
                         // User හට සාර්ථක වූ බව දැනුම් දීම
