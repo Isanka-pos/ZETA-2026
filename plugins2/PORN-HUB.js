@@ -7,9 +7,9 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_KEY = 'zan_w8lSd1pK_t79f2pa52p';
-const SEARCH_API = 'https://api.zanta-mini.store/api/hentai/search';
-const DOWNLOAD_API = 'https://api.zanta-mini.store/api/hentai/dl';
+const API_KEY = 'Sasa_Dev_Api_e101b64c0549417f720ec1a9fb4f2b938a0214aa';
+const SEARCH_API = 'https://sasa-dev-api.xyz/api/media/ph/search';
+const DOWNLOAD_API = 'https://sasa-dev-api.xyz/api/media/ph/download';
 const MAX_WA_BYTES = 60 * 1024 * 1024;
 const PENDING_TTL_MS = 5 * 60 * 1000;
 const MAX_ALL_DOWNLOADS = 8;
