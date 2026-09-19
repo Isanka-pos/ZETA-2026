@@ -134,7 +134,7 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
             caption
         };
         if (buttons.length) {
-            videoContent.footer = '© ZETA MD';
+            videoContent.footer = '© 𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰';
             videoContent.buttons = buttons;
             videoContent.headerType = 4;
         }
