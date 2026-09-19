@@ -15,7 +15,7 @@ const API_URL = 'https://vajira-official-apis.vercel.app/api/vajiraai';
 const BOT_LOGO_URL = 'https://files.catbox.moe/rtv1a4.jpg';
 
 cmd({
-    pattern: 'zetagirl',
+    pattern: 'zetagf',
     desc: 'Chat with Zeta Girl',
     category: 'fun',
     react: '🍫',
