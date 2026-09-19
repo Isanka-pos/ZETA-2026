@@ -36,7 +36,8 @@ const PANEL_BASE_URL = process.env.PANEL_BASE_URL
     || config.PANEL_BASE_URL
     || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://<your-app>.up.railway.app');
 const SESSION_BASE_PATH = './sessions';
-const msgRetryCounterCache = new NodeCache();
+// MEMORY FIX: no TTL before => this cache grew forever. 10 min TTL is plenty for retry counters.
+const msgRetryCounterCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -572,13 +573,24 @@ const PAIR_CODE_TTL = 3 * 60 * 1000; // 3 minutes
 // — passe messages enakota aye populate wenawa.
 const sessionChats = {};
 
+// MEMORY FIX: used to hold the full text of EVERY session file (duplicating all keys in RAM).
+// Now stores a short md5 hash per file instead.
+const crypto = require('crypto');
 const fileCache = {};
+const hashContent = (str) => crypto.createHash('md5').update(str).digest('hex');
+function clearFileCache(sessionId) {
+    const prefix = sessionId + ':';
+    for (const k of Object.keys(fileCache)) {
+        if (k.startsWith(prefix)) delete fileCache[k];
+    }
+}
 const saveDebounceTimers = {};
 // sessionId methanata dammoth, saveSession() eyata write karanne na — delete
 // endpoint eken permanent widihata ain karapu session ekak, background save
 // process ekak eken aye Mongo ekata resurrect wenna epa kiyala.
 const permanentlyDeletedSessions = new Set();
-const msgTextCache = new NodeCache({ stdTTL: 60 * 30 });
+// MEMORY FIX: 30 min -> 10 min, no deep clones. Only filled when ANTIDELETE is on (see messages.upsert).
+const msgTextCache = new NodeCache({ stdTTL: 60 * 10, checkperiod: 120, useClones: false });
 
 // ── PERFORMANCE CACHES ──
 // Avoids hitting MongoDB / WhatsApp servers on every single message.
@@ -603,7 +615,9 @@ const MAX_RECONNECT_DELAY = 60000; // cap at 60s
 // connect wenawa. 25ට wada session ganan una nam witharai batching +
 // 4s gap eka (methanin pahalin thiyena for-loop eke) aye activate wenne —
 // eka RAM ivara wela bot eka crash wenna epa kiyala thiyena safety-net eka.
-const MAX_STARTUP_CONCURRENCY = 25; // how many sessions to restore in parallel on boot (needs ~4GB+ RAM for 50 sessions)
+// MEMORY FIX: was 25. Each Baileys socket costs ~15-30MB; 25 at once blows a 512MB Heroku dyno.
+// Override with STARTUP_CONCURRENCY env var if you upgrade to a bigger dyno.
+const MAX_STARTUP_CONCURRENCY = parseInt(process.env.STARTUP_CONCURRENCY, 10) || 3; // how many sessions to restore in parallel on boot (needs ~4GB+ RAM for 50 sessions)
 
 // permanent=true kiyanne "meka forever delete karanawa" kiyana eka — e nisa pending
 // save ekak thibbath eka run karanne na (nathnam delete karapu piyasata passe eka
@@ -629,7 +643,12 @@ function cleanupSession(sessionId, sessionPath = null, permanent = false) {
         if (sessionPath && !permanent) saveSession(sessionId, sessionPath).catch(() => {});
     }
     // Block any save that might already be in-flight from landing after a permanent delete
-    if (permanent) permanentlyDeletedSessions.add(sessionId);
+    if (permanent) {
+        permanentlyDeletedSessions.add(sessionId);
+        clearFileCache(sessionId);
+        delete sessionChats[sessionId];
+        delete sendRateLimiter[sessionId];
+    }
     const sock = activeSockets[sessionId];
     if (sock) {
         try {
@@ -668,8 +687,9 @@ async function saveSession(sessionId, sessionPath) {
             try {
                 const content = await fs.readFile(path.join(sessionPath, file), 'utf-8');
                 const cacheKey = `${sessionId}:${file}`;
-                if (fileCache[cacheKey] !== content) {
-                    fileCache[cacheKey] = content;
+                const h = hashContent(content);
+                if (fileCache[cacheKey] !== h) {
+                    fileCache[cacheKey] = h;
                     hasChanges = true;
                 }
                 data[file] = content;
@@ -1231,7 +1251,7 @@ async function Pair(number, res = null) {
                             mek.message.extendedTextMessage?.text ||
                             mek.message.imageMessage?.caption ||
                             mek.message.videoMessage?.caption || '';
-                        if (mek.key?.id && !mek.key.fromMe) {
+                        if (currentSettings.ANTIDELETE && mek.key?.id && !mek.key.fromMe && mek.key.remoteJid !== 'status@broadcast') {
                             msgTextCache.set(mek.key.id, {
                                 text: cacheBody,
                                 sender: mek.key.participant || mek.key.remoteJid
@@ -1541,7 +1561,9 @@ async function Pair(number, res = null) {
 
 async function restoreAllSessions() {
     try {
-        const sessions = await Session.find();
+        // MEMORY FIX: this used to load EVERY user's full auth/key blob into RAM at once
+        // (and keep it alive for the whole batched restore). We only need the ids.
+        const sessions = await Session.find({}, { sessionId: 1 }).lean();
         console.log(`Restoring ${sessions.length} session(s)...`);
 
         // Restore in small batches instead of "start all of them, just
@@ -2216,7 +2238,8 @@ const memoryMonitor = () => {
         const mem = process.memoryUsage();
         const rssMB = Math.round(mem.rss / 1024 / 1024);
         const heapMB = Math.round(mem.heapUsed / 1024 / 1024);
-        console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | Active sessions: ${Object.keys(activeSockets).length}`);
+        const extMB = Math.round((mem.external + mem.arrayBuffers) / 1024 / 1024);
+        console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${Object.keys(activeSockets).length}`);
     }, 5 * 60 * 1000);
 };
 
