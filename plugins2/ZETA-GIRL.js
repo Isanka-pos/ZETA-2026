@@ -1,14 +1,14 @@
 // plugins2/ZETAGIRL.js
 // .zetagirl <message> — chat with the "Zeta Girl" persona.
-// Ported to ZETA MD's cmd() structure. Uses the same vajira AI API already
-// proven working in plugins/DCT-AI.js (the source plugin's `niyox` package
-// isn't installed here, and this avoids adding an unverified dependency).
+// Ported to ZETA MD's cmd() structure. Uses the hashu-apis AI chat endpoint
+// (already proven working elsewhere in this user's other projects) instead
+// of the source plugin's `niyox` package, which isn't installed here.
 
 const { cmd } = require('../command');
 const axios = require('axios');
 
-const API_KEY = 'vajira-VajiraOfficial2003';
-const API_URL = 'https://vajira-official-apis.vercel.app/api/vajiraai';
+const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
+const API_URL = 'https://hashu-apis-production.up.railway.app/api/ai/chat';
 
 // Same bot logo used in plugins/MENU.js — sent with every reply so it
 // carries the bot's own identity/photo.
@@ -32,13 +32,13 @@ async (conn, mek, m, { from, q, reply }) => {
         let aiResponse = null;
         try {
             const res = await axios.get(API_URL, {
-                params: { apikey: API_KEY, q: prompt },
+                params: { apiKey: API_KEY, text: prompt, name: 'Zeta mini' },
                 headers: { 'User-Agent': 'Mozilla/5.0' },
                 timeout: 30000
             });
             const data = res.data;
             console.log('[zetagirl] API raw response:', JSON.stringify(data).slice(0, 500));
-            if (data?.status) aiResponse = data.answer;
+            if (data?.success) aiResponse = data.results?.reply;
         } catch (e) {
             console.log('[zetagirl] API error:', e.message);
         }
@@ -66,4 +66,3 @@ async (conn, mek, m, { from, q, reply }) => {
         await conn.sendMessage(from, { text: '❌ I need cooldown time' }, { quoted: mek });
     }
 });
-
