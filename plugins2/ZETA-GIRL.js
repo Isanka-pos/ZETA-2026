@@ -13,7 +13,7 @@ const API_URL = 'https://hashu-apis-production.up.railway.app/api/ai/chat';
 
 // Same bot logo used in plugins/MENU.js — sent with every reply so it
 // carries the bot's own identity/photo.
-const BOT_LOGO_URL = 'https://files.catbox.moe/rtv1a4.jpg';
+const BOT_LOGO_URL = '';
 
 // Message IDs of Zeta Girl's own sent replies — a plain-text reply quoting
 // one of these continues the conversation without needing ".zetagirl"
@@ -117,7 +117,7 @@ async (conn, mek, m, { from, q, reply }) => {
 
         const aiResponse = await askZetagirl(q);
         if (!aiResponse) {
-            return reply('❌ Sorry honey, known error 🥺');
+            return reply('❌ *මේක Maintain තත්වයේ තියෙන්නේ තව පැය 3 විතර Try කරන්න* 🥺');
         }
 
         await sendZetagirlReply(conn, from, aiResponse, mek);
