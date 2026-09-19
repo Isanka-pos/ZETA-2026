@@ -170,6 +170,14 @@
     </div>
 
     <div class="card p-5 mb-4">
+      <p class="text-sm font-bold mb-1 flex items-center gap-2"><span class="icon-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></span> Channel Song Caption</p>
+      <p class="text-[10px] text-white/40 mb-3">Caption used when <span class="mono">.csong</span> posts a song to your channel. Leave empty to use the default. Tokens: <span class="mono">{title} {duration} {views} {author} {ago} {videoUrl}</span></p>
+      <textarea id="csongMsgArea" rows="10" class="mono" placeholder="Leave empty for the default caption…"></textarea>
+      <button onclick="saveCsongMsg()" class="btn btn-cyan w-full mt-3">Save Caption</button>
+      <p id="csongMsgSaveMsg" class="text-[11px] mt-3 text-center"></p>
+    </div>
+
+    <div class="card p-5 mb-4">
       <p class="text-sm font-bold mb-1 flex items-center gap-2"><span class="icon-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.93 19.07a10 10 0 0 1 0-14.14M7.76 16.24a6 6 0 0 1 0-8.48m4.24 10.6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm4.24-1.88a6 6 0 0 0 0-8.48m2.83 11.31a10 10 0 0 0 0-14.14"></path></svg></span> My Channel Trial</p>
       <p class="text-[10px] text-white/40 mb-4">Channels your bot owner added on your behalf for auto-follow/react.</p>
       <div id="channelTrialList" class="space-y-2"></div>
@@ -284,6 +292,7 @@ async function showPanel() {
   renderForm();
   renderTriggers();
   renderAutoReplyQuickToggles();
+  document.getElementById('csongMsgArea').value = currentConfig.CSONG_MSG || '';
   loadChannelTrial();
   if (!window._channelTrialTimer) window._channelTrialTimer = setInterval(loadChannelTrial, 30000);
 }
@@ -477,6 +486,15 @@ async function saveSettings() {
   document.getElementById('saveMsg').innerText = 'Saving…';
   const res = await api('/api/user/config', { method:'POST', body: JSON.stringify({ config: newConfig }) });
   document.getElementById('saveMsg').innerText = res.success ? '✅ Saved' : ('❌ ' + (res.error || 'Failed'));
+}
+
+async function saveCsongMsg() {
+  const msg = document.getElementById('csongMsgSaveMsg');
+  const val = document.getElementById('csongMsgArea').value;
+  msg.innerText = 'Saving…';
+  const res = await api('/api/user/config', { method:'POST', body: JSON.stringify({ config: { CSONG_MSG: val } }) });
+  if (res.success) currentConfig.CSONG_MSG = val;
+  msg.innerText = res.success ? '✅ Saved' : ('❌ ' + (res.error || 'Failed'));
 }
 
 if (token && myNumber) showPanel().catch(() => logout());
