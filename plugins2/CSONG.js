@@ -10,9 +10,20 @@ const config = require('../config');
 
 const DEFAULT_THUMBNAIL = 'https://files.catbox.moe/rtv1a4.jpg';
 
+// xwolf gives YouTube channel-art thumbnails at a tiny "=w120-h120-l90-rj"
+// size — same image, just upscale the requested resolution in the URL
+// itself (works because these are Google's own resizing URLs).
+function upscaleThumbnail(url) {
+    if (!url) return url;
+    if (/=w\d+-h\d+(-l\d+)?(-rj)?$/.test(url)) {
+        return url.replace(/=w\d+-h\d+(-l\d+)?(-rj)?$/, '=w640-h640-l90-rj');
+    }
+    return url;
+}
+
 // Customize these two directly here — the original read them per-owner from
 // its own env system (readEnvSync), which this bot doesn't have.
-const CSONG_INTRO_TEXT = '𝑷𝒐𝒘𝒆𝒓𝒆𝒅 𝑩𝒚 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊';
+const CSONG_INTRO_TEXT = 'Powered by ZETA MD WhatsApp Bot';
 const CSONG_MSG_TEMPLATE =
 `╭─❀───────────❀─╮
    🍃 𝑵𝒐𝒘 𝑷𝒍𝒂𝒚𝒊𝒏𝒈 🍃
@@ -20,9 +31,9 @@ const CSONG_MSG_TEMPLATE =
 
  🌸 𝑻𝒊𝒕𝒍𝒆    : {title}
  🫧 𝑫𝒖𝒓𝒂𝒕𝒊𝒐𝒏 : {duration}
- 🧊 𝑽𝒊𝒆𝒘𝒔    : {views}
- 🦋 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : {author}
- 🛰️ 𝑼𝒑𝒍𝒐𝒂𝒅𝒆𝒅 : {ago}
+ 🧊 𝑽𝒊𝒆𝒘𝒔    : 𝑵𝒐𝒏 !
+ 🦋 𝑪𝒉𝒂𝒏𝒏𝒆𝒍 : 𝑰𝒔𝒂𝒏𝒌𝒂
+ 🛰️ 𝑷𝒐𝒘𝒆𝒓𝒆𝒅 𝑩𝒚 : 𝒁𝒆𝒕𝒂 𝑴𝒊𝒋𝒊
 
  🔗 {videoUrl}
 
@@ -182,8 +193,8 @@ async (conn, mek, m, { from, reply, args }) => {
         const track     = tracks[0];
         const videoUrl  = track.youtubeURL;
         const title     = track.title;
-        const duration  = track.duration;
-        const thumbnail = track.thumbnail;
+        const duration  = track.duration; // e.g. "3:35" — comes straight from xwolf
+        const thumbnail = upscaleThumbnail(track.thumbnail);
         const author    = track.artist || 'Unknown';
         // xwolf's search result doesn't include view count / upload age —
         // only yt-search did. Not available from this API, so N/A.
