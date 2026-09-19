@@ -52,8 +52,15 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
         const quality = QUALITIES.includes((args[1] || '').toLowerCase())
             ? args[1].toLowerCase()
             : DEFAULT_QUALITY;
+        // Qualities already tried for this video, passed along inside the
+        // button's own command text (args[2], comma-separated) — lets us
+        // shrink the button row each tap without needing any stored state.
+        const alreadyTried = (args[2] || '').split(',').map(s => s.trim()).filter(Boolean);
 
-        await reply(`🔎 ${bold('Fetching')} (${quality})... 🎬`);
+        // One status message, edited in place for every step instead of
+        // sending a new message each time.
+        const statusMsg = await conn.sendMessage(from, { text: `🔎 ${bold('Fetching')} (${quality})... 🎬` }, { quoted: mek });
+        const editStatus = (text) => conn.sendMessage(from, { text, edit: statusMsg.key });
 
         let apiData = null;
         let apiDebug = null;
@@ -70,14 +77,14 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
                 ? `HTTP ${e.response.status}: ${JSON.stringify(e.response.data).slice(0, 300)}`
                 : e.message;
             console.log('[yt] API error:', apiDebug);
-            return reply(`❌ ${bold('Download failed')}\n\n_debug: ${apiDebug}_`);
+            return editStatus(`❌ ${bold('Download failed')}\n\n_debug: ${apiDebug}_`);
         }
 
         // Confirmed response shape:
         // { status, creator, type, data: { status, video_id, title,
         //   thumbnail, quality, format, direct_url, download_url, engine } }
         if (apiData?.status !== true || apiData?.data?.status !== true) {
-            return reply(`❌ ${bold('API returned a failure status')}\n\n_debug: ${apiDebug}_`);
+            return editStatus(`❌ ${bold('API returned a failure status')}\n\n_debug: ${apiDebug}_`);
         }
 
         const result = apiData.data;
@@ -86,10 +93,10 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
         const deliveredQuality = result.quality || quality;
 
         if (!downloadUrl) {
-            return reply(`❌ ${bold('No download link in response')}\n\n_debug: ${apiDebug}_`);
+            return editStatus(`❌ ${bold('No download link in response')}\n\n_debug: ${apiDebug}_`);
         }
 
-        await reply(`📥 ${bold('Downloading')}... 🎬`);
+        await editStatus(`📥 ${bold('Downloading')}... 🎬`);
 
         const videoRes = await axios.get(downloadUrl, {
             responseType: 'arraybuffer',
@@ -100,7 +107,7 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
         const videoBuffer = Buffer.from(videoRes.data);
 
         if (!videoBuffer || videoBuffer.length < 1000) {
-            return reply(`❌ ${bold('Downloaded file is empty or too small')}`);
+            return editStatus(`❌ ${bold('Downloaded file is empty or too small')}`);
         }
 
         const caption =
@@ -109,29 +116,37 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
             `📶 ${bold('Quality')} : ${deliveredQuality}\n\n` +
             `🔗 ${videoUrl}`;
 
-        const buttons = QUALITIES.map(q => ({
-            buttonId: `${prefix}yt ${videoUrl} ${q}`,
-            buttonText: { displayText: `${q === deliveredQuality ? '✅ ' : ''}${q}` },
+        // Every quality tried so far (previous rounds + this one) is excluded
+        // from the next button row — so after all 3 have been tapped once,
+        // no buttons remain.
+        const triedSoFar = [...new Set([...alreadyTried, deliveredQuality])];
+        const remainingQualities = QUALITIES.filter(q => !triedSoFar.includes(q));
+
+        const buttons = remainingQualities.map(q => ({
+            buttonId: `${prefix}yt ${videoUrl} ${q} ${triedSoFar.join(',')}`,
+            buttonText: { displayText: q },
             type: 1
         }));
 
+        const videoContent = {
+            video: videoBuffer,
+            mimetype: 'video/mp4',
+            caption
+        };
+        if (buttons.length) {
+            videoContent.footer = '© ZETA MD';
+            videoContent.buttons = buttons;
+            videoContent.headerType = 4;
+        }
+
         try {
-            await conn.sendMessage(from, {
-                video: videoBuffer,
-                mimetype: 'video/mp4',
-                caption,
-                footer: '© ZETA MD',
-                buttons,
-                headerType: 4
-            }, { quoted: mek });
+            await conn.sendMessage(from, videoContent, { quoted: mek });
         } catch (sendErr) {
             console.log('[yt] video+buttons send failed, falling back to plain video =>', sendErr.message);
-            await conn.sendMessage(from, {
-                video: videoBuffer,
-                mimetype: 'video/mp4',
-                caption
-            }, { quoted: mek });
+            await conn.sendMessage(from, { video: videoBuffer, mimetype: 'video/mp4', caption }, { quoted: mek });
         }
+
+        await editStatus(`✅ ${bold('Sent')}!`);
 
     } catch (e) {
         console.error('[yt] Error:', e);
