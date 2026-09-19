@@ -113,8 +113,8 @@ async function sendNewsletterMedia(sock, jid, media, type, caption = '', options
 }
 
 cmd({
-    pattern: 'csongtts',
-    aliases: ['cst'],
+    pattern: 'csong',
+    alias: ['cs'],
     desc: 'Search, download and post a song to a WhatsApp channel (with TTS intro)',
     category: 'tools',
     filename: __filename
@@ -123,7 +123,6 @@ async (conn, mek, m, { from, reply, args }) => {
 
     try {
         const axios  = require('axios');
-        const yts    = require('yt-search');
         const fs     = require('fs');
         const path   = require('path');
         const ffmpeg = require('fluent-ffmpeg');
@@ -142,8 +141,11 @@ async (conn, mek, m, { from, reply, args }) => {
             } catch (_) {}
         })();
 
-        const YT_API = 'https://mr-thinuzz-api-build.zone.id/api/ytmp3/download';
-        const YT_API_KEY = 'key_094bb23f6672ed25';
+        // xwolf ytmp3 API — same provider already used elsewhere in this
+        // project (channel_song.js) for search + a working direct MP3 link.
+        const XWOLF_SEARCH_API   = 'https://apis.xwolf.space/api/music/ytmp3-search';
+        const XWOLF_DOWNLOAD_API = 'https://apis.xwolf.space/api/music/ytmp3-download';
+        const XWOLF_KEY = 'wxa_f_1aee13e60b';
 
         if (!args || args.length < 2) {
             return reply(
@@ -168,34 +170,48 @@ async (conn, mek, m, { from, reply, args }) => {
 
         await reply(`🔍 𝑺𝒆𝒂𝒓𝒄𝒉𝒊𝒏𝒈 𝒇𝒐𝒓 *${songQuery}*... 🍃`);
 
-        const searchResult = await yts(songQuery);
-        if (!searchResult.videos.length) {
+        const searchResp = await axios.get(XWOLF_SEARCH_API, {
+            params: { q: songQuery, provider: 'ytmp3', key: XWOLF_KEY },
+            timeout: 30000
+        });
+        const tracks = searchResp.data?.tracks;
+        if (!tracks || !tracks.length) {
             return reply(`🌙 𝑵𝒐 𝒓𝒆𝒔𝒖𝒍𝒕𝒔 𝒇𝒐𝒖𝒏𝒅!`);
         }
 
-        const video     = searchResult.videos[0];
-        const videoUrl  = video.url;
-        const title     = video.title;
-        const duration  = video.timestamp;
-        const thumbnail = video.thumbnail;
-        const views     = video.views;
-        const author    = video.author?.name || 'Unknown';
-        const ago       = video.ago || '';
+        const track     = tracks[0];
+        const videoUrl  = track.youtubeURL;
+        const title     = track.title;
+        const duration  = track.duration;
+        const thumbnail = track.thumbnail;
+        const author    = track.artist || 'Unknown';
+        // xwolf's search result doesn't include view count / upload age —
+        // only yt-search did. Not available from this API, so N/A.
+        const views     = 'N/A';
+        const ago       = 'N/A';
 
         let downloadUrl = null;
+        let apiDebug = null;
         try {
-            const apiResp = await axios.get(YT_API, {
-                params: { url: videoUrl, apiKey: YT_API_KEY },
+            const dlResp = await axios.get(XWOLF_DOWNLOAD_API, {
+                params: { id: track.id, url: videoUrl, provider: 'ytmp3', key: XWOLF_KEY },
                 timeout: 30000
             });
-            const data = apiResp.data;
-            if (data?.status && data?.data?.links?.audio) downloadUrl = data.data.links.audio;
+            const data = dlResp.data;
+            apiDebug = JSON.stringify(data).slice(0, 500);
+            console.log('[csong] API raw response:', apiDebug);
+            if (data?.success && (data.directURL || data.downloadURL)) {
+                downloadUrl = data.directURL || data.downloadURL;
+            }
         } catch (e) {
-            console.log('[csong] API error:', e.message);
+            apiDebug = e.response
+                ? `HTTP ${e.response.status}: ${JSON.stringify(e.response.data).slice(0, 300)}`
+                : e.message;
+            console.log('[csong] API error:', apiDebug);
         }
 
         if (!downloadUrl) {
-            return reply(`🌙 𝑫𝒐𝒘𝒏𝒍𝒐𝒂𝒅 𝒍𝒊𝒏𝒌 𝒏𝒐𝒕 𝒇𝒐𝒖𝒏𝒅!`);
+            return reply(`🌙 𝑫𝒐𝒘𝒏𝒍𝒐𝒂𝒅 𝒍𝒊𝒏𝒌 𝒏𝒐𝒕 𝒇𝒐𝒖𝒏𝒅!\n\n_debug: ${apiDebug || 'no response'}_`);
         }
 
         await reply(`🌸 𝑭𝒐𝒖𝒏𝒅! 𝑪𝒐𝒏𝒗𝒆𝒓𝒕𝒊𝒏𝒈 & 𝒔𝒆𝒏𝒅𝒊𝒏𝒈 𝒕𝒐 𝒄𝒉𝒂𝒏𝒏𝒆𝒍... 🎵`);
