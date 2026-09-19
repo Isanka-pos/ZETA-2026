@@ -8,9 +8,9 @@ const config = require('../config');
 // ============================================
 // ===== CONFIG =====
 // ============================================
-const SNAPTIK_BASE = 'https://snaptik.app';
-const SNAPTIK_ACTION = 'https://snaptik.app/action.php';
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const MIN_VIDEO_BYTES = 100 * 1024;       // 100 KB minimum
+const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // 60 MB max
 
 // ============================================
 // ===== URL VALIDATOR =====
@@ -20,161 +20,182 @@ function isTikTokUrl(url) {
 }
 
 // ============================================
-// ===== STEP 1: Get cookies + token =====
+// ===== MP4 MAGIC BYTES CHECK =====
+// Real MP4 එකේ offset 4 එකේ "ftyp" තියෙනවා
 // ============================================
-async function getSession() {
-    const res = await axios.get(`${SNAPTIK_BASE}/en3`, {
+function isMP4(buffer) {
+    if (!buffer || buffer.length < 12) return false;
+    const ftyp = buffer.slice(4, 8).toString('ascii');
+    return ftyp === 'ftyp' || ftyp === 'mp42' || ftyp === 'isom' || ftyp === 'mp41';
+}
+
+// ============================================
+// ===== METHOD 1: tikwm.com API =====
+// ============================================
+async function fetchViaTikwm(url) {
+    const res = await axios.get('https://www.tikwm.com/api/', {
+        params: { url, hd: 1 },
         headers: {
             'User-Agent': USER_AGENT,
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
+            'Accept': 'application/json',
         },
         timeout: 30000,
         validateStatus: () => true,
     });
 
-    // Extract cookies
-    const setCookie = res.headers['set-cookie'] || [];
-    const cookie = setCookie.map(c => c.split(';')[0]).join('; ');
+    if (res.status !== 200 || !res.data) throw new Error(`tikwm HTTP ${res.status}`);
+    if (res.data.code !== 0) throw new Error(res.data.msg || 'tikwm failed');
 
-    // Extract token from HTML if exists
-    let token = null;
-    const html = res.data || '';
+    const d = res.data.data;
+    if (!d) throw new Error('tikwm: no data');
+
+    // Prefer HD → no-WM SD → WM play
+    const videoUrl = d.hdplay || d.play || d.wmplay;
+    if (!videoUrl) throw new Error('tikwm: no video URL');
+
+    // tikwm returns relative URLs sometimes
+    const fullUrl = videoUrl.startsWith('http') ? videoUrl : `https://www.tikwm.com${videoUrl}`;
+
+    return {
+        videoUrl: fullUrl,
+        title: d.title || '',
+        author: d.author?.unique_id || d.author?.nickname || '',
+        duration: d.duration || 0,
+        source: 'tikwm',
+    };
+}
+
+// ============================================
+// ===== METHOD 2: SnapTik (fallback) =====
+// ============================================
+async function fetchViaSnapTik(url) {
+    // Step 1: Get session
+    const home = await axios.get('https://snaptik.app/en3', {
+        headers: { 'User-Agent': USER_AGENT },
+        timeout: 20000,
+        validateStatus: () => true,
+    });
+
+    const setCookie = home.headers['set-cookie'] || [];
+    const cookie = setCookie.map(c => c.split(';')[0]).join('; ');
+    const html = home.data || '';
     const tokenMatch =
         html.match(/name=["']token["']\s+value=["']([^"']+)["']/i) ||
         html.match(/token\s*[:=]\s*["']([a-zA-Z0-9_\-]+)["']/i);
-    if (tokenMatch) token = tokenMatch[1];
+    const token = tokenMatch ? tokenMatch[1] : null;
 
-    return { cookie, token };
-}
-
-// ============================================
-// ===== STEP 2: Submit URL to snaptik =====
-// ============================================
-async function fetchSnapTik(tiktokUrl) {
-    const { cookie, token } = await getSession();
-
+    // Step 2: POST to action.php
     const formData = new URLSearchParams();
-    formData.append('url', tiktokUrl);
+    formData.append('url', url);
     if (token) formData.append('token', token);
 
-    const res = await axios.post(SNAPTIK_ACTION, formData.toString(), {
+    const res = await axios.post('https://snaptik.app/action.php', formData.toString(), {
         headers: {
             'User-Agent': USER_AGENT,
             'Content-Type': 'application/x-www-form-urlencoded',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-            'Origin': SNAPTIK_BASE,
-            'Referer': `${SNAPTIK_BASE}/en3`,
+            'Origin': 'https://snaptik.app',
+            'Referer': 'https://snaptik.app/en3',
             ...(cookie ? { 'Cookie': cookie } : {}),
         },
-        timeout: 45000,
+        timeout: 40000,
         validateStatus: () => true,
     });
 
-    if (res.status !== 200 || !res.data) {
-        throw new Error(`SnapTik HTTP ${res.status}`);
+    if (res.status !== 200 || !res.data) throw new Error(`snaptik HTTP ${res.status}`);
+
+    const $ = cheerio.load(res.data);
+
+    // Try multiple selectors
+    let videoUrl = null;
+    const selectors = [
+        'a.download-button[href*="http"]',
+        'a[href*="tikcdn"]',
+        'a[href*="tiktokcdn"]',
+        'a.btn-download',
+        'a.download-link',
+    ];
+
+    for (const sel of selectors) {
+        const el = $(sel).first();
+        if (el.length) {
+            let href = el.attr('href');
+            if (href && !href.startsWith('http')) {
+                href = href.startsWith('//') ? 'https:' + href : 'https://snaptik.app' + href;
+            }
+            if (href && href.startsWith('http')) {
+                videoUrl = href;
+                break;
+            }
+        }
     }
 
-    return res.data;
-}
+    if (!videoUrl) {
+        // Regex fallback
+        const m = String(res.data).match(/href=["'](https?:\/\/[^"']*?(?:tikcdn|tiktokcdn)[^"']+)["']/i);
+        if (m) videoUrl = m[1];
+    }
 
-// ============================================
-// ===== STEP 3: Parse download links =====
-// ============================================
-function parseDownloadLinks(html) {
-    const $ = cheerio.load(html);
-    const results = {
-        title: '',
+    if (!videoUrl) throw new Error('snaptik: no download link');
+
+    const title = $('.video-title, .title, h3').first().text().trim().slice(0, 100);
+
+    return {
+        videoUrl,
+        title,
         author: '',
-        thumbnail: '',
-        noWatermark: null,
-        watermark: null,
-        audio: null,
-        images: [],
+        duration: 0,
+        source: 'snaptik',
     };
-
-    // Title
-    const titleEl = $('.video-title, .title, h3').first();
-    if (titleEl.length) results.title = titleEl.text().trim().slice(0, 100);
-
-    // Thumbnail
-    const thumbEl = $('.video-thumb img, .thumbnail img, img.video-thumb').first();
-    if (thumbEl.length) results.thumbnail = thumbEl.attr('src') || '';
-
-    // Download buttons — main strategy
-    $('a.download-button, a.button, a.btn, a[href*="download"]').each((_, el) => {
-        const $el = $(el);
-        const href = $el.attr('href') || '';
-        const text = ($el.text() || '').toLowerCase().trim();
-
-        if (!href || href.startsWith('#') || href.startsWith('/') && !href.includes('http')) return;
-
-        // Resolve relative URLs
-        let fullUrl = href;
-        if (href.startsWith('/')) fullUrl = SNAPTIK_BASE + href;
-        if (href.startsWith('//')) fullUrl = 'https:' + href;
-
-        // Categorize
-        if (/no\s*watermark|hd|without/i.test(text)) {
-            if (!results.noWatermark) results.noWatermark = fullUrl;
-        } else if (/watermark/i.test(text) && !/no/i.test(text)) {
-            if (!results.watermark) results.watermark = fullUrl;
-        } else if (/mp3|audio|music/i.test(text)) {
-            if (!results.audio) results.audio = fullUrl;
-        } else if (/photo|image|slide/i.test(text)) {
-            // Slideshow images
-        } else {
-            // Default fallback — treat as no watermark
-            if (!results.noWatermark) results.noWatermark = fullUrl;
-        }
-    });
-
-    // If no download buttons found, try direct link extraction
-    if (!results.noWatermark) {
-        const directMatch = html.match(/href=["'](https?:\/\/[^"']*?(?:tikcdn|tiktokcdn|snaptik)[^"']+)["']/i);
-        if (directMatch) results.noWatermark = directMatch[1];
-    }
-
-    // Fallback — try button onclick
-    if (!results.noWatermark) {
-        const btnEl = $('button[data-url], a[data-url]').first();
-        if (btnEl.length) {
-            const dataUrl = btnEl.attr('data-url');
-            if (dataUrl && dataUrl.startsWith('http')) results.noWatermark = dataUrl;
-        }
-    }
-
-    // Extract slideshow images
-    $('.slide-image img, .photo-download img, img[data-slide]').each((_, el) => {
-        const src = $(el).attr('src');
-        if (src && src.startsWith('http')) results.images.push(src);
-    });
-
-    return results;
 }
 
 // ============================================
-// ===== STEP 4: Download video buffer =====
+// ===== DOWNLOAD + VALIDATE VIDEO =====
 // ============================================
-async function downloadVideo(url) {
+async function downloadVideo(url, referer = 'https://www.tiktok.com/') {
     const res = await axios.get(url, {
         responseType: 'arraybuffer',
         timeout: 120000,
-        maxContentLength: 100 * 1024 * 1024, // 100MB
-        maxBodyLength: 100 * 1024 * 1024,
+        maxContentLength: MAX_VIDEO_BYTES + 5 * 1024 * 1024,
+        maxBodyLength: MAX_VIDEO_BYTES + 5 * 1024 * 1024,
         headers: {
             'User-Agent': USER_AGENT,
-            'Referer': `${SNAPTIK_BASE}/`,
-            'Accept': 'video/*,application/octet-stream,*/*',
+            'Referer': referer,
+            'Accept': 'video/mp4,video/*,*/*;q=0.8',
         },
         validateStatus: () => true,
     });
 
-    if (res.status !== 200) throw new Error(`Video HTTP ${res.status}`);
-    const buf = Buffer.from(res.data);
-    if (buf.length < 10000) throw new Error('Video file too small');
-    return buf;
+    if (res.status !== 200) throw new Error(`Download HTTP ${res.status}`);
+
+    const contentType = String(res.headers['content-type'] || '').toLowerCase();
+    const buffer = Buffer.from(res.data);
+
+    console.log('[TTT] Download:');
+    console.log('   status:', res.status);
+    console.log('   content-type:', contentType);
+    console.log('   size:', buffer.length, 'bytes');
+    console.log('   first 8 bytes:', buffer.slice(0, 8).toString('hex'));
+    console.log('   ftyp check:', isMP4(buffer));
+
+    // ✅ Validation 1: Must be video content-type
+    const looksLikeVideo =
+        contentType.includes('video') ||
+        contentType.includes('octet-stream') ||
+        contentType.includes('mp4');
+
+    // ✅ Validation 2: Must be valid MP4
+    const validMP4 = isMP4(buffer);
+
+    // ✅ Validation 3: Size check
+    if (buffer.length < MIN_VIDEO_BYTES) {
+        throw new Error(`File එක ලොකු නෑ (${(buffer.length / 1024).toFixed(1)} KB). Video එක නොවෙන්න පුළුවන්.`);
+    }
+
+    if (!validMP4 && !looksLikeVideo) {
+        throw new Error(`File එක video එකක් නොවෙයි (content-type: ${contentType || 'unknown'})`);
+    }
+
+    return buffer;
 }
 
 // ============================================
@@ -183,7 +204,7 @@ async function downloadVideo(url) {
 cmd({
     pattern: 'ttt',
     alias: ['', ''],
-    desc: 'Download TikTok video without watermark (SnapTik)',
+    desc: 'Download TikTok video without watermark',
     category: 'download',
     react: '🎵',
     filename: __filename
@@ -197,105 +218,102 @@ async (conn, mek, m, { from, reply, q }) => {
         return reply(
             `🎵 *ᴛɪᴋᴛᴏᴋ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ*\n` +
             `━━━━━━━━━━━━━━━\n\n` +
-            `*ᴜꜱᴀɢᴇ:*\n` +
-            `${prefix}ttt <tiktok url>\n\n` +
-            `*ᴇxᴀᴍᴘʟᴇ:*\n` +
-            `${prefix}ttt https://vm.tiktok.com/ZMxxxxxx/\n\n` +
-            `*ꜱᴜᴘᴘᴏʀᴛᴇᴅ:*\n` +
-            `• tiktok.com\n` +
-            `• vm.tiktok.com\n` +
-            `• vt.tiktok.com\n` +
-            `• douyin.com\n\n` +
+            `*ᴜꜱᴀɢᴇ:*\n${prefix}ttt <tiktok url>\n\n` +
+            `*ᴇxᴀᴍᴘʟᴇ:*\n${prefix}ttt https://vm.tiktok.com/ZMxxxxxx/\n\n` +
             `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
         );
     }
 
-    // ===== Validate =====
     if (!isTikTokUrl(url)) {
-        return reply(`❌ *ɪɴᴠᴀʟɪᴅ ᴛɪᴋᴛᴏᴋ ᴜʀʟ*\n\nExample:\nhttps://vm.tiktok.com/ZMxxxxxx/`);
+        return reply(`❌ *ɪɴᴠᴀʟɪᴅ ᴛɪᴋᴛᴏᴋ ᴜʀʟ*`);
     }
 
-    const loading = await reply('🔍 *ᴄᴏɴɴᴇᴄᴛɪɴɢ ᴛᴏ ꜱɴᴀᴘᴛɪᴋ...*');
+    const loading = await reply('🔍 *ꜰᴇᴛᴄʜɪɴɢ ᴠɪᴅᴇᴏ ɪɴꜰᴏ...*');
+
+    // ===== Try Method 1 (tikwm) → Method 2 (snaptik) =====
+    let info = null;
+    let lastErr = null;
 
     try {
-        // ===== Fetch from SnapTik =====
         await conn.sendMessage(from,
-            { text: '🌐 *ꜰᴇᴛᴄʜɪɴɢ ᴠɪᴅᴇᴏ ɪɴꜰᴏ...*', edit: loading.key }).catch(() => {});
+            { text: '🌐 *ᴛʀʏɪɴɢ ᴍᴇᴛʜᴏᴅ 1 (ᴛɪᴋᴡᴍ)...*', edit: loading.key }).catch(() => {});
+        info = await fetchViaTikwm(url);
+        console.log('[TTT] ✅ tikwm OK');
+    } catch (e1) {
+        console.log('[TTT] ❌ tikwm failed:', e1.message);
+        lastErr = e1;
 
-        const html = await fetchSnapTik(url);
-        const info = parseDownloadLinks(html);
-
-        console.log('[TTT] Parsed:', {
-            title: info.title,
-            hasNoWM: !!info.noWatermark,
-            hasWM: !!info.watermark,
-            hasAudio: !!info.audio,
-        });
-
-        if (!info.noWatermark) {
-            // Dump HTML for debug
-            console.log('[TTT] HTML preview:', String(html).slice(0, 500));
-            throw new Error('No download link found. TikTok URL එක private හෝ delete වෙලා වෙන්න පුළුවන්.');
+        try {
+            await conn.sendMessage(from,
+                { text: '🌐 *ᴛʀʏɪɴɢ ᴍᴇᴛʜᴏᴅ 2 (ꜱɴᴀᴘᴛɪᴋ)...*', edit: loading.key }).catch(() => {});
+            info = await fetchViaSnapTik(url);
+            console.log('[TTT] ✅ snaptik OK');
+        } catch (e2) {
+            console.log('[TTT] ❌ snaptik failed:', e2.message);
+            lastErr = e2;
         }
+    }
 
-        // ===== Download video =====
+    if (!info) {
+        await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+        return reply(
+            `❌ *ᴅᴏᴡɴʟᴏᴀᴅ ꜰᴀɪʟᴇᴅ*\n` +
+            `━━━━━━━━━━━━━━━\n\n${lastErr?.message || 'Unknown error'}`
+        );
+    }
+
+    // ===== Download =====
+    try {
         await conn.sendMessage(from,
-            { text: '⬇️ *ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴠɪᴅᴇᴏ...*', edit: loading.key }).catch(() => {});
+            { text: `⬇️ *ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ (${info.source})...*`, edit: loading.key }).catch(() => {});
 
-        const videoBuffer = await downloadVideo(info.noWatermark);
+        const videoBuffer = await downloadVideo(info.videoUrl);
         const sizeMB = (videoBuffer.length / 1024 / 1024).toFixed(2);
 
-        console.log('[TTT] Video size:', sizeMB, 'MB');
-
-        // WhatsApp video limit ~64MB (practical ~50MB)
-        if (videoBuffer.length > 60 * 1024 * 1024) {
+        if (videoBuffer.length > MAX_VIDEO_BYTES) {
             await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-            return reply(`❌ *ᴠɪᴅᴇᴏ ʟᴀʀɢᴇ* (${sizeMB} MB)\n\nWhatsApp limit ~60 MB`);
+            return reply(`❌ Video ලොකුයි (*${sizeMB} MB*). WhatsApp limit 60MB.`);
         }
 
-        // ===== Send caption =====
         await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
+        // ===== Caption =====
         const caption =
             `🎵 *ᴛɪᴋᴛᴏᴋ ᴠɪᴅᴇᴏ*\n` +
             `━━━━━━━━━━━━━━━\n` +
             (info.title ? `📌 ${info.title.slice(0, 80)}\n` : '') +
-            (info.author ? `👤 @${info.author.replace('@', '')}\n` : '') +
-            `📦 ${sizeMB} MB\n\n` +
+            (info.author ? `👤 @${String(info.author).replace('@', '')}\n` : '') +
+            (info.duration ? `⏱ ${info.duration}s\n` : '') +
+            `📦 ${sizeMB} MB\n` +
+            `🔗 ${info.source}\n\n` +
             `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`;
 
-        // ===== Send video =====
+        // ===== Send video (with fallback to document) =====
         try {
             await conn.sendMessage(from, {
                 video: videoBuffer,
                 caption,
                 mimetype: 'video/mp4',
+                fileName: `tiktok_${Date.now()}.mp4`,
             }, { quoted: mek });
-
+            console.log('[TTT] ✅ Sent as video');
         } catch (sendErr) {
             console.error('[TTT] Video send fail:', sendErr.message);
-            // Fallback: send as document
             await conn.sendMessage(from, {
                 document: videoBuffer,
                 mimetype: 'video/mp4',
                 fileName: `tiktok_${Date.now()}.mp4`,
-                caption: `🎵 TikTok video (${sizeMB} MB)`,
+                caption,
             }, { quoted: mek });
+            console.log('[TTT] ✅ Sent as document');
         }
-
-        console.log('[TTT] ✅ Sent');
 
     } catch (err) {
         console.error('❌ TTT Error:', err.message);
         await conn.sendMessage(from, {
             text:
                 `❌ *ᴅᴏᴡɴʟᴏᴀᴅ ꜰᴀɪʟᴇᴅ*\n` +
-                `━━━━━━━━━━━━━━━\n\n` +
-                `${err.message}\n\n` +
-                `📌 *ᴄʜᴇᴄᴋ:*\n` +
-                `• URL එක valid ද?\n` +
-                `• Video එක private ද?\n` +
-                `• Video එක delete වෙලා ද?\n\n` +
+                `━━━━━━━━━━━━━━━\n\n${err.message}\n\n` +
                 `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`,
             edit: loading.key,
         }).catch(() => {});
