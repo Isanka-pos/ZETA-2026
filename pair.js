@@ -185,7 +185,12 @@ const SettingsSchema = new mongoose.Schema({
     // 🛑 .shutdown / .start eken methana toggle wenawa. ON unama, mee session eka
     // .start command eka authorized number ekenma athuluwa anith siyalුම message/
     // command ignore karanawa (bot "nawathila" innawa widihata).
-    BOT_SHUTDOWN: { type: Boolean, default: false }
+    BOT_SHUTDOWN: { type: Boolean, default: false },
+    // 🎵 .csong (plugins2/CSONG-TTS.js) eken channel ekata yawana caption eka —
+    // mypanel eken user ekatama edit karanna puluwan. Empty/unset unoth plugin eke
+    // hardcoded default template ekama use wenawa. {title} {duration} {views}
+    // {author} {ago} {videoUrl} tokens support karanawa.
+    CSONG_MSG: { type: String, default: '' }
 }, { id: false, autoIndex: true }); 
 
 const UserSettings = mongoose.models.UserSettings || mongoose.model('UserSettings', SettingsSchema);
