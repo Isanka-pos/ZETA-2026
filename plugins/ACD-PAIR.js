@@ -1,6 +1,56 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 
+// ── Pairing server (change this one line if your server URL changes) ──
+const BASE_URL = 'https://zeta-md.up.railway.app';
+const ENDPOINTS = ['/pair', '/code', '/api/pair'];
+
+// WhatsApp pairing codes are always 8 letters/numbers
+const isValidCode = (v) => {
+    if (typeof v !== 'string' && typeof v !== 'number') return false;
+    const c = String(v).replace(/[^a-zA-Z0-9]/g, '');
+    return /^[A-Z0-9]{8}$/i.test(c);
+};
+
+// Find the pairing code inside any response shape
+const extractCode = (data) => {
+    if (!data) return null;
+
+    if (typeof data === 'string') {
+        return isValidCode(data.trim()) ? data.trim() : null;
+    }
+
+    const candidates = [
+        data.code,
+        data.pairingCode,
+        data.pair_code,
+        data.pairCode,
+        data.result,
+        data.result && data.result.code,
+        data.result && data.result.pairingCode,
+        data.data,
+        data.data && data.data.code,
+        data.data && data.data.pairingCode
+    ];
+
+    for (const c of candidates) {
+        if (isValidCode(c)) return String(c).trim();
+    }
+    return null;
+};
+
+// Read the server's own error text (so we can show the REAL reason)
+const extractError = (data) => {
+    if (!data) return '';
+    if (typeof data === 'string') {
+        // ignore HTML error pages
+        return /<html|<!doctype/i.test(data) ? '' : data.trim().slice(0, 150);
+    }
+    const msg = data.error || data.message || data.msg || data.status_message ||
+                (data.result && data.result.message) || '';
+    return typeof msg === 'string' ? msg.slice(0, 150) : '';
+};
+
 cmd({
     pattern: "pair",
     desc: "Get WhatsApp Pair Code - ZETA MINI",
@@ -10,100 +60,74 @@ cmd({
 },
 async (conn, mek, m, { from, q, reply }) => {
     try {
-        // Validate if number is provided
         if (!q) {
             return reply("🗣️ *ZETA MINI*\n\nPlease provide a valid WhatsApp number.\n\n*Example:* `.pair 94771234567` (with country code, without + sign)");
         }
 
-        // Clean input number by removing spaces, plus signs, or dashes
-        const cleanNumber = q.replace(/[^0-9]/g, '');
+        // Clean number
+        let cleanNumber = q.replace(/[^0-9]/g, '');
 
-        // Validate number length (minimum 10 digits)
-        if (cleanNumber.length < 10) {
+        // Sri Lanka local format (0771234567) -> 94771234567
+        if (cleanNumber.length === 10 && cleanNumber.startsWith('0')) {
+            cleanNumber = '94' + cleanNumber.slice(1);
+        }
+
+        if (cleanNumber.length < 10 || cleanNumber.length > 15) {
             return reply("❌ *Invalid Number!*\n\nPlease enter a valid phone number with country code.\n*Example:* `.pair 94771234567`");
         }
 
         await reply("*⚡ ZETA MINI - Generating Code...*");
 
-        // Try multiple API endpoints - UPDATED TO NEW HEROKU APP
-        const apiUrls = [
-            `https://zeta-md.up.railway.app/pair?number=${cleanNumber}`,
-            `https://zeta-md.up.railway.app/code?number=${cleanNumber}`,
-            `https://zeta-md.up.railway.app/api/pair?number=${cleanNumber}`
-        ];
-
         let pairingCode = '';
-        let apiSuccess = false;
+        let serverError = '';
 
-        // Try each API until we get a valid code
-        for (const apiUrl of apiUrls) {
+        for (const path of ENDPOINTS) {
+            const apiUrl = `${BASE_URL}${path}`;
             try {
-                console.log(`Trying API: ${apiUrl}`);
-                const response = await axios.get(apiUrl, { timeout: 20000 });
+                console.log(`[PAIR] Trying: ${apiUrl}?number=${cleanNumber}`);
+
+                const response = await axios.get(apiUrl, {
+                    params: { number: cleanNumber },
+                    timeout: 30000,
+                    headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json, text/plain, */*' },
+                    // read 4xx/5xx bodies too, so we can see the real error
+                    validateStatus: () => true
+                });
+
                 const data = response.data;
+                console.log(`[PAIR] ${path} -> HTTP ${response.status}:`,
+                    typeof data === 'string' ? data.slice(0, 200) : JSON.stringify(data));
 
-                console.log(`API Response:`, JSON.stringify(data));
-
-                // Extracting pairing code safely
-                if (data) {
-                    // Check different response formats
-                    if (typeof data === 'string' && data.length >= 4) {
-                        pairingCode = data;
-                        apiSuccess = true;
-                        break;
-                    } else if (data.code) {
-                        pairingCode = data.code;
-                        apiSuccess = true;
-                        break;
-                    } else if (data.result && data.result.code) {
-                        pairingCode = data.result.code;
-                        apiSuccess = true;
-                        break;
-                    } else if (data.pairingCode) {
-                        pairingCode = data.pairingCode;
-                        apiSuccess = true;
-                        break;
-                    } else if (data.pair_code) {
-                        pairingCode = data.pair_code;
-                        apiSuccess = true;
-                        break;
-                    } else if (data.data && data.data.code) {
-                        pairingCode = data.data.code;
-                        apiSuccess = true;
-                        break;
-                    } else if (data.data && typeof data.data === 'string') {
-                        pairingCode = data.data;
-                        apiSuccess = true;
-                        break;
-                    }
+                const code = extractCode(data);
+                if (code) {
+                    pairingCode = code;
+                    break;
                 }
+
+                const err = extractError(data);
+                if (err) serverError = err;
+
             } catch (apiError) {
-                console.log(`API failed: ${apiUrl}`, apiError.message);
-                continue;
+                console.log(`[PAIR] ${path} failed:`, apiError.message);
+                if (!serverError) serverError = apiError.message;
             }
         }
 
-        // If no code was returned by any server
-        if (!apiSuccess || !pairingCode) {
-            return reply("❌ *ZETA MINI*\n\nCould not generate pairing code.\nThe number might be already active or the servers are busy.\n\n*Please try again in a few minutes.*");
+        if (!pairingCode) {
+            let msg = "❌ *ZETA MINI*\n\nCould not generate pairing code.\n";
+            if (serverError) msg += `\n📡 *Server says:* ${serverError}\n`;
+            msg += "\n*Please try again in a few minutes.*";
+            return reply(msg);
         }
 
-        // Clean the code - remove any non-alphanumeric characters except dashes
-        pairingCode = pairingCode.toString().trim();
-        
-        // Remove any extra text or spaces
-        pairingCode = pairingCode.replace(/[^a-zA-Z0-9-]/g, '');
-        
-        // Format code nicely into split blocks (e.g., XXXX-XXXX)
-        if (pairingCode.length === 8 && !pairingCode.includes('-')) {
-            pairingCode = pairingCode.match(/.{1,4}/g).join('-');
-        }
+        // Format: XXXX-XXXX
+        pairingCode = pairingCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+        pairingCode = pairingCode.match(/.{1,4}/g).join('-');
 
-        // Premium Typography Instruction Message
         const pairMessage = `⚡ *ZETA MINI - PAIR CODE* ⚡\n\n` +
                             `🤖 *Bot Name:* ZETA MINI\n` +
                             `📱 *Target Number:* +${cleanNumber}\n` +
-                            `🔑 *Pairing Code:* \`${pairingCode.toUpperCase()}\`\n\n` +
+                            `🔑 *Pairing Code:* \`${pairingCode}\`\n\n` +
                             `📌 *HOW TO CONNECT:*\n` +
                             `1️⃣ Copy the code below\n` +
                             `2️⃣ Open WhatsApp on target phone\n` +
@@ -112,19 +136,16 @@ async (conn, mek, m, { from, q, reply }) => {
                             `5️⃣ Paste the code to deploy ZETA MINI!\n\n` +
                             `✨ *Powered by ZETA MINI* ✨`;
 
-        // Main info text එක යවනවා
         await conn.sendMessage(from, { text: pairMessage }, { quoted: mek });
 
-        // EASY COPY FIX: Code එක විතරක් ලේසියෙන් copy කරගන්න වෙනම මැසේජ් එකක්
-        await conn.sendMessage(from, { text: `\`\`\`${pairingCode.toUpperCase()}\`\`\`` }, { quoted: mek });
+        // Code only, easy to copy
+        await conn.sendMessage(from, { text: `\`\`\`${pairingCode}\`\`\`` }, { quoted: mek });
 
-        // React with success badge
-        await conn.sendMessage(from, {
-            react: { text: "✅", key: mek.key }
-        });
+        await conn.sendMessage(from, { react: { text: "✅", key: mek.key } });
 
     } catch (e) {
         console.error("ZETA MINI Pairing Plugin Error:", e);
         reply("❌ *ZETA MINI*\n\nAPI Connection Error.\nThe pairing servers are currently offline.\n\n*Please try again later.*");
     }
 });
+
