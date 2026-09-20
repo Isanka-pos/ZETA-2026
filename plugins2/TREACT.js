@@ -3,6 +3,7 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
+const { isVerified, resolveSenderNumber, VERIFY_URL } = require('../lib/verify');
 
 // ============================================
 // ===== CONFIG =====
@@ -52,10 +53,31 @@ cmd({
     react: '❤️',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, q }) => {
+async (conn, mek, m, { from, reply, q, sender }) => {
     const prefix = config.PREFIX || '.';
 
     try {
+        // ===== Verification gate — verified numbers only =====
+        let phone = null;
+        let verified = false;
+        try {
+            phone = await resolveSenderNumber(conn, mek, sender);
+            verified = phone ? await isVerified(phone) : false;
+        } catch (e) {
+            console.error('❌ TReact verify check failed:', e.message);
+            return reply('⚠️ Verification check කරන්න බැරි උනා (database busy). ටිකක් ඉඳලා ආයෙ try කරන්න.');
+        }
+
+        if (!verified) {
+            return reply(
+                `⚠️ *ᴠᴇʀɪꜰɪᴄᴀᴛɪᴏɴ ʀᴇǫᴜɪʀᴇᴅ*\n` +
+                `━━━━━━━━━━━━━━━\n\n` +
+                `ඔයාගේ number එක verify කරලා නෑ. *${prefix}treact* use කරන්න කලින් verify වෙන්න ඕන.\n\n` +
+                `*මෙය සදහා ඔබ මුලින්ම Rs.59 reaload එකක් දමන්න , ඉන් පසු මෙම 94763353368 නම්බර් එකට මැසේජ් එකක් දාන්න.*\n\n`+
+                `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
+            );
+        }
+
         const raw = (q || '').trim();
 
         // ===== No input → help =====
@@ -168,3 +190,4 @@ async (conn, mek, m, { from, reply, q }) => {
         return reply(`❌ *ᴇʀʀᴏʀ:* ${err.message}`);
     }
 });
+
