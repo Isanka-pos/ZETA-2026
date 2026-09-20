@@ -103,7 +103,7 @@ function attachZetagirlReplyListener(conn) {
 cmd({
     pattern: 'zetagf',
     desc: 'Chat with Zeta Girl',
-    category: 'fun',
+    category: 'ai',
     react: '🍫',
     filename: __filename
 },
