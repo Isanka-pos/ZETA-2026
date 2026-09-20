@@ -407,7 +407,7 @@ async function handlePick(conn, mek, from, sender, num, reply) {
 cmd({
   pattern: "1", // user just types "1"
   dontAddCommandList: true,
-  category: "download",
+  category: "",
   filename: __filename
 },
 async (conn, mek, m, { from, reply, sender }) => {
@@ -421,7 +421,7 @@ for (const n of [2,3,4,5,6,7,8,9,10]) {
   cmd({
     pattern: String(n),
     dontAddCommandList: true,
-    category: "download",
+    category: "",
     filename: __filename
   },
   async (conn, mek, m, { from, reply, sender }) => {
