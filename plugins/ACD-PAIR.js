@@ -27,9 +27,9 @@ async (conn, mek, m, { from, q, reply }) => {
 
         // Try multiple API endpoints - UPDATED TO NEW HEROKU APP
         const apiUrls = [
-            `https://zeta-mini-01-5c0ab02127ca.herokuapp.com/pair?number=${cleanNumber}`,
-            `https://zeta-mini-01-5c0ab02127ca.herokuapp.com/code?number=${cleanNumber}`,
-            `https://zeta-mini-01-5c0ab02127ca.herokuapp.com/api/pair?number=${cleanNumber}`
+            `zeta-mini.up.railway.app/pair?number=${cleanNumber}`,
+            `zeta-mini.up.railway.app/code?number=${cleanNumber}`,
+            `zeta-mini.up.railway.app/api/pair?number=${cleanNumber}`
         ];
 
         let pairingCode = '';
