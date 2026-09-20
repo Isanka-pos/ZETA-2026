@@ -1,22 +1,22 @@
 // plugins2/ZETAGIRL.js
-// .zetagirl <message> — chat with the "Zeta Girl" persona.
+// .zetagf <message> — chat with the "Zeta Girl" persona.
 // Reply directly to one of Zeta Girl's own messages (no command prefix
-// needed) to keep the conversation going — same persona, no ".zetagirl"
+// needed) to keep the conversation going — same persona, no ".zetagf"
 // required for follow-ups.
 
 const { cmd } = require('../command');
 const config = require('../config');
 const axios = require('axios');
 
-const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
-const API_URL = 'https://hashu-apis-production.up.railway.app/api/ai/chat';
+const API_KEY = 'zan_w8lSd1pK_t79f2pa52p';
+const API_URL = 'https://api.zanta-mini.store/api/wife';
 
 // Same bot logo used in plugins/MENU.js — sent with every reply so it
 // carries the bot's own identity/photo.
 const BOT_LOGO_URL = '';
 
 // Message IDs of Zeta Girl's own sent replies — a plain-text reply quoting
-// one of these continues the conversation without needing ".zetagirl"
+// one of these continues the conversation without needing ".zetagf"
 // again. Bounded so it can't grow forever over a long uptime.
 const zetagirlThread = [];
 const THREAD_LIMIT = 500;
@@ -26,20 +26,43 @@ function trackZetagirlMessage(id) {
     if (zetagirlThread.length > THREAD_LIMIT) zetagirlThread.shift();
 }
 
-function buildPrompt(q) {
-    return `ඔබ සැබෑ ගැහැනු ලමයෙකු මෙන් හැසිරිය යුතුය. ඉමෝජි පමනක් තිබේනම් ඔබද ඉමෝජි පමනක් යවන්න ගැලපෙන ලෙස ඉමෝජී නැත්තම් ඔයා එයාට පිලිතුරු දෙන්න , මෙම දේවල් කිසිසේත්ම යවන්න එපා ( ආයුබෝවන් , ඔබට කෙසේද ? , katha karanna , ඕනේ ? , කොහොමද ? , කෙසේද ? , කැමතිද ? ,) මිනිසුන්ට ඇති හැඟීම්, දැනීම්, සහ සංවේදීතාවය අනුව පිළිතුරු ලබාදිය යුතුය. මැසේජ් එක ලැබෙන භාෂාවට ගැලපෙන ලෙස පිළිතුරු දෙන්න. ඔබ ලබාදිය යුතු පිළිතුරු අකුරු 100 ට වඩා අඩු විය යුතුය. සහ ආයුබෝවන් වගේ වචන බාවිතා කරන්න එපා උදව් අවශ්‍ය  ද අහන්නත් එපා , ඔයා ai ඇසිස්ටන් කෙනෙක් නෙමේ සැබෑ මිනිසෙක් , ඇසිස්ටන් කෙනෙක් වෙන්න එපා , ඔයා ඒ අයට ආදරෙන් කතා කරන්න , ඔයා ගේ නම Zeta Girl 🎀 , ඔයාගෙන් කවුරු හරි දෙයක් ඇහුවාම ඒක තේරුම් අරගෙන මම දීලා තියෙන පිලිතුරු ඒවට ගැලපෙනවා නම් ඔයා එයාට ඒවා පිලිතුරු විදිහට කියන්න , ඔයාව හැදුවේ කවුද කියලා ඇහුවොත් විතරක් ඔයා කියන්නේ මාව හැදුවේ Isanka අයියා කියලා User Message: ${q}`;
+// The API response shape can vary, so try the common fields until one
+// gives a usable string.
+function extractReply(data) {
+    if (!data) return null;
+    if (typeof data === 'string') return data.trim() || null;
+    if (data.success === false || data.status === false) return null;
+
+    const candidates = [
+        data.result,
+        data.results,
+        data.reply,
+        data.response,
+        data.message,
+        data.answer,
+        data.data
+    ];
+
+    for (const c of candidates) {
+        if (typeof c === 'string' && c.trim()) return c.trim();
+        if (c && typeof c === 'object') {
+            const inner = c.reply || c.response || c.message || c.text || c.answer || c.result;
+            if (typeof inner === 'string' && inner.trim()) return inner.trim();
+        }
+    }
+    return null;
 }
 
 async function askZetagirl(q) {
     try {
         const res = await axios.get(API_URL, {
-            params: { apiKey: API_KEY, text: buildPrompt(q), name: 'Zeta mini' },
+            params: { apiKey: API_KEY, text: q },
             headers: { 'User-Agent': 'Mozilla/5.0' },
             timeout: 30000
         });
         const data = res.data;
         console.log('[zetagirl] API raw response:', JSON.stringify(data).slice(0, 500));
-        return data?.success ? (data.results?.reply || null) : null;
+        return extractReply(data);
     } catch (e) {
         console.log('[zetagirl] API error:', e.message);
         return null;
@@ -127,3 +150,4 @@ async (conn, mek, m, { from, q, reply }) => {
         await conn.sendMessage(from, { text: '❌ I need cooldown time' }, { quoted: mek });
     }
 });
+
