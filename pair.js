@@ -566,6 +566,9 @@ const reconnectTimers = {};
 // athule number eka WhatsApp eken pair unema na nam (registered != true), session
 // eka sampurnayenma clear karala aluත් pair code ekak ganna puluwan widiyata hadanawa.
 const pairExpiryTimers = {};
+// sessionId -> timestamp (ms). Code eka expire wena welawa — /pair aye call karaddi
+// "thava keeyak thiyenawada" kiyala penna.
+const pairExpiresAt = {};
 const PAIR_CODE_TTL = 3 * 60 * 1000; // 3 minutes
 // sessionId -> Map(chatJid -> {jid, name, lastMsg, ts, unread}) — bot connect wela
 // inna account ekේ "recent chats" panel ekේ pennanna use wenne. RAM ekema
@@ -637,6 +640,7 @@ function cleanupSession(sessionId, sessionPath = null, permanent = false) {
         clearTimeout(pairExpiryTimers[sessionId]);
         delete pairExpiryTimers[sessionId];
     }
+    delete pairExpiresAt[sessionId];
     if (saveDebounceTimers[sessionId]) {
         clearTimeout(saveDebounceTimers[sessionId]);
         delete saveDebounceTimers[sessionId];
@@ -657,6 +661,20 @@ function cleanupSession(sessionId, sessionPath = null, permanent = false) {
         } catch (e) {}
         delete activeSockets[sessionId];
     }
+}
+
+// Pair karagatte nathi (creds.registered != true) session ekak fully clear karanawa —
+// timers, socket, Mongo copy, local folder okkoma. Ithin /pair eken aye aluth code
+// ekak ganna puluwan ("Session already active" nathuwa).
+// Use wenne: (1) 3 min code expiry, (2) pair wenna kalin socket eka close unahama,
+// (3) unpaired session ekak background eken (restart/reconnect) enakota.
+async function wipePendingPairSession(sessionId, sessionPath) {
+    if (reconnectTimers[sessionId]) { clearTimeout(reconnectTimers[sessionId]); delete reconnectTimers[sessionId]; }
+    delete reconnectAttempts[sessionId];
+    cleanupSession(sessionId, sessionPath, true); // permanent=true — pending save ekak resurrect wenna epa
+    await Session.deleteOne({ sessionId }).catch(() => {});
+    await fs.remove(sessionPath).catch(() => {});
+    permanentlyDeletedSessions.delete(sessionId); // aye /pair karanna one nisa block eka ain karanawa
 }
 
 async function restoreSession(sessionId, sessionPath) {
@@ -800,7 +818,15 @@ async function Pair(number, res = null) {
 
     if (activeSockets[sessionId]) {
         console.log('𝐒ocket already active for:', sessionId);
-        if (res && !res.headersSent) res.json({ error: 'Session already active. Please wait.' });
+        if (res && !res.headersSent) {
+            const secsLeft = pairExpiresAt[sessionId] ? Math.ceil((pairExpiresAt[sessionId] - Date.now()) / 1000) : 0;
+            res.json({
+                error: secsLeft > 0
+                    ? `Pairing code already sent and still valid. You can request a new one in ${secsLeft}s (codes expire after ${PAIR_CODE_TTL / 60000} min).`
+                    : 'Session already active. Please wait.',
+                ...(secsLeft > 0 ? { retryAfter: secsLeft } : {})
+            });
+        }
         return;
     }
 
@@ -812,6 +838,17 @@ async function Pair(number, res = null) {
         await fs.ensureDir(sessionPath);
 
         const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
+
+        // 🛑 Pair karagatte nathi session ekak (registered != true) background eken
+        // (restart / reconnect / restoreAllSessions) enawanam — kawruth /pair eken
+        // ahala nathi nisa silently aluth pairing code ekak generate karanna epa
+        // (kalin meka nisai code eka expire wela kalin aye aye code hadala loop wenne).
+        // Clear karala damma; user ta /pair eken aluth code ekak ganna puluwan.
+        if (!state.creds.registered && !res) {
+            console.log(`🧹 Unpaired session, no pair request — clearing: ${sessionId}`);
+            await wipePendingPairSession(sessionId, sessionPath);
+            return;
+        }
 
         // 🛠️ FIX (Bad MAC Error / session desync):
         // Baileys writes session / sender-key / pre-key files straight to
@@ -904,37 +941,29 @@ async function Pair(number, res = null) {
                 await new Promise(r => setTimeout(r, 3000));
                 pairingCode = await sock.requestPairingCode(xnumber, config.CUSTOM_PAIRING_CODE);
                 console.log(' Pairing Code:', pairingCode);
-                if (res && !res.headersSent) { res.json({ code: pairingCode }); responded = true; }
+                if (res && !res.headersSent) { res.json({ code: pairingCode, expiresIn: PAIR_CODE_TTL / 1000 }); responded = true; }
 
                 // ── PAIR CODE EXPIRY (3 min) ──
-                // Meya WhatsApp ekata gihin "Link with phone number" eken enter
-                // karala pair wenna one code ekata. 3 min athule pair una nam
-                // (registered=true) meka fire wela balada, karanne na — 'open'
-                // event eke connection close handler eke cleanupSession call
-                // welavata meya auto-clear wenawa. Pair karagatte na nam witharai
-                // methanin session eka fully wipe wela, aluත් code ekak ganna
-                // "Session already active" error eka nathuwa /pair aye call karanna puluwan.
+                // Code eka WhatsApp eke "Link with phone number" eken enter karala pair
+                // wenna 3 min thiyenawa. Pair unoth (registered=true) 'open' event eke
+                // meka clear wenawa. Pair unath nathnam methanin session eka fully wipe
+                // wela, "Session already active" nathuwa /pair aye call karala aluth
+                // code ekak ganna puluwan.
                 if (pairExpiryTimers[sessionId]) clearTimeout(pairExpiryTimers[sessionId]);
+                pairExpiresAt[sessionId] = Date.now() + PAIR_CODE_TTL;
                 pairExpiryTimers[sessionId] = setTimeout(async () => {
                     delete pairExpiryTimers[sessionId];
-                    if (sock.authState?.creds?.registered) return; // eyage devalin methata welawata dima paired unaa, e nisa ain karanna epa
+                    delete pairExpiresAt[sessionId];
+                    if (activeSockets[sessionId] !== sock) return; // wena socket ekakata (aluth pair ekak) kisima deyak karanna epa
+                    if (sock.authState?.creds?.registered) return; // pair una nisa ain karanna epa
 
                     console.log(`⏰ Pairing code expired (unused within ${PAIR_CODE_TTL / 60000} min): ${sessionId}`);
-                    if (reconnectTimers[sessionId]) { clearTimeout(reconnectTimers[sessionId]); delete reconnectTimers[sessionId]; }
-                    delete reconnectAttempts[sessionId];
-
-                    cleanupSession(sessionId, sessionPath, true); // permanent=true — pending save ekak resurrect wenna epa
-                    await Session.findOneAndDelete({ sessionId }).catch(() => {});
-                    await fs.remove(sessionPath).catch(() => {});
-                    // e session ekatama aye /pair karanna one nam allow karanawa (permanent
-                    // delete flag eka methanin ain karanna one, Pair() eke top eke methema
-                    // ain karanawa unath, aluත් request ekak ennakan wait karanna one na widiyata methanin ma clear karanawa)
-                    permanentlyDeletedSessions.delete(sessionId);
+                    await wipePendingPairSession(sessionId, sessionPath);
                 }, PAIR_CODE_TTL);
             } catch (pairErr) {
                 console.error('Pairing code request failed:', pairErr);
                 if (res && !res.headersSent) { res.json({ error: 'Failed to generate pairing code. Try again.' }); responded = true; }
-                cleanupSession(sessionId, sessionPath);
+                await wipePendingPairSession(sessionId, sessionPath);
                 return;
             }
         } else {
@@ -1000,7 +1029,18 @@ async function Pair(number, res = null) {
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
                 const isLoggedOut = statusCode === DisconnectReason.loggedOut;
                 console.log(`Disconnected: ${sessionId} | Code: ${statusCode}`);
-                
+
+                // Pair wenna kalin (registered != true) socket eka close unoth, pairing code
+                // eka dan dead (WhatsApp eken code eka connection ekata bandila thiyenne).
+                // Kalin methana reconnect wela user ta penenne nathi aluth code ekak
+                // generate karala loop wenawa, 3 min timer eka clear wenawa. Dan session eka
+                // wipe karala reconnect karanne na — user ta /pair eken aluth code ekak ganna puluwan.
+                if (!sock.authState?.creds?.registered) {
+                    console.log(`⚠️ Closed before pairing finished — cleared, request a new code: ${sessionId}`);
+                    await wipePendingPairSession(sessionId, sessionPath);
+                    return;
+                }
+
                 cleanupSession(sessionId, sessionPath);
                 
                 if (!isLoggedOut) {
@@ -1026,6 +1066,7 @@ async function Pair(number, res = null) {
                 console.log('✅ 𝐂onnected:', sessionId);
                 delete reconnectAttempts[sessionId]; // back off resets once stable
                 if (pairExpiryTimers[sessionId]) { clearTimeout(pairExpiryTimers[sessionId]); delete pairExpiryTimers[sessionId]; } // pair una nisa expiry eka ain karanawa
+                delete pairExpiresAt[sessionId];
 
                 await saveSession(sessionId, sessionPath);
 
