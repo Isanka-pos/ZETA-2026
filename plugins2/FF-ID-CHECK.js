@@ -7,34 +7,44 @@ const config = require('../config');
 // ============================================
 // ===== CONFIG =====
 // ============================================
-const FF_API_URL = 'https://whiteshadow-x-api.onrender.com/api/tools/ff-search';
-const FF_API_TOKEN = 'aWK0z4';
+const FF_API_URL = 'https://ffstalk.kcey.online/';
+const FF_CARD_URL = 'https://ffstalk.kcey.online/card.png';
+const CARD_STYLE = 1; // 1 - 10 (card design)
 
 // ============================================
 // ===== HELPERS =====
 // ============================================
 function formatNumber(num) {
-    if (num === undefined || num === null) return '0';
-    return Number(num).toLocaleString('en-US');
+    if (num === undefined || num === null || num === '') return '0';
+    const n = Number(num);
+    return isNaN(n) ? String(num) : n.toLocaleString('en-US');
 }
 
-function formatDate(unixSeconds) {
-    if (!unixSeconds || unixSeconds === '0') return 'ɴ/ᴀ';
-    const d = new Date(Number(unixSeconds) * 1000);
-    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+// Supports "2017-12-06" strings and unix seconds
+function formatDate(v) {
+    if (!v || v === '0') return 'ɴ/ᴀ';
+    const d = /^\d+$/.test(String(v)) ? new Date(Number(v) * 1000) : new Date(v);
+    if (isNaN(d.getTime())) return String(v);
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 // ============================================
 // ===== API =====
 // ============================================
 async function fetchPlayerStats(uid) {
-    const apiUrl = `${FF_API_URL}?uid=${uid}&apitoken=${FF_API_TOKEN}`;
-    const { data } = await axios.get(apiUrl, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-        timeout: 30000
+    const { data } = await axios.get(FF_API_URL, {
+        params: { uid },
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Accept': 'application/json'
+        },
+        timeout: 30000,
+        validateStatus: () => true // error body එකත් කියවන්න
     });
-    if (!data?.status || !data?.data?.player) {
-        throw new Error('Player not found or data unavailable.');
+
+    if (!data?.status || !data?.data) {
+        const apiMsg = typeof (data?.message || data?.error) === 'string' ? (data.message || data.error) : '';
+        throw new Error(apiMsg || 'Player not found or data unavailable.');
     }
     return data.data;
 }
@@ -42,51 +52,45 @@ async function fetchPlayerStats(uid) {
 // ============================================
 // ===== MESSAGE BUILDER =====
 // ============================================
-function buildStatsMessage(info) {
-    const { player, guild, social, credit, ban, pet } = info;
-
+function buildStatsMessage(p) {
     let msg = `🎮 *ꜰʀᴇᴇ ꜰɪʀᴇ ᴘʟᴀʏᴇʀ ɪɴꜰᴏ*\n`;
     msg += `━━━━━━━━━━━━━━━\n`;
-    msg += `👤 *ɴɪᴄᴋɴᴀᴍᴇ:* ${player.nickname}\n`;
-    msg += `🆔 *ᴜɪᴅ:* ${player.accountId}\n`;
-    msg += `🌍 *ʀᴇɢɪᴏɴ:* ${player.region}\n`;
-    msg += `⭐ *ʟᴇᴠᴇʟ:* ${player.level}\n`;
-    msg += `✨ *ᴇxᴘ:* ${formatNumber(player.exp)}\n`;
-    msg += `🏆 *ʙʀ ʀᴀɴᴋ:* #${formatNumber(player.rank)} (${formatNumber(player.rankingPoints)} ᴘᴛꜱ)\n`;
-    msg += `🎯 *ᴄꜱ ʀᴀɴᴋ:* #${formatNumber(player.csRank)} (${formatNumber(player.csRankingPoints)} ᴘᴛꜱ)\n`;
-    msg += `🎖️ *ʙᴀᴅɢᴇꜱ:* ${formatNumber(player.badgeCnt)}\n`;
-    msg += `❤️ *ʟɪᴋᴇꜱ:* ${formatNumber(player.liked)}\n`;
-    msg += `🎫 *ᴇʟɪᴛᴇ ᴘᴀꜱꜱ:* ${player.hasElitePass ? '✅ ʏᴇꜱ' : '❌ ɴᴏ'}\n`;
-    msg += `📅 *ᴄʀᴇᴀᴛᴇᴅ:* ${formatDate(player.createAt)}\n`;
-    msg += `🕒 *ʟᴀꜱᴛ ʟᴏɢɪɴ:* ${formatDate(player.lastLoginAt)}\n`;
-
-    if (player.equippedCharacter?.name) {
-        msg += `🧙 *ᴄʜᴀʀᴀᴄᴛᴇʀ:* ${player.equippedCharacter.name}\n`;
+    msg += `👤 *ɴɪᴄᴋɴᴀᴍᴇ:* ${p.nickname}\n`;
+    msg += `🆔 *ᴜɪᴅ:* ${p.uid}\n`;
+    msg += `🌍 *ʀᴇɢɪᴏɴ:* ${p.region}\n`;
+    msg += `⭐ *ʟᴇᴠᴇʟ:* ${p.level}\n`;
+    msg += `✨ *ᴇxᴘ:* ${formatNumber(p.exp)}\n`;
+    msg += `🏆 *ʙʀ ʀᴀɴᴋ:* #${formatNumber(p.rank)} (${formatNumber(p.rankingPoints)} ᴘᴛꜱ)\n`;
+    msg += `🎯 *ᴄꜱ ʀᴀɴᴋ:* #${formatNumber(p.csRank)} (${formatNumber(p.csRankingPoints)} ᴘᴛꜱ)\n`;
+    msg += `🎖️ *ʙᴀᴅɢᴇꜱ:* ${formatNumber(p.badgeCount)}\n`;
+    msg += `❤️ *ʟɪᴋᴇꜱ:* ${formatNumber(p.liked)}\n`;
+    if (p.primeLevel !== undefined && p.primeLevel !== null) {
+        msg += `👑 *ᴘʀɪᴍᴇ ʟᴇᴠᴇʟ:* ${p.primeLevel}\n`;
     }
+    msg += `📅 *ᴄʀᴇᴀᴛᴇᴅ:* ${formatDate(p.createAt)}\n`;
+    msg += `🕒 *ʟᴀꜱᴛ ʟᴏɢɪɴ:* ${formatDate(p.lastLogin)}\n`;
 
-    if (guild?.guildName) {
+    if (p.clan?.name) {
         msg += `━━━━━━━━━━━━━━━\n`;
         msg += `🛡️ *ɢᴜɪʟᴅ*\n`;
-        msg += `📛 *ɴᴀᴍᴇ:* ${guild.guildName}\n`;
-        msg += `📊 *ʟᴇᴠᴇʟ:* ${guild.guildLevel}\n`;
-        msg += `👥 *ᴍᴇᴍʙᴇʀꜱ:* ${guild.memberNum}/${guild.capacity}\n`;
+        msg += `📛 *ɴᴀᴍᴇ:* ${p.clan.name}\n`;
+        msg += `📊 *ʟᴇᴠᴇʟ:* ${p.clan.level}\n`;
+        msg += `👥 *ᴍᴇᴍʙᴇʀꜱ:* ${p.clan.members}/${p.clan.capacity}\n`;
     }
 
-    if (pet?.speciesName) {
+    if (p.pet?.name) {
         msg += `━━━━━━━━━━━━━━━\n`;
         msg += `🐾 *ᴘᴇᴛ*\n`;
-        msg += `🦊 *ꜱᴘᴇᴄɪᴇꜱ:* ${pet.speciesName}${pet.skinName ? ` (${pet.skinName})` : ''}\n`;
-        msg += `📊 *ʟᴇᴠᴇʟ:* ${pet.level}\n`;
-        if (pet.skillName) msg += `⚡ *ꜱᴋɪʟʟ:* ${pet.skillName}\n`;
+        msg += `🦊 *ɴᴀᴍᴇ:* ${p.pet.name}\n`;
+        msg += `📊 *ʟᴇᴠᴇʟ:* ${p.pet.level}\n`;
     }
 
     msg += `━━━━━━━━━━━━━━━\n`;
-    msg += `🛡️ *ᴄʀᴇᴅɪᴛ ꜱᴄᴏʀᴇ:* ${credit?.creditScore ?? 'ɴ/ᴀ'}\n`;
-    msg += `🚫 *ʙᴀɴ:* ${ban?.isBanned ? `⛔ ʙᴀɴɴᴇᴅ (${ban.status})` : '✅ ɴᴏᴛ ʙᴀɴɴᴇᴅ'}\n`;
+    msg += `🛡️ *ᴄʀᴇᴅɪᴛ ꜱᴄᴏʀᴇ:* ${p.creditScore ?? 'ɴ/ᴀ'}\n`;
 
-    if (social?.signature) {
+    if (p.signature) {
         msg += `━━━━━━━━━━━━━━━\n`;
-        msg += `💬 *ꜱɪɢɴᴀᴛᴜʀᴇ:* ${social.signature}\n`;
+        msg += `💬 *ꜱɪɢɴᴀᴛᴜʀᴇ:* ${p.signature}\n`;
     }
 
     msg += `━━━━━━━━━━━━━━━\n`;
@@ -189,40 +193,37 @@ async function runFetch(conn, mek, from, reply, uid, prefix) {
     const loading = await reply(`⏳ *ꜰᴇᴛᴄʜɪɴɢ ᴘʟᴀʏᴇʀ ᴅᴀᴛᴀ...*`);
 
     try {
-        const info = await fetchPlayerStats(uid);
-        const msg = buildStatsMessage(info);
-        const player = info.player;
+        const player = await fetchPlayerStats(uid);
+        const msg = buildStatsMessage(player);
+        const playerUid = player.uid || uid;
 
-        // 🔄 AGAIN + 🏠 MENU විතරයි (SHARE අයින් කළා)
+        // Player card image (style 1-10)
+        const cardUrl = `${FF_CARD_URL}?uid=${playerUid}&style=${CARD_STYLE}`;
+
         const resultButtons = [
-            { buttonId: `${prefix}ff again ${player.accountId}`, buttonText: { displayText: '🔄 𝐀𝐆𝐀𝐈𝐍' }, type: 1 },
-            { buttonId: `${prefix}menu`,                          buttonText: { displayText: '🏠 𝐌𝐄𝐍𝐔' },   type: 1 }
+            { buttonId: `${prefix}ff again ${playerUid}`, buttonText: { displayText: '🔄 𝐀𝐆𝐀𝐈𝐍' }, type: 1 },
+            { buttonId: `${prefix}menu`,                   buttonText: { displayText: '🏠 𝐌𝐄𝐍𝐔' },   type: 1 }
         ];
 
         try {
-            if (player.avatarUrl) {
-                await conn.sendMessage(from, {
-                    image: { url: player.avatarUrl },
-                    caption: msg,
-                    footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
-                    buttons: resultButtons,
-                    headerType: 4
-                }, { quoted: mek });
-            } else {
-                await conn.sendMessage(from, {
-                    text: msg,
-                    footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
-                    buttons: resultButtons,
-                    headerType: 1
-                }, { quoted: mek });
-            }
+            // 1) card image + caption + buttons
+            await conn.sendMessage(from, {
+                image: { url: cardUrl },
+                caption: msg,
+                footer: "© 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍",
+                buttons: resultButtons,
+                headerType: 4
+            }, { quoted: mek });
         } catch (sendErr) {
-            console.log('[ff] result buttons failed =>', sendErr.message);
-            if (player.avatarUrl) {
+            console.log('[ff] image+buttons failed =>', sendErr.message);
+            try {
+                // 2) card image + caption (no buttons)
                 await conn.sendMessage(from,
-                    { image: { url: player.avatarUrl }, caption: msg },
+                    { image: { url: cardUrl }, caption: msg },
                     { quoted: mek });
-            } else {
+            } catch (imgErr) {
+                console.log('[ff] image failed =>', imgErr.message);
+                // 3) text only
                 await reply(msg);
             }
         }
@@ -238,3 +239,4 @@ async function runFetch(conn, mek, from, reply, uid, prefix) {
         );
     }
 }
+
