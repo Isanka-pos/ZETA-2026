@@ -349,7 +349,7 @@ async (conn, mek, m, { from, q, reply, sender }) => {
 cmd({
   pattern: "song_pick",
   dontAddCommandList: true,
-  category: "download",
+  category: "",
   filename: __filename
 },
 async (conn, mek, m, { from, q, reply, sender }) => {
@@ -360,7 +360,7 @@ async (conn, mek, m, { from, q, reply, sender }) => {
 cmd({
   pattern: "song_cancel",
   dontAddCommandList: true,
-  category: "download",
+  category: "",
   filename: __filename
 },
 async (conn, mek, m, { from, reply, sender }) => {
@@ -371,7 +371,7 @@ async (conn, mek, m, { from, reply, sender }) => {
 cmd({
   pattern: "song_again",
   dontAddCommandList: true,
-  category: "download",
+  category: "",
   filename: __filename
 },
 async (conn, mek, m, { from, reply }) => {
