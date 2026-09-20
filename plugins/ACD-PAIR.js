@@ -54,7 +54,7 @@ const extractError = (data) => {
 cmd({
     pattern: "pair",
     desc: "Get WhatsApp Pair Code - ZETA MINI",
-    category: "system",
+    category: "",
     react: "⚡",
     filename: __filename
 },
