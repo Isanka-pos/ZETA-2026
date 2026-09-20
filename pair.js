@@ -2264,6 +2264,9 @@ app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 
 app.get('/pluginuse', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pluginuse.html')));
 app.get('/chats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'chats.html')));
 
+// ✅ Number verification page (/verify) + POST /api/verify — .treact verified numbers walata witharai
+require('./lib/verify').registerRoutes(app);
+
 const keepAliveServer = () => {
     setInterval(() => {
         axios.get(`http://localhost:${PORT}/`).catch(() => {});
