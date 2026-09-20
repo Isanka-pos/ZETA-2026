@@ -3,7 +3,7 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
-const { isVerified, resolveSenderNumber, VERIFY_URL } = require('../lib/verify');
+const { isVerified, isLidVerified, linkLid, resolveSenderNumber, cleanNumber, validNumber, jidToNumber, VERIFY_URL } = require('../lib/verify');
 
 // ============================================
 // ===== CONFIG =====
@@ -15,6 +15,7 @@ const DEFAULT_COUNT = 350;
 const DEFAULT_EMOJIS = ['❤️', '🔥'];
 const ALLOWED_COUNTS = [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
 const MAX_EMOJIS = 6;
+const VERIFY_URL = 'Owner-Only';
 
 // ============================================
 // ===== HELPERS =====
@@ -53,16 +54,44 @@ cmd({
     react: '❤️',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, q, sender }) => {
+async (conn, mek, m, { from, reply, q, sender, participants }) => {
     const prefix = config.PREFIX || '.';
 
     try {
         // ===== Verification gate — verified numbers only =====
+        const lidUser = String(sender || '').endsWith('@lid') ? jidToNumber(sender) : null;
+        const qParts = (q || '').trim().split(/\s+/);
+
+        // ".treact link 947xxxxxxxx" — for senders WhatsApp shows as @lid (phone number hidden)
+        if ((qParts[0] || '').toLowerCase() === 'link') {
+            const num = cleanNumber(qParts[1] || '');
+            if (!lidUser) {
+                return reply(
+                    `ℹ️ ඔයාගේ number එක (+${jidToNumber(sender)}) bot එකට පේනවා — link කරන්න ඕන නෑ.\n\n` +
+                    `Web එකේ ඔය number එකම verify කරන්න:\n${VERIFY_URL}`
+                );
+            }
+            if (!validNumber(num)) {
+                return reply(`❌ Number එක දාන්න.\n\nExample: *${prefix}treact link 94771234567*`);
+            }
+            let linked = false;
+            try { linked = await linkLid(num, lidUser); }
+            catch (e) {
+                console.error('❌ TReact link failed:', e.message);
+                return reply('⚠️ Link කරන්න බැරි උනා (database busy). ටිකක් ඉඳලා ආයෙ try කරන්න.');
+            }
+            if (!linked) {
+                return reply(`⚠️ +${num} verify කරලා නෑ. කලින් web එකේ verify කරන්න:\n${VERIFY_URL}`);
+            }
+            return reply(`✅ *ʟɪɴᴋᴇᴅ!* දැන් *${prefix}treact* use කරන්න පුළුවන්.`);
+        }
+
         let phone = null;
         let verified = false;
         try {
-            phone = await resolveSenderNumber(conn, mek, sender);
+            phone = await resolveSenderNumber(conn, mek, sender, participants);
             verified = phone ? await isVerified(phone) : false;
+            if (!verified && lidUser) verified = await isLidVerified(lidUser);
         } catch (e) {
             console.error('❌ TReact verify check failed:', e.message);
             return reply('⚠️ Verification check කරන්න බැරි උනා (database busy). ටිකක් ඉඳලා ආයෙ try කරන්න.');
@@ -73,7 +102,10 @@ async (conn, mek, m, { from, reply, q, sender }) => {
                 `⚠️ *ᴠᴇʀɪꜰɪᴄᴀᴛɪᴏɴ ʀᴇǫᴜɪʀᴇᴅ*\n` +
                 `━━━━━━━━━━━━━━━\n\n` +
                 `ඔයාගේ number එක verify කරලා නෑ. *${prefix}treact* use කරන්න කලින් verify වෙන්න ඕන.\n\n` +
-                `*මෙය සදහා ඔබ මුලින්ම Rs.59 reaload එකක් දමන්න , ඉන් පසු මෙම 94763353368 නම්බර් එකට මැසේජ් එකක් දාන්න.*\n\n`+
+                (phone
+                    ? `🆔 Detected number: *+${phone}*\n\n`
+                    : `🆔 ID: ${jidToNumber(sender)} (phone number එක detect වුනේ නෑ)\n\n`) +
+                    : `*මෙය සදහා ඔබ මුලින්ම Rs.59 reaload එකක් දමන්න , ඉන් පසු මෙම 94763353368 නම්බර් එකට මැසේජ් එකක් දාන්න.*\n\n`+
                 `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
             );
         }
