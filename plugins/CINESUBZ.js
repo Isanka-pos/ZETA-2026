@@ -19,7 +19,7 @@ const EP = {
 const MENU_TTL   = 5 * 60 * 1000;   // reply menu එක expire වෙන්නේ විනාඩි 5කින්
 const IDLE_MS    = 90 * 1000;       // data එන්නෙම නැති වුණොත් විතරයි fail කරන්නේ (මුළු time එකට නෙවෙයි)
 const MAX_BYTES  = 1.9 * 1024 * 1024 * 1024; // WhatsApp document limit ~2GB
-const FOOTER     = "> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ ʜᴀsʜᴜᴜ*";
+const FOOTER     = "> *ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴍʀ ᴢᴇᴛᴀ*";
 const LINE       = "━━━━━━━━━━━━━━━━━━━━━━";
 const busyChats  = new Set();
 
