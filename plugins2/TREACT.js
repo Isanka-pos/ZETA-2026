@@ -3,7 +3,6 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
-const { isVerified, isLidVerified, linkLid, resolveSenderNumber, cleanNumber, validNumber, jidToNumber, VERIFY_URL } = require('../lib/verify');
 
 // ============================================
 // ===== CONFIG =====
@@ -53,56 +52,10 @@ cmd({
     react: '❤️',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, q, sender, participants }) => {
+async (conn, mek, m, { from, reply, q }) => {
     const prefix = config.PREFIX || '.';
 
     try {
-        // ===== Verification gate — verified numbers only =====
-        const lidUser = String(sender || '').endsWith('@lid') ? jidToNumber(sender) : null;
-        const qParts = (q || '').trim().split(/\s+/);
-
-        // ".treact link 947xxxxxxxx" — for senders WhatsApp shows as @lid (phone number hidden)
-        if ((qParts[0] || '').toLowerCase() === 'link') {
-            const num = cleanNumber(qParts[1] || '');
-            if (!lidUser) {
-                return reply(
-                    `ℹ️ ඔයාගේ number එක (+${jidToNumber(sender)}) bot එකට පේනවා — link කරන්න ඕන නෑ.\n\n` +
-                    `:\n${VERIFY_URL}`
-                );
-            }
-            if (!validNumber(num)) {
-                return reply(`❌ Number එක දාන්න.\n\nExample: *${prefix}treact link 94771234567*`);
-            }
-            let linked = false;
-            try { linked = await linkLid(num, lidUser); }
-            catch (e) {
-                console.error('❌ TReact link failed:', e.message);
-                return reply('⚠️ Link කරන්න බැරි උනා (database busy). ටිකක් ඉඳලා ආයෙ try කරන්න.');
-            }
-            if (!linked) {
-                return reply(`⚠️ +${num} verify කරලා නෑ.:\n${VERIFY_URL}`);
-            }
-            return reply(`✅ *ʟɪɴᴋᴇᴅ!* දැන් *${prefix}treact* use කරන්න පුළුවන්.`);
-        }
-
-        let phone = null;
-        let verified = false;
-        try {
-            phone = await resolveSenderNumber(conn, mek, sender, participants);
-            verified = phone ? await isVerified(phone) : false;
-            if (!verified && lidUser) verified = await isLidVerified(lidUser);
-        } catch (e) {
-            console.error('❌ TReact verify check failed:', e.message);
-            return reply('⚠️ Verification check කරන්න බැරි උනා (database busy). ටිකක් ඉඳලා ආයෙ try කරන්න.');
-        }
-
-        if (!verified) {
-            return reply(
-                `⚠️ *ᴠᴇʀɪꜰɪᴄᴀᴛɪᴏɴ ʀᴇǫᴜɪʀᴇᴅ*\n` +
-                `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
-            );
-        }
-
         const raw = (q || '').trim();
 
         // ===== No input → help =====
@@ -215,4 +168,3 @@ async (conn, mek, m, { from, reply, q, sender, participants }) => {
         return reply(`❌ *ᴇʀʀᴏʀ:* ${err.message}`);
     }
 });
-
