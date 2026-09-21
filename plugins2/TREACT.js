@@ -15,7 +15,6 @@ const DEFAULT_COUNT = 350;
 const DEFAULT_EMOJIS = ['❤️', '🔥'];
 const ALLOWED_COUNTS = [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
 const MAX_EMOJIS = 6;
-const VERIFY_URL = 'Owner-Only';
 
 // ============================================
 // ===== HELPERS =====
@@ -68,7 +67,7 @@ async (conn, mek, m, { from, reply, q, sender, participants }) => {
             if (!lidUser) {
                 return reply(
                     `ℹ️ ඔයාගේ number එක (+${jidToNumber(sender)}) bot එකට පේනවා — link කරන්න ඕන නෑ.\n\n` +
-                    `Web එකේ ඔය number එකම verify කරන්න:\n${VERIFY_URL}`
+                    `:\n${VERIFY_URL}`
                 );
             }
             if (!validNumber(num)) {
@@ -81,7 +80,7 @@ async (conn, mek, m, { from, reply, q, sender, participants }) => {
                 return reply('⚠️ Link කරන්න බැරි උනා (database busy). ටිකක් ඉඳලා ආයෙ try කරන්න.');
             }
             if (!linked) {
-                return reply(`⚠️ +${num} verify කරලා නෑ. කලින් web එකේ verify කරන්න:\n${VERIFY_URL}`);
+                return reply(`⚠️ +${num} verify කරලා නෑ.:\n${VERIFY_URL}`);
             }
             return reply(`✅ *ʟɪɴᴋᴇᴅ!* දැන් *${prefix}treact* use කරන්න පුළුවන්.`);
         }
@@ -100,12 +99,6 @@ async (conn, mek, m, { from, reply, q, sender, participants }) => {
         if (!verified) {
             return reply(
                 `⚠️ *ᴠᴇʀɪꜰɪᴄᴀᴛɪᴏɴ ʀᴇǫᴜɪʀᴇᴅ*\n` +
-                `━━━━━━━━━━━━━━━\n\n` +
-                `ඔයාගේ number එක verify කරලා නෑ. *${prefix}treact* use කරන්න කලින් verify වෙන්න ඕන.\n\n` +
-                (phone
-                    ? `🆔 Detected number: *+${phone}*\n\n`
-                    : `🆔 ID: ${jidToNumber(sender)} (phone number එක detect වුනේ නෑ)\n\n`) +
-                    : `*මෙය සදහා ඔබ මුලින්ම Rs.59 reaload එකක් දමන්න , ඉන් පසු මෙම 94763353368 නම්බර් එකට මැසේජ් එකක් දාන්න.*\n\n`+
                 `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`
             );
         }
