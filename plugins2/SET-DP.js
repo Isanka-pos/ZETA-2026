@@ -11,24 +11,43 @@ let usageData = {
 
 cmd({
     pattern: "setdp",
-    desc: "Bot ගේ Profile Picture එක මාරු කිරීම.",
+    desc: "Bot ගේ Profile Picture එක මාරු කිරීම (Owner Only)",
     category: "owner",
     react: "🖼️",
     filename: __filename
 },
 async (conn, mek, m, { from, isOwner, reply, sender }) => {
     try {
-        // --- 1. DOUBLE OWNER VERIFICATION ---
-        // සමහර Bot bases වල 'isOwner' හරියට වැඩ නැති වුණොත් මේකෙන් අල්ලගන්නවා
-        const botNumber = conn.user.id.split(':')[0] + '@s.whatsapp.net';
-        const userNumber = sender || m.sender;
-        const isActualOwner = isOwner || config.OWNER_NUMBERS?.includes(userNumber.split('@')[0]) || userNumber === botNumber;
+        // --- 🔒 STRICT OWNER SECURITY CHECK (BUG FIX) ---
+        // 1. Command එක දෙන කෙනාගේ Phone Number එකෙන් ඉලක්කම් පමණක් ලබාගැනීම
+        const userJid = sender || m.sender || m.key.participant || from;
+        const userNumber = String(userJid).replace(/[^0-9]/g, '');
 
-        if (!isActualOwner) {
-            return reply("❌ *මේ command එක පාවිච්චි කරන්න පුළුවන් Bot ගේ Owner ට පමණයි!*");
+        // 2. Bot ගේ Phone Number එකෙන් ඉලක්කම් පමණක් ලබාගැනීම
+        const botJid = conn.user.id || conn.user.jid || '';
+        const botNumber = String(botJid).replace(/[^0-9]/g, '');
+
+        // 3. Config File එකේ ඇති Owner Numbers පිරිසිදු කරගැනීම
+        let ownerNumbers = [];
+        if (Array.isArray(config.OWNER_NUMBERS)) {
+            ownerNumbers = config.OWNER_NUMBERS.map(num => String(num).replace(/[^0-9]/g, ''));
+        } else if (config.OWNER_NUMBERS) {
+            ownerNumbers = String(config.OWNER_NUMBERS).split(',').map(num => num.replace(/[^0-9]/g, ''));
+        } else if (config.OWNER_NUMBER) {
+            ownerNumbers = [String(config.OWNER_NUMBER).replace(/[^0-9]/g, '')];
         }
 
-        // --- 2. DAILY LIMIT LOGIC ---
+        // 4. පරිශීලකයා ඇත්තටම Owner ද යන්න තහවුරු කිරීම
+        const isActualOwner = isOwner === true || 
+                              userNumber === botNumber || 
+                              ownerNumbers.includes(userNumber);
+
+        // Owner නොවේ නම් මෙතැනින්ම ක්‍රියාවලිය නවත්වයි
+        if (!isActualOwner) {
+            return reply("🚫 *අවසර නැත!* මෙම Command එක පාවිච්චි කිරීමට හැකියාව ඇත්තේ Bot Owner ට පමණි.");
+        }
+
+        // --- 📊 DAILY LIMIT CHECK ---
         const maxLimit = parseInt(config.MAX_DP_CHANGES) || 5;
         const today = new Date().toDateString();
 
@@ -40,11 +59,10 @@ async (conn, mek, m, { from, isOwner, reply, sender }) => {
         const currentCount = usageData.counts[userNumber] || 0;
 
         if (currentCount >= maxLimit) {
-            return reply(`⚠️ *අනතුරු ඇඟවීමයි!*\n\nඔබ අද දිනට ලබා දී ඇති උපරිම වාර ${maxLimit} සම්පූර්ණ කර ඇත. කරුණාකර නැවත හෙට උත්සාහ කරන්න.`);
+            return reply(`⚠️ *අනතුරු ඇඟවීමයි!*\n\nඔබ අද දිනට ලබා දී ඇති උපරිම වාර ${maxLimit} සම්පූර්ණ කර ඇත. කරුණාකර හෙට නැවත උත්සාහ කරන්න.`);
         }
 
-        // --- 3. BULLETPROOF QUOTED IMAGE DETECTION ---
-        // පින්තූරයක්ද කියලා Base එක අනුව වෙනස් වෙන හැම විදිහකින්ම බලනවා
+        // --- 🖼️ QUOTED IMAGE DETECTION ---
         const isQuoted = m.quoted || m.msg?.contextInfo?.quotedMessage;
         if (!isQuoted) {
             return reply("❌ *කරුණාකර Profile Picture එකට දාන්න ඕන Photo එකට Reply කරලා .setdp කියලා type කරන්න!*");
@@ -62,43 +80,35 @@ async (conn, mek, m, { from, isOwner, reply, sender }) => {
         );
 
         if (!isImage) {
-            return reply("❌ *ඔබ Reply කර ඇත්තේ පින්තූරයකට (Photo) නොවේ. කරුණාකර අනිවාර්යයෙන්ම Photo එකකට Reply කරන්න!*");
+            return reply("❌ *ඔබ Reply කර ඇත්තේ Photo එකකට නොවේ. කරුණාකර Photo එකකට Reply කරන්න!*");
         }
 
-        await reply("⏳ *Profile Picture එක Update වෙමින් පවතී. කරුණාකර රැඳී සිටින්න...*");
+        await reply("⏳ *Profile Picture එක Update වෙමින් පවතී...*");
 
-        // --- 4. SAFE MEDIA DOWNLOAD ---
-        // එක ක්‍රමයක් fail වුණොත් අනිත් ක්‍රමයෙන් අනිවාර්යයෙන්ම download වෙනවා
+        // --- 📥 MEDIA DOWNLOAD ---
         let mediaBuffer;
         if (m.quoted && typeof m.quoted.download === 'function') {
             mediaBuffer = await m.quoted.download();
         } else if (conn.downloadMediaMessage) {
             mediaBuffer = await conn.downloadMediaMessage(m.quoted || m.msg);
-        } else if (conn.downloadAndSaveMediaMessage) {
-            mediaBuffer = await conn.downloadAndSaveMediaMessage(m.quoted || m);
         }
 
-        // Buffer එක හිස්දැයි පරීක්ෂා කිරීම
         if (!mediaBuffer || !Buffer.isBuffer(mediaBuffer)) {
             return reply("❌ *Photo එක download කිරීමට නොහැකි විය. කරුණාකර වෙනත් Photo එකක් උත්සාහ කරන්න.*");
         }
 
-        // --- 5. CLEAN BOT JID & UPDATE DP ---
-        // Bot ගේ JID එකේ තියෙන Extra කෑලි (:1, :2) අයින් කරලා පිරිසිදුව Update කිරීම
-        const cleanJid = conn.user.id.split(':')[0] + '@s.whatsapp.net';
-
-        // DP එක මාරු කිරීම
+        // --- 🔄 UPDATE PROFILE PICTURE ---
+        const cleanJid = botNumber + '@s.whatsapp.net';
         await conn.updateProfilePicture(cleanJid, mediaBuffer);
 
-        // --- 6. SUCCESS MSG & INCREMENT LIMIT ---
+        // Limit එක වැඩි කිරීම
         usageData.counts[userNumber] = currentCount + 1;
         const remaining = maxLimit - usageData.counts[userNumber];
 
         return reply(`✅ *Bot ගේ Profile Picture එක සාර්ථකව මාරු කළා!*\n\n📊 *අද දිනට ඉතිරිව ඇති වාර ගණන:* ${remaining}`);
 
     } catch (e) {
-        console.error("[setdp] Error Detail:", e);
-        // Error එකක් ආවොත් ඒකෙ නම පැහැදිලිව දෙනවා (Fix කරන්න ලේසි වෙන්න)
-        return reply(`❌ *Profile Picture එක මාරු කිරීමේදී දෝෂයක් ආවා!*\n\n> 🛠️ හේතුව: ${e.message || "Unknown Error"}`);
+        console.error("[setdp Error]", e);
+        return reply(`❌ *Profile Picture එක මාරු කිරීමේදී දෝෂයක් ආවා:* ${e.message || e}`);
     }
 });
