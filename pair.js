@@ -37,7 +37,7 @@ const PANEL_BASE_URL = process.env.PANEL_BASE_URL
     || (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : 'https://<your-app>.up.railway.app');
 const SESSION_BASE_PATH = './sessions';
 // MEMORY FIX: no TTL before => this cache grew forever. 10 min TTL is plenty for retry counters.
-const msgRetryCounterCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
+const msgRetryCounterCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 5000 });
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -580,6 +580,8 @@ const sessionChats = {};
 // Now stores a short md5 hash per file instead.
 const crypto = require('crypto');
 const fileCache = {};
+const savingSessions = {};   // sessionId -> true while a Mongo save is in flight
+const pendingResave = {};    // sessionId -> true if another save was requested mid-save
 const hashContent = (str) => crypto.createHash('md5').update(str).digest('hex');
 function clearFileCache(sessionId) {
     const prefix = sessionId + ':';
@@ -593,17 +595,17 @@ const saveDebounceTimers = {};
 // process ekak eken aye Mongo ekata resurrect wenna epa kiyala.
 const permanentlyDeletedSessions = new Set();
 // MEMORY FIX: 30 min -> 10 min, no deep clones. Only filled when ANTIDELETE is on (see messages.upsert).
-const msgTextCache = new NodeCache({ stdTTL: 60 * 10, checkperiod: 120, useClones: false });
+const msgTextCache = new NodeCache({ stdTTL: 60 * 10, checkperiod: 120, useClones: false, maxKeys: 5000 });
 
 // ── PERFORMANCE CACHES ──
 // Avoids hitting MongoDB / WhatsApp servers on every single message.
-const settingsCache = new NodeCache({ stdTTL: 30, useClones: false });      // per-user settings
+const settingsCache = new NodeCache({ stdTTL: 30, useClones: false, maxKeys: 500 });      // per-user settings
 // plugins/*.js walata (SETTING.js wage) mema cache eka reach karanna baha (module scope
 // wenas nisa) — e nisa global ekakata expose karanawa. .autoreply / .setting / toggle
 // commands walin settings save kalath ITHAMA WELAWATA reflect wenna meka one (30s wait
 // karanna one na).
 global.settingsCache = settingsCache;
-const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false }); // per-group metadata
+const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false, maxKeys: 1000 }); // per-group metadata
 
 // Tracks reconnect attempts per session so we can back off instead of
 // hammering WhatsApp / the process every few seconds (this is what was
@@ -693,33 +695,61 @@ async function restoreSession(sessionId, sessionPath) {
     }
 }
 
+// mtime cache so we skip re-reading files that haven't changed on disk —
+// avoids loading the whole (potentially hundreds-of-files) auth folder into
+// memory on every single debounced save.
+const fileMtimeCache = {};
+
 async function saveSession(sessionId, sessionPath) {
+    if (savingSessions[sessionId]) {
+        // A save is already running for this session — mark that another
+        // one is needed once it finishes, instead of stacking up reads.
+        pendingResave[sessionId] = true;
+        return;
+    }
+    savingSessions[sessionId] = true;
     try {
         if (permanentlyDeletedSessions.has(sessionId)) return;
         if (!fs.existsSync(sessionPath)) return;
         const files = await fs.readdir(sessionPath);
-        let data = {};
+        const changed = {};
         let hasChanges = false;
 
         for (const file of files) {
             try {
-                const content = await fs.readFile(path.join(sessionPath, file), 'utf-8');
+                const filePath = path.join(sessionPath, file);
+                const stat = await fs.stat(filePath);
+                const mtimeKey = `${sessionId}:${file}`;
+                if (fileMtimeCache[mtimeKey] === stat.mtimeMs) continue; // unchanged, skip read entirely
+
+                const content = await fs.readFile(filePath, 'utf-8');
                 const cacheKey = `${sessionId}:${file}`;
                 const h = hashContent(content);
                 if (fileCache[cacheKey] !== h) {
                     fileCache[cacheKey] = h;
+                    changed[file] = content;
                     hasChanges = true;
                 }
-                data[file] = content;
+                fileMtimeCache[mtimeKey] = stat.mtimeMs;
             } catch (e) {}
         }
 
         if (!hasChanges) return;
 
-        await Session.findOneAndUpdate({ sessionId }, { data }, { upsert: true });
-        console.log('💾 𝐒𝐀𝐕𝐄𝐃:', sessionId);
+        // Only write the files that actually changed (dot-notation $set),
+        // instead of reading+resending the entire auth folder every time.
+        const setPayload = {};
+        for (const file in changed) setPayload[`data.${file}`] = changed[file];
+        await Session.findOneAndUpdate({ sessionId }, { $set: setPayload }, { upsert: true });
+        console.log('💾 𝐒𝐀𝐕𝐄𝐃:', sessionId, `(${Object.keys(changed).length} file(s))`);
     } catch (err) {
         console.error('𝐒𝐀𝐕𝐄SES𝐒𝐈𝐎𝐍 error:', err);
+    } finally {
+        delete savingSessions[sessionId];
+        if (pendingResave[sessionId]) {
+            delete pendingResave[sessionId];
+            saveSession(sessionId, sessionPath); // catch up on anything that arrived mid-save
+        }
     }
 }
 
@@ -730,7 +760,7 @@ function debouncedSaveSession(sessionId, sessionPath) {
     saveDebounceTimers[sessionId] = setTimeout(async () => {
         delete saveDebounceTimers[sessionId];
         await saveSession(sessionId, sessionPath);
-    }, 2000);
+    }, 5000); // widened from 2s — with mtime-skip this coalesces busy-session key writes further
 }
 
 // ── GLOBAL REACTION EMITTER HELPER FOR CHANNELS ──
@@ -2226,6 +2256,10 @@ app.post('/api/admin/send-message', requireAdminKey, async (req, res) => {
         if (sessionChats[sessionId]) {
             const existing = sessionChats[sessionId].get(jid) || { jid, isGroup: jid.endsWith('@g.us'), name: jid.split('@')[0] };
             sessionChats[sessionId].set(jid, { ...existing, lastMsg: text.trim().slice(0, 80), fromMe: true, ts: Date.now() });
+            if (sessionChats[sessionId].size > 60) {
+                const oldestKey = [...sessionChats[sessionId].entries()].sort((a, b) => a[1].ts - b[1].ts)[0][0];
+                sessionChats[sessionId].delete(oldestKey);
+            }
         }
 
         res.json({ success: true });
@@ -2270,18 +2304,57 @@ const keepAliveServer = () => {
     }, 60000); 
 };
 
-// ── MEMORY MONITOR ──
-// At 50 sessions, memory creeping up silently is what leads to a surprise
-// Killed a few hours/days later. This logs usage every 5 min so it's
-// visible in Railway logs before it becomes a crash.
+// ── MEMORY MONITOR / WATCHDOG ──
+// Checks RSS every 30s (not just every 5 min — R14 can climb from fine to
+// over-quota inside 30s under load, so a 5 min log alone is too slow to
+// react). Two thresholds, both configurable via env vars:
+//   MEMORY_SOFT_LIMIT_MB (default 800): trim caches to relieve pressure.
+//   MEMORY_HARD_LIMIT_MB (default 950): stop accepting new pair requests and
+//     self-restart via the existing gracefulShutdown() flow (which saves
+//     every session to Mongo first) — so we exit cleanly BEFORE crossing
+//     1000MB / getting SIGKILL'd mid-write, instead of after.
+const MEMORY_SOFT_LIMIT_MB = parseInt(process.env.MEMORY_SOFT_LIMIT_MB, 10) || 800;
+const MEMORY_HARD_LIMIT_MB = parseInt(process.env.MEMORY_HARD_LIMIT_MB, 10) || 950;
+let lastPlainLogAt = 0;
+
 const memoryMonitor = () => {
     setInterval(() => {
         const mem = process.memoryUsage();
         const rssMB = Math.round(mem.rss / 1024 / 1024);
         const heapMB = Math.round(mem.heapUsed / 1024 / 1024);
         const extMB = Math.round((mem.external + mem.arrayBuffers) / 1024 / 1024);
-        console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${Object.keys(activeSockets).length}`);
-    }, 5 * 60 * 1000);
+        const activeCount = Object.keys(activeSockets).length;
+
+        if (rssMB >= MEMORY_HARD_LIMIT_MB) {
+            console.log(`🛑 Memory: RSS ${rssMB}MB >= hard limit ${MEMORY_HARD_LIMIT_MB}MB — restarting cleanly to stay under quota.`);
+            gracefulShutdown('MEMORY_LIMIT');
+            return;
+        }
+
+        if (rssMB >= MEMORY_SOFT_LIMIT_MB) {
+            console.log(`⚠️ Memory: RSS ${rssMB}MB >= soft limit ${MEMORY_SOFT_LIMIT_MB}MB — trimming caches.`);
+            msgTextCache.flushAll();
+            groupMetaCache.flushAll();
+            settingsCache.flushAll();
+            for (const sid in sessionChats) {
+                const chatMap = sessionChats[sid];
+                if (chatMap.size > 20) {
+                    const sorted = [...chatMap.entries()].sort((a, b) => a[1].ts - b[1].ts);
+                    for (let i = 0; i < sorted.length - 20; i++) chatMap.delete(sorted[i][0]);
+                }
+            }
+            if (global.gc) global.gc(); // only available if started with --expose-gc
+            console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${activeCount}`);
+            lastPlainLogAt = Date.now();
+            return;
+        }
+
+        // Below both thresholds — just log every ~5 min like before, no action needed.
+        if (Date.now() - lastPlainLogAt >= 5 * 60 * 1000) {
+            console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${activeCount}`);
+            lastPlainLogAt = Date.now();
+        }
+    }, 30 * 1000);
 };
 
 app.listen(PORT, async () => {
