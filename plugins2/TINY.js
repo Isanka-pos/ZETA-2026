@@ -7,7 +7,9 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_BASE = 'https://tinyurl.com/api-create.php';
+const API_BASE = 'https://sasa-dev-api.xyz/api/tools/tinyurl';
+const API_KEY = 'Sasa_Dev_Api_e101b64c0549417f720ec1a9fb4f2b938a0214aa';
+const DEFAULT_ALIAS = 'zeta-mini';
 
 // ============================================
 // ===== STYLISH FONT HELPER =====
@@ -31,37 +33,58 @@ function bar(percent, width = 14) {
     return '▰'.repeat(filled) + '▱'.repeat(Math.max(0, width - filled));
 }
 
-// ============================================
-// ===== HELPER FUNCTIONS =====
-// ============================================
-
-function isValidUrl(str) {
-    try {
-        const u = new URL(str);
-        return u.protocol === 'http:' || u.protocol === 'https:';
-    } catch (_) {
-        return false;
-    }
+function extractUrl(text) {
+    if (!text) return null;
+    const match = text.match(/(https?:\/\/[^\s]+)/gi);
+    return match ? match[0] : null;
 }
 
-async function shortenUrl(targetUrl) {
-    const apiUrl = `${API_BASE}?url=${encodeURIComponent(targetUrl)}`;
+function parseShortUrl(data) {
+    if (!data) return null;
+    if (typeof data === 'string' && data.startsWith('http')) return data.trim();
+    if (typeof data === 'object') {
+        const url = data.result || data.shorturl || data.url || data.data || data.result?.url;
+        if (typeof url === 'string' && url.startsWith('http')) return url.trim();
+    }
+    return null;
+}
 
-    const res = await axios.get(apiUrl, {
-        headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            Accept: 'text/plain'
+async function shortenUrl(targetUrl, customAlias) {
+    try {
+        const res = await axios.get(API_BASE, {
+            params: {
+                apikey: API_KEY,
+                url: targetUrl,
+                alias: customAlias
+            },
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            },
+            timeout: 30000
+        });
+
+        const shortUrl = parseShortUrl(res.data);
+        if (shortUrl) return { url: shortUrl, aliasUsed: customAlias };
+
+    } catch (e) {
+        console.log('[TINYURL] Primary alias unavailable, retrying with unique alias...');
+    }
+
+    const fallbackAlias = `${customAlias}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const resFallback = await axios.get(API_BASE, {
+        params: {
+            apikey: API_KEY,
+            url: targetUrl,
+            alias: fallbackAlias
         },
         timeout: 30000
     });
 
-    const shortUrl = String(res.data || '').trim();
-
-    if (!shortUrl || !shortUrl.startsWith('http')) {
-        throw new Error('TinyURL did not return a valid link');
+    const finalUrl = parseShortUrl(resFallback.data);
+    if (!finalUrl) {
+        throw new Error('API එකෙන් සාර්ථක Short Link එකක් ලබාදීමට නොහැකි විය.');
     }
-
-    return shortUrl;
+    return { url: finalUrl, aliasUsed: fallbackAlias };
 }
 
 // ============================================
@@ -71,56 +94,119 @@ async function shortenUrl(targetUrl) {
 cmd(
     {
         pattern: 'tinyurl',
-        desc: 'Shorten a long URL using TinyURL',
+        desc: 'Shorten URLs with optional QR Code Button',
         category: 'tools',
         react: '🔗',
         filename: __filename
     },
-    async (conn, mek, m, { from, reply, args }) => {
+    async (conn, mek, m, { from, reply, args, q }) => {
         try {
             const prefix = config.PREFIX || '.';
-            const targetUrl = args.join(' ').trim();
+            
+            let targetUrl = null;
+            let userAlias = DEFAULT_ALIAS;
+            let forceQR = false;
+
+            // -qr එකතු කර ඇත්දැයි බලන්න (උදා: .tinyurl <url> -qr)
+            if (q.includes('-qr')) {
+                forceQR = true;
+            }
+
+            const quotedText = m.quoted && (m.quoted.text || m.quoted.conversation);
+            
+            if (args.length > 0) {
+                const extracted = extractUrl(args[0]);
+                if (extracted) {
+                    targetUrl = extracted;
+                    if (args[1] && args[1] !== '-qr') userAlias = args[1].trim();
+                } else {
+                    targetUrl = extractUrl(q);
+                }
+            } else if (quotedText) {
+                targetUrl = extractUrl(quotedText);
+            }
 
             if (!targetUrl) {
                 return reply(
-                    `🔗 ${sc('tinyurl shortener')}\n\n` +
-                    `${sc('usage')}:\n` +
-                    `${prefix}tinyurl <url>\n\n` +
-                    `${sc('example')}:\n` +
-                    `${prefix}tinyurl https://example.com/very/long/link\n\n` +
+                    `🔗 *${sc('tinyurl shortener')}*\n\n` +
+                    `📌 *${sc('usage')}:*\n` +
+                    `• \`${prefix}tinyurl <url>\`\n` +
+                    `• \`${prefix}tinyurl <url> <alias>\`\n` +
+                    `• \`${prefix}tinyurl <url> -qr\` (QR එකත් එක්කම යැවීමට)\n\n` +
                     `✨ ${sc('powered by')} ᴢᴇᴛᴀ ᴍᴅ`
                 );
             }
 
-            if (!isValidUrl(targetUrl)) {
-                return reply(`❌ ${sc('invalid url')}. ${sc('example')}: ${prefix}tinyurl https://example.com`);
-            }
+            await conn.sendMessage(from, { react: { text: '⏳', key: mek.key } });
 
             const loading = await reply(
                 `🔗 ${sc('shortening link')}...\n\n` +
-                `${bar(35)} 35%\n` +
-                `⚡ ${sc('contacting tinyurl')}...`
+                `${bar(40)} 40%\n` +
+                `⚡ ${sc('generating alias')}: *${userAlias}*...`
             );
 
             const startedAt = Date.now();
 
             try {
-                const shortUrl = await shortenUrl(targetUrl);
-                const elapsedMs = Date.now() - startedAt;
-                const elapsedSec = (elapsedMs / 1000).toFixed(2);
+                const result = await shortenUrl(targetUrl, userAlias);
+                const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
 
-                const message =
-                    `🔗 ${sc('link shortened')} ✅\n` +
+                // User කෙලින්ම -qr කියා තිබුණොත් පින්තූරය යැවීම
+                if (forceQR) {
+                    const qrApiUrl = `https://sasa-dev-api.xyz/api/qrcode?apikey=${API_KEY}&text=${encodeURIComponent(result.url)}&format=png`;
+                    
+                    const imageCaption =
+                        `🔗 *${sc('link shortened')}* ✅\n\n` +
+                        `🌐 *${sc('original')}*:\n${targetUrl}\n\n` +
+                        `✂️ *${sc('short link')}*:\n${result.url}\n\n` +
+                        `🏷️ *${sc('alias')}*: ${result.aliasUsed}\n` +
+                        `⚡ *${sc('speed')}*: ${elapsedSec}s\n\n` +
+                        `✨ ${sc('powered by')} ᴢᴇᴛᴀ ᴍᴅ`;
+
+                    await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                    await conn.sendMessage(from, { image: { url: qrApiUrl }, caption: imageCaption }, { quoted: mek });
+                    return conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
+                }
+
+                // සාමාන්‍ය අවස්ථාවලදී Text + Button යැවීම
+                const textMessage =
+                    `🔗 *${sc('link shortened successfully')}* ✅\n` +
                     `${bar(100)} 100%\n\n` +
-                    `🌐 ${sc('original')}:\n${targetUrl}\n\n` +
-                    `✂️ ${sc('short link')}:\n${shortUrl}\n\n` +
-                    `⚡ ${sc('speed')}: ${elapsedSec}s\n\n` +
+                    `🌐 *${sc('original')}*:\n${targetUrl}\n\n` +
+                    `✂️ *${sc('short link')}*:\n${result.url}\n\n` +
+                    `🏷️ *${sc('alias')}*: ${result.aliasUsed}\n` +
+                    `⚡ *${sc('speed')}*: ${elapsedSec}s\n\n` +
+                    `🔲 *QR Code එක ලබාගැනීමට පහත Button එක ඔබන්න:* \n` +
+                    `\n\`${prefix}qrgen${result.url}\`\n\n` +
                     `✨ ${sc('powered by')} ᴢᴇᴛᴀ ᴍᴅ`;
 
+                // Interactive Button Structure
+                const buttons = [
+                    { buttonId: `${prefix}qrgen ${result.url}`, buttonText: { displayText: '🔲 Get QR Code' }, type: 1 }
+                ];
+
+                const buttonPayload = {
+                    text: textMessage,
+                    footer: '𝐙𝐄𝐓𝐀 𝐌𝐃 — 𝐀𝐞𝐬𝐭𝐡𝐚𝐭𝐢𝐜 𝐐𝐮𝐞𝐞𝐧',
+                    buttons: buttons,
+                    headerType: 1
+                };
+
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
-                await reply(message);
+                
+                try {
+                    // Button එක සමඟ යැවීම
+                    await conn.sendMessage(from, buttonPayload, { quoted: mek });
+                } catch (btnErr) {
+                    // Bot Base එකේ Buttons Support නැත්නම් සාමාන්‍ය Text එක ලෙස යැවීම
+                    await reply(textMessage);
+                }
+
+                await conn.sendMessage(from, { react: { text: '✅', key: mek.key } });
+
             } catch (err) {
                 await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+                await conn.sendMessage(from, { react: { text: '❌', key: mek.key } });
                 await reply(`❌ ${sc('shortening failed')}: ${err.message}`);
             }
         } catch (error) {
