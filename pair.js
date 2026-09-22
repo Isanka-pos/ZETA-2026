@@ -699,6 +699,12 @@ async function restoreSession(sessionId, sessionPath) {
 // avoids loading the whole (potentially hundreds-of-files) auth folder into
 // memory on every single debounced save.
 const fileMtimeCache = {};
+// Tracks which files we last saw on disk per session, so that when Baileys
+// deletes/rotates a signal-session file locally, we $unset it from Mongo
+// too — otherwise restoreSession() resurrects the stale file on next
+// restart and libsignal decrypts with an old, already-closed session
+// (causes "Bad MAC" errors).
+const knownSessionFiles = {};
 
 async function saveSession(sessionId, sessionPath) {
     if (savingSessions[sessionId]) {
@@ -712,6 +718,7 @@ async function saveSession(sessionId, sessionPath) {
         if (permanentlyDeletedSessions.has(sessionId)) return;
         if (!fs.existsSync(sessionPath)) return;
         const files = await fs.readdir(sessionPath);
+        const fileSet = new Set(files);
         const changed = {};
         let hasChanges = false;
 
@@ -734,14 +741,31 @@ async function saveSession(sessionId, sessionPath) {
             } catch (e) {}
         }
 
-        if (!hasChanges) return;
+        // Files that were tracked before but are no longer on disk — Baileys
+        // removed/rotated them (closed signal session, spent pre-key, etc).
+        // These must be $unset from Mongo, not left behind.
+        const previouslyKnown = knownSessionFiles[sessionId];
+        const removed = previouslyKnown ? [...previouslyKnown].filter(f => !fileSet.has(f)) : [];
+        knownSessionFiles[sessionId] = fileSet;
 
-        // Only write the files that actually changed (dot-notation $set),
-        // instead of reading+resending the entire auth folder every time.
-        const setPayload = {};
-        for (const file in changed) setPayload[`data.${file}`] = changed[file];
-        await Session.findOneAndUpdate({ sessionId }, { $set: setPayload }, { upsert: true });
-        console.log('💾 𝐒𝐀𝐕𝐄𝐃:', sessionId, `(${Object.keys(changed).length} file(s))`);
+        if (!hasChanges && removed.length === 0) return;
+
+        const update = {};
+        if (hasChanges) {
+            update.$set = {};
+            for (const file in changed) update.$set[`data.${file}`] = changed[file];
+        }
+        if (removed.length) {
+            update.$unset = {};
+            for (const file of removed) {
+                update.$unset[`data.${file}`] = '';
+                delete fileCache[`${sessionId}:${file}`];
+                delete fileMtimeCache[`${sessionId}:${file}`];
+            }
+        }
+
+        await Session.findOneAndUpdate({ sessionId }, update, { upsert: true });
+        console.log('💾 𝐒𝐀𝐕𝐄𝐃:', sessionId, `(${Object.keys(changed).length} changed, ${removed.length} removed)`);
     } catch (err) {
         console.error('𝐒𝐀𝐕𝐄SES𝐒𝐈𝐎𝐍 error:', err);
     } finally {
