@@ -37,7 +37,7 @@ async (conn, mek, m, { from, reply, args }) => {
             return reply(`⚠️ ${bold('Karunakara Channel Link ekak laba denna!')}
 
 ${bold('Usage:')}
-${bold(`${prefix}cjid <channel_link> *චැනල් ලින්ක් එක දාන්න 🤫*`)}
+${bold(`${prefix}cjid <channel_link> *චැනල් ලින්ක් එක දාපන් 🤫*`)}
 
 ${bold('Example:')}
 ${bold(`${prefix}cjid https://whatsapp.com/channel/0029VaXXXXXX`)}
