@@ -120,6 +120,7 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, prefix, isOwner,
 │ ${prefix}alwaysonline on / off
 │ ${prefix}autoreply on / off / add / del
 │ ${prefix}setchannel / delchannel / channels
+│ ${prefix}setdp
 │
 ├✍️ *TEXT SETTINGS*
 │ ${prefix}setprefix [key]
@@ -133,7 +134,7 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, prefix, isOwner,
 │ ${prefix}blacklist remove [number]
 │
 ╰───────────────◉
-> *© POWERED BY ${s.BOT_NAME || config.BOT_NAME || 'DCT-MD'} FREE BOT ┃ ⚖️*`;
+> *© POWERED BY ${s.BOT_NAME || config.BOT_NAME || 'ZETA-MD'} FREE BOT ┃ ⚖️*`;
 
         await sock.sendMessage(from, { text: msg, mentions: [targetBotJid] }, { quoted: mek });
     } catch (e) {
