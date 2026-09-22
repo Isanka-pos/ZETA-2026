@@ -777,14 +777,46 @@ async function saveSession(sessionId, sessionPath) {
     }
 }
 
+// 🛠️ FIX (Bad MAC Error / session desync — pt.2):
+// The old version only had a trailing-edge debounce: every keys.set() call
+// reset the 5s timer. On a busy session (messages arriving faster than
+// every 5s) the timer kept getting pushed back and NEVER fired — so the
+// Mongo backup silently starved for as long as the session stayed busy.
+// If the dyno restarted/crashed during that window (OOM kill, Heroku
+// cycling, etc — anything that skips gracefulShutdown), Mongo still had
+// the OLD session snapshot. Baileys restores that stale snapshot, but the
+// phone's ratchet had already moved forward from the unsaved local writes,
+// so decryption fails with "Bad MAC" until Baileys force-resets that
+// session. Fix: track when each session last actually saved, and if a
+// pending debounce would push a save past MAX_SAVE_WAIT since the last
+// real save, flush immediately instead of postponing again — so a busy
+// session is still guaranteed a Mongo backup at least every 10s.
+const lastSavedAt = {};
+const MAX_SAVE_WAIT = 10000;
 function debouncedSaveSession(sessionId, sessionPath) {
+    const now = Date.now();
+    const dueBy = (lastSavedAt[sessionId] || 0) + MAX_SAVE_WAIT;
+
     if (saveDebounceTimers[sessionId]) {
         clearTimeout(saveDebounceTimers[sessionId]);
     }
-    saveDebounceTimers[sessionId] = setTimeout(async () => {
+
+    const flush = async () => {
         delete saveDebounceTimers[sessionId];
+        lastSavedAt[sessionId] = Date.now();
         await saveSession(sessionId, sessionPath);
-    }, 5000); // widened from 2s — with mtime-skip this coalesces busy-session key writes further
+    };
+
+    if (dueBy <= now) {
+        // Already overdue (session has been continuously busy) — save now
+        // instead of scheduling yet another 5s postponement.
+        flush();
+        return;
+    }
+
+    // Normal case: debounce 5s, but never later than dueBy.
+    const delay = Math.min(5000, dueBy - now);
+    saveDebounceTimers[sessionId] = setTimeout(flush, delay);
 }
 
 // ── GLOBAL REACTION EMITTER HELPER FOR CHANNELS ──
