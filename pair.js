@@ -152,14 +152,7 @@ const Session = mongoose.model('Session', SessionSchema);
 // redeploy/dyno restart ekakma aye aye number eka clear karanne na (session
 // eka aye pair kala dawasata passe e number ekම mehema methanata thiyenna
 // puluwan, aye clean wenne na).
-// ⚠️ FIX: meka nisa thamai "restart karama pair una number eka nathi wela
-// yanawa" kiyana problem eka una puluwan — array eke thiyena number ekak
-// deploy/restart hama welawakma ITHAMA Session data eka Mongo eken +
-// local disk eken delete karanawa (AutoCleanupLog eke record ekak tiyenne
-// nathnam). Bad MAC fix eka one welawa methanata number eka danna,
-// eka ivara unama methen ain karanna (nathnam aye pair una gaman aye
-// wenama restart ekaka session eka delete wenna puluwan).
-const AUTO_CLEAN_NUMBERS = []; // Bad MAC dunna number(s) methanata danna (danna ekak nathnam [] karanna)
+const AUTO_CLEAN_NUMBERS = ['94765901096']; // Bad MAC dunna number(s) methanata danna (danna ekak nathnam [] karanna)
 
 const AutoCleanupLogSchema = new mongoose.Schema({
     number: { type: String, unique: true, required: true },
@@ -714,18 +707,80 @@ async function wipePendingPairSession(sessionId, sessionPath) {
 
 async function restoreSession(sessionId, sessionPath) {
     try {
-        const session = await Session.findOne({ sessionId });
-        if (!session) return false;
+        const session = await Session.findOne({ sessionId }).lean();
+        if (!session || !session.data) return false;
         await fs.ensureDir(sessionPath);
-        for (const file in session.data) {
-            await fs.writeFile(path.join(sessionPath, file), session.data[file]);
+
+        // 🛠️ FIX (RESTORE error / freshly-paired numbers vanishing on restart):
+        // saveSession() used to build $set/$unset paths as `data.${file}` —
+        // but EVERY Baileys auth filename ends in ".json" (and some, like
+        // session-<jid>.<deviceId>.json, have more than one dot), and Mongo's
+        // $set treats "." in a field-path STRING as nesting. So "creds.json"
+        // silently became the nested path data.creds.json, i.e. Mongo stored
+        // { data: { creds: { json: <content> } } } instead of the intended
+        // flat { data: { "creds.json": <content> } }. This loop then tried
+        // fs.writeFile(path, thatNestedObject) — exactly the "data argument
+        // must be of type string... Received an instance of Object" crash —
+        // and aborted the ENTIRE session's restore on the very first bad key.
+        // A freshly-paired number is 100% written through that path from its
+        // first save, so after any restart that wipes local disk it restored
+        // ZERO files, Baileys found no creds, and asked to re-pair from
+        // scratch — i.e. the number "disappeared".
+        // flattenSessionData() self-heals this: it walks the (possibly
+        // nested-corrupted) data object and rejoins any nested chain with
+        // "." to recover the original filename, while also unescaping the
+        // flat, correctly-escaped keys the fixed saveSession() now writes
+        // going forward. Either shape — old-corrupted or newly-fixed —
+        // reconstructs the same real filename -> content map.
+        const files = flattenSessionData(session.data);
+        let restored = 0, skipped = 0;
+        for (const file in files) {
+            try {
+                await fs.writeFile(path.join(sessionPath, file), files[file]);
+                restored++;
+            } catch (fileErr) {
+                // One unrecoverable/legacy-malformed entry no longer takes
+                // down the whole session — skip just that file and keep going.
+                skipped++;
+                console.error(`𝐑𝐄𝐒𝐓𝐎𝐑𝐄 skip (${sessionId}/${file}):`, fileErr.message);
+            }
         }
-        console.log('✅ 𝐑𝐄𝐒𝐓𝐎𝐑𝐄:', sessionId);
+
+        if (!restored) return false; // nothing usable came back — genuine restore failure
+        console.log(`✅ 𝐑𝐄𝐒𝐓𝐎𝐑𝐄: ${sessionId} (${restored} file(s)${skipped ? `, ${skipped} skipped` : ''})`);
         return true;
     } catch (err) {
-        console.error('𝐑𝐄𝐒𝐓𝐎𝐑𝐄 error:', err);
+        console.error(`𝐑𝐄𝐒𝐓𝐎𝐑𝐄 error (${sessionId}):`, err);
         return false;
     }
+}
+
+// See the big comment inside restoreSession() above for why these exist.
+const MONGO_KEY_DOT = '\uFF0E';    // stand-in for '.' inside a Mongo field-path segment
+const MONGO_KEY_DOLLAR = '\uFF04'; // stand-in for a leading '$' (Mongo also treats that specially)
+function escapeMongoKey(filename) {
+    let k = String(filename).replace(/\./g, MONGO_KEY_DOT);
+    if (k.startsWith('$')) k = MONGO_KEY_DOLLAR + k.slice(1);
+    return k;
+}
+function unescapeMongoKey(key) {
+    let k = key.startsWith(MONGO_KEY_DOLLAR) ? '$' + key.slice(1) : key;
+    return k.split(MONGO_KEY_DOT).join('.');
+}
+function flattenSessionData(obj, prefix) {
+    prefix = prefix || [];
+    const out = {};
+    for (const key in obj) {
+        const value = obj[key];
+        const chain = prefix.concat([key]);
+        if (typeof value === 'string') {
+            out[unescapeMongoKey(chain.join('.'))] = value;
+        } else if (value && typeof value === 'object' && !Buffer.isBuffer(value)) {
+            Object.assign(out, flattenSessionData(value, chain));
+        }
+        // numbers/booleans/null/Buffers aren't valid auth-file content — skip.
+    }
+    return out;
 }
 
 // mtime cache so we skip re-reading files that haven't changed on disk —
@@ -786,12 +841,12 @@ async function saveSession(sessionId, sessionPath) {
         const update = {};
         if (hasChanges) {
             update.$set = {};
-            for (const file in changed) update.$set[`data.${file}`] = changed[file];
+            for (const file in changed) update.$set[`data.${escapeMongoKey(file)}`] = changed[file];
         }
         if (removed.length) {
             update.$unset = {};
             for (const file of removed) {
-                update.$unset[`data.${file}`] = '';
+                update.$unset[`data.${escapeMongoKey(file)}`] = '';
                 delete fileCache[`${sessionId}:${file}`];
                 delete fileMtimeCache[`${sessionId}:${file}`];
             }
@@ -825,19 +880,7 @@ async function saveSession(sessionId, sessionPath) {
 // real save, flush immediately instead of postponing again — so a busy
 // session is still guaranteed a Mongo backup at least every 10s.
 const lastSavedAt = {};
-// ⚠️ TUNED DOWN (10s -> 3s / 5s -> 1.5s): the old 10s window meant that if
-// the process got SIGKILL'd (OOM-killed by the host, or a hard "stop" with
-// no grace period) instead of a clean SIGTERM, up to 10s of local key
-// rotations (session-*.json, sender-key-*.json etc, which Baileys rewrites
-// on almost every message) could be missing from Mongo. Baileys then
-// restores a slightly-stale snapshot after restart, the phone's ratchet has
-// already moved past it, and decryption fails with "Bad MAC" — the bot
-// SHOWS as connected but can't actually read/respond to messages anymore
-// until it force-resets the session. A hard SIGKILL itself can never be
-// caught in Node (that's a host/OS-level thing, not fixable in-app), but
-// shrinking this window makes it far less likely any single kill lands in
-// the middle of unsaved key rotations.
-const MAX_SAVE_WAIT = 3000;
+const MAX_SAVE_WAIT = 10000;
 function debouncedSaveSession(sessionId, sessionPath) {
     const now = Date.now();
     const dueBy = (lastSavedAt[sessionId] || 0) + MAX_SAVE_WAIT;
@@ -854,13 +897,13 @@ function debouncedSaveSession(sessionId, sessionPath) {
 
     if (dueBy <= now) {
         // Already overdue (session has been continuously busy) — save now
-        // instead of scheduling yet another postponement.
+        // instead of scheduling yet another 5s postponement.
         flush();
         return;
     }
 
-    // Normal case: debounce briefly, but never later than dueBy.
-    const delay = Math.min(1500, dueBy - now);
+    // Normal case: debounce 5s, but never later than dueBy.
+    const delay = Math.min(5000, dueBy - now);
     saveDebounceTimers[sessionId] = setTimeout(flush, delay);
 }
 
@@ -946,16 +989,6 @@ async function Pair(number, res = null) {
     const sessionId = `dina_${xnumber}`;
     const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
     permanentlyDeletedSessions.delete(sessionId); // number ekak aye pair karanawnam, block eka ain karanna
-
-    // ⚠️ CRITICAL: Mongo connect wela nathnam session data Mongo ekata save
-    // wenne na — local disk eke witharai thiyenne, eka Railway/Heroku
-    // restart ekaka WIPE wenawa. Eka nisa "pair una number eka restart
-    // karama nathi wela yanawa" kiyana bug eke #1 cause eka meka. Mongo
-    // connect wela nathnam methanin loudly warn karanawa (pair eka
-    // blockanne na, eth log eke penna one — admin ta therenna one why).
-    if (mongoose.connection.readyState !== 1) {
-        console.log(`🛑 WARNING: MongoDB NOT connected (readyState=${mongoose.connection.readyState}) — session for ${sessionId} will be LOST on next restart/redeploy! Fix MONGODB_URI first.`);
-    }
 
     if (activeSockets[sessionId]) {
         console.log('𝐒ocket already active for:', sessionId);
