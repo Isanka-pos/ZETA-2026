@@ -2022,6 +2022,72 @@ app.get('/api/plugin-usage/logs', requireAdminKey, async (req, res) => {
     }
 });
 
+// Single-command deep-dive — total uses, unique users, daily trend, top users,
+// and recent logs for ONE specific command (e.g. "zetagf"). pluginuse.html
+// eke "Top Plugins" tika thibba nisai methanata ekk click kala gaman methana
+// enna puluwan, nattam direct link ekakwath danna puluwan: /zetagf-usage
+app.get('/api/plugin-usage/command/:command', requireAdminKey, async (req, res) => {
+    try {
+        const command = String(req.params.command || '').toLowerCase().trim();
+        if (!command) return res.status(400).json({ success: false, error: 'Command name required.' });
+
+        const days = Math.max(1, Math.min(3650, parseInt(req.query.days) || 30));
+        const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+        const match = { command, createdAt: { $gte: since } };
+
+        const [totalCount, uniqueUsersAgg, last24hCount, topUsers, dailyTrendAgg, allTimeCount] = await Promise.all([
+            CommandUsage.countDocuments(match),
+            CommandUsage.aggregate([{ $match: match }, { $group: { _id: '$senderNumber' } }, { $count: 'count' }]),
+            CommandUsage.countDocuments({ command, createdAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } }),
+            CommandUsage.aggregate([
+                { $match: match },
+                { $group: {
+                    _id: '$senderNumber',
+                    count: { $sum: 1 },
+                    pushname: { $last: '$pushname' },
+                    lastUsed: { $max: '$createdAt' }
+                } },
+                { $sort: { count: -1 } },
+                { $limit: 15 }
+            ]),
+            CommandUsage.aggregate([
+                { $match: match },
+                { $group: {
+                    _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+                    count: { $sum: 1 }
+                } },
+                { $sort: { _id: 1 } }
+            ]),
+            CommandUsage.countDocuments({ command })
+        ]);
+
+        // Fill in zero-count days so the trend chart has no gaps (max 90 points sent to client)
+        const trendDays = Math.min(days, 90);
+        const dayMap = new Map(dailyTrendAgg.map(d => [d._id, d.count]));
+        const trend = [];
+        for (let i = trendDays - 1; i >= 0; i--) {
+            const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
+            const key = d.toISOString().slice(0, 10);
+            trend.push({ date: key, count: dayMap.get(key) || 0 });
+        }
+
+        res.json({
+            success: true,
+            command,
+            days,
+            totalCount,
+            allTimeCount,
+            last24h: last24hCount,
+            uniqueUsers: (uniqueUsersAgg[0] && uniqueUsersAgg[0].count) || 0,
+            avgPerDay: days > 0 ? Math.round((totalCount / days) * 10) / 10 : 0,
+            trend,
+            topUsers: topUsers.map(u => ({ number: u._id, pushname: u.pushname, count: u.count, lastUsed: u.lastUsed }))
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
 // Admin eken hama connected number ekakatama (thamange own WhatsApp DM ekata) broadcast ekk
 app.post('/api/broadcast', requireAdminKey, async (req, res) => {
     const { message } = req.body;
@@ -2352,6 +2418,7 @@ app.get('/mypanel', (req, res) => res.sendFile(path.join(__dirname, 'public', 'm
 app.get('/', (req, res) => res.send('Bots Server Running!'));
 app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
 app.get('/pluginuse', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pluginuse.html')));
+app.get('/zetagf-usage', (req, res) => res.sendFile(path.join(__dirname, 'public', 'zetagf-usage.html')));
 app.get('/chats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'chats.html')));
 
 const keepAliveServer = () => {
