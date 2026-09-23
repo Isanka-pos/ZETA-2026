@@ -21,9 +21,8 @@ if (global.ghostCallBlock === undefined) global.ghostCallBlock = false;
 if (global.ghostForward === undefined) global.ghostForward = false;
 if (global.secretChat === undefined) global.secretChat = false;
 if (global.antiScreenshot === undefined) global.antiScreenshot = false;
-if (global.fakeLocation === undefined) global.fakeLocation = false;
-if (global.viewOnceSaver === undefined) global.viewOnceSaver = false; // New!
-if (global.antiDeleteVault === undefined) global.antiDeleteVault = false; // New!
+if (global.viewOnceSaver === undefined) global.viewOnceSaver = false;
+if (global.antiDeleteVault === undefined) global.antiDeleteVault = false;
 
 cmd({
     pattern: "ghost",
@@ -37,18 +36,22 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         // ============================================
         // 👑 PREMIUM ACCESS CONTROL SYSTEM
         // ============================================
-        const adminNumber = '9476591096'; // මුදල් ගෙවන අයව Unlock කළ හැකි එකම අංකය
-        const isMainAdmin = m.sender.includes(adminNumber);
-        
-        let premiumUsers = JSON.parse(fs.readFileSync(premiumFile));
-        const isPremium = premiumUsers.includes(m.sender) || isMainAdmin || isOwner;
+        let premiumUsers = [];
+        try {
+            premiumUsers = JSON.parse(fs.readFileSync(premiumFile));
+        } catch (e) {
+            premiumUsers = [];
+        }
+
+        // Bot Owner ට හෝ Premium List එකේ සිටින අයට Access හිමිවේ
+        const isPremium = premiumUsers.includes(m.sender) || isOwner;
 
         const option = args[0]?.toLowerCase();
 
-        // 🔓 .ghost unlock <number> හෝ Reply (Admin ට පමණක් හැක)
+        // 🔓 .ghost unlock <number> හෝ Reply (Bot Owner ට පමණක් හැක)
         if (option === "unlock") {
-            if (!isMainAdmin) {
-                return reply(`🚫 *අවසර නැත!*\nමෙම විධානය භාවිත කළ හැක්කේ ප්‍රධාන Admin (${adminNumber}) ට පමණි.`);
+            if (!isOwner) {
+                return reply(`🚫 *අවසර නැත!*\nමෙම විධානය භාවිත කළ හැක්කේ Bot Owner ට පමණි.`);
             }
 
             const targetNumber = args[1] 
@@ -62,15 +65,35 @@ async (conn, mek, m, { args, reply, isOwner }) => {
             if (!premiumUsers.includes(targetNumber)) {
                 premiumUsers.push(targetNumber);
                 fs.writeFileSync(premiumFile, JSON.stringify(premiumUsers));
-                return reply(`✅ *Premium Unlocked!*\n${targetNumber.split('@')[0]} සඳහා සියලුම VIP Ghost Features ලබා දුන්නා. 👑`);
+                return reply(`✅ *Premium Unlocked!*\n@${targetNumber.split('@')[0]} සඳහා සියලුම VIP Ghost Features ලබා දුන්නා. 👑`);
             } else {
                 return reply("⚠️ මෙම පරිශීලකයාට දැනටමත් Premium ලබා දී ඇත.");
             }
         }
 
-        // 🚫 Premium නැති අයට Block කිරීම
+        // ============================================
+        // 🔒 PREMIUM නොවන අයට පෙනෙන CAPTION එක (LOCKED)
+        // ============================================
         if (!isPremium) {
-            return reply(`👑 *ZETA MD PREMIUM FEATURE*\n\nමෙම විශේෂාංගය Premium පරිශීලකයන්ට පමණක් සීමා කර ඇත.\n\nPremium ලබා ගැනීමට කරුණාකර ප්‍රධාන Admin අමතන්න:\n📞 *WhatsApp: +${adminNumber}*`);
+            const nonPremiumText = 
+                `🔒 *𝐙𝐄𝐓𝐀 𝐌𝐃 — 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐅𝐄𝐀𝐓𝐔𝐑𝐄*\n\n` +
+                `⛔ *ඔබට මෙම Feature එක භාවිත කිරීමට අවසර නැත!*\n\n` +
+                `✨ *Premium අගුළු ඇරීමෙන් පසු ලැබෙන පහසුකම්:* \n` +
+                ` ├ 🔷 Hide Blue Ticks\n` +
+                ` ├ 👁️ Invisible Status View\n` +
+                ` ├ ❄️ Freeze Last Seen\n` +
+                ` ├ 🔕 Stealth Call Blocker\n` +
+                ` ├ 📤 Anti-Forward Tag\n` +
+                ` ├ 💣 Secret Self-Destruct Chat\n` +
+                ` ├ 🛡️ Anti-ViewOnce / Anti-Screenshot\n` +
+                ` ├ 👁️‍🗨️ Auto ViewOnce Saver\n` +
+                ` └ 🗑️ Anti-Delete Message Vault\n\n` +
+                `👑 Premium Access ලබා ගැනීමට කරුණාකර Bot Owner සම්බන්ධ කරගන්න.`;
+
+            return await conn.sendMessage(m.chat, {
+                text: nonPremiumText,
+                footer: "𝐙𝐄𝐓𝐀 𝐌𝐃 — Access Denied 🚫"
+            });
         }
 
         // 🤫 AUTO-DELETE COMMAND TRIGGER (STEALTH CLEANER)
@@ -83,7 +106,7 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         // ============================================
         if (!global.ultimateGhostHooksApplied) {
             
-            // 1. Blue Ticks & Ghost Status Handler
+            // 1. Blue Ticks & Ghost Status
             const originalReadMessages = conn.readMessages;
             conn.readMessages = async function(keys) {
                 if (!Array.isArray(keys)) keys = [keys];
@@ -123,15 +146,13 @@ async (conn, mek, m, { args, reply, isOwner }) => {
                     if (global.viewOnceSaver) {
                         const isViewOnce = msg.message.viewOnceMessageV2 || msg.message.viewOnceMessageV2Extension;
                         if (isViewOnce) {
-                            // View Once එකක් ආපු ගමන්, එය සාමාන්‍ය මැසේජ් එකක් විදිහට Admin ගේ Inbox එකට Forward කරයි
                             await conn.sendMessage(conn.user.id, { forward: msg }, { quoted: msg });
                             await conn.sendMessage(conn.user.id, { text: `👁️‍🗨️ *View Once Saved!* (From: ${msg.key.remoteJid.split('@')[0]})` });
                         }
                     }
 
-                    // 🗑️ Anti-Delete Vault Notification
+                    // 🗑️ Anti-Delete Vault
                     if (global.antiDeleteVault && msg.message.protocolMessage && msg.message.protocolMessage.type === 14) {
-                        // යමෙකු මැසේජ් එකක් මකා දැමූ විට අල්ලා ගනී
                         await conn.sendMessage(conn.user.id, { text: `🗑️ *Anti-Delete Alert!*\n${msg.key.remoteJid.split('@')[0]} විසින් මැසේජ් එකක් "Delete for Everyone" කරන ලදී!` });
                     }
                 } catch (err) { console.error(err); }
@@ -143,7 +164,7 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         // ============================================
         // 🎛️ ACCURATE TOGGLE LOGIC
         // ============================================
-        const stateKeys = ['ghostRead', 'ghostStatus', 'freezeLastSeen', 'ghostCallBlock', 'ghostForward', 'secretChat', 'antiScreenshot', 'fakeLocation', 'viewOnceSaver', 'antiDeleteVault'];
+        const stateKeys = ['ghostRead', 'ghostStatus', 'freezeLastSeen', 'ghostCallBlock', 'ghostForward', 'secretChat', 'antiScreenshot', 'viewOnceSaver', 'antiDeleteVault'];
         
         if (option === "toggle" || option === "all") {
             const newState = !stateKeys.every(key => global[key]);
@@ -158,23 +179,15 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         else if (option === "antiscreen") global.antiScreenshot = !global.antiScreenshot;
         else if (option === "viewonce") global.viewOnceSaver = !global.viewOnceSaver;
         else if (option === "antidelete") global.antiDeleteVault = !global.antiDeleteVault;
-        else if (option === "location") {
-            global.fakeLocation = !global.fakeLocation;
-            if (global.fakeLocation) {
-                const targetJid = m.quoted ? m.quoted.sender : m.chat;
-                await conn.sendMessage(targetJid, { location: { degreesLatitude: 40.7128, degreesLongitude: -74.0060, name: "Zeta Secret Headquarters" } });
-                const confirmMsg = await conn.sendMessage(m.chat, { text: `📍 *Fake Location සක්‍රීයයි!*` });
-                setTimeout(async () => { try { await conn.sendMessage(m.chat, { delete: confirmMsg.key }); } catch (e) { } }, 5000);
-            }
-        }
 
         // ============================================
-        // 🔘 DYNAMIC UI CONTROL PANEL (PREMIUM)
+        // 🔓 UNLOCKED / PREMIUM පරිශීලකයන්ට පෙනෙන CAPTION එක & PANEL එක
         // ============================================
         const currentAllActive = stateKeys.every(key => global[key]);
 
-        const statusText = 
-            `👑 *𝐙𝐄𝐓𝐀 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐒𝐓𝐄𝐀𝐋𝐓𝐇 𝐏𝐀𝐍𝐄𝐋*\n\n` +
+        const premiumPanelText = 
+            `👑 *𝐙𝐄𝐓𝐀 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐒𝐓𝐄𝐀𝐋𝐓𝐇 𝐏𝐀𝐍𝐄𝐋*\n` +
+            `🟢 *Status:* Premium Access Active\n\n` +
             `🔷 *Blue Ticks:* ${global.ghostRead ? "🟢 ON" : "🔴 OFF"}\n` +
             `👁️ *Ghost Status:* ${global.ghostStatus ? "🟢 ON" : "🔴 OFF"}\n` +
             `❄️ *Last Seen Freeze:* ${global.freezeLastSeen ? "🟢 ON" : "🔴 OFF"}\n` +
@@ -182,24 +195,25 @@ async (conn, mek, m, { args, reply, isOwner }) => {
             `📤 *Anti-Forward:* ${global.ghostForward ? "🟢 ON" : "🔴 OFF"}\n` +
             `💣 *Secret Chat (30s):* ${global.secretChat ? "🟢 ON" : "🔴 OFF"}\n` +
             `🛡️ *Anti-Screenshot:* ${global.antiScreenshot ? "🟢 ON" : "🔴 OFF"}\n` +
-            `📍 *Fake Location:* ${global.fakeLocation ? "🟢 ON" : "🔴 OFF"}\n` +
-            `👁️‍🗨️ *ViewOnce Saver:* ${global.viewOnceSaver ? "🟢 ON" : "🔴 OFF"} *(New!)*\n` +
-            `🗑️ *Anti-Delete Vault:* ${global.antiDeleteVault ? "🟢 ON" : "🔴 OFF"} *(New!)*\n\n` +
-            `👇 *ඔබට අවශ්‍ය Feature එක Toggle කරන්න:*`;
+            `👁️‍🗨️ *ViewOnce Saver:* ${global.viewOnceSaver ? "🟢 ON" : "🔴 OFF"}\n` +
+            `🗑️ *Anti-Delete Vault:* ${global.antiDeleteVault ? "🟢 ON" : "🔴 OFF"}\n\n` +
+            `👇 *පහත බොත්තම් භාවිතයෙන් අදාළ පහසුකම් සක්‍රීය/අක්‍රීය කරන්න:*`;
 
         const buttons = [
-            { buttonId: '.ghost toggle', buttonText: { displayText: currentAllActive ? '🔴 TURN ALL OFF' : '👑 TURN ALL ON' }, type: 1 },
-            { buttonId: '.ghost read', buttonText: { displayText: global.ghostRead ? '🔷 BLUE TICK [OFF]' : '🔷 BLUE TICK [ON]' }, type: 1 },
-            { buttonId: '.ghost status', buttonText: { displayText: global.ghostStatus ? '👁️ STATUS [OFF]' : '👁️ STATUS [ON]' }, type: 1 },
-            { buttonId: '.ghost freeze', buttonText: { displayText: global.freezeLastSeen ? '❄️ LAST SEEN [OFF]' : '❄️ LAST SEEN [ON]' }, type: 1 },
-            { buttonId: '.ghost viewonce', buttonText: { displayText: global.viewOnceSaver ? '👁️‍🗨️ VIEW ONCE SAVER [OFF]' : '👁️‍🗨️ VIEW ONCE SAVER [ON]' }, type: 1 },
-            { buttonId: '.ghost antidelete', buttonText: { displayText: global.antiDeleteVault ? '🗑️ ANTI-DELETE [OFF]' : '🗑️ ANTI-DELETE [ON]' }, type: 1 },
-            { buttonId: '.ghost secret', buttonText: { displayText: global.secretChat ? '💣 SECRET CHAT [OFF]' : '💣 SECRET CHAT [ON]' }, type: 1 },
-            { buttonId: '.ghost location', buttonText: { displayText: global.fakeLocation ? '📍 FAKE LOC [OFF]' : '📍 FAKE LOC [ON]' }, type: 1 }
+            { buttonId: '.ghost toggle', buttonText: { displayText: currentAllActive ? '🔴 TURN ALL [OFF]' : '👑 TURN ALL [ON]' }, type: 1 },
+            { buttonId: '.ghost read', buttonText: { displayText: `🔷 BLUE TICK [${global.ghostRead ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost status', buttonText: { displayText: `👁️ STATUS [${global.ghostStatus ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost freeze', buttonText: { displayText: `❄️ LAST SEEN [${global.freezeLastSeen ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost call', buttonText: { displayText: `🔕 CALL BLOCK [${global.ghostCallBlock ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost forward', buttonText: { displayText: `📤 ANTI-FORWARD [${global.ghostForward ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost secret', buttonText: { displayText: `💣 SECRET CHAT [${global.secretChat ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost antiscreen', buttonText: { displayText: `🛡️ ANTI-SCREEN [${global.antiScreenshot ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost viewonce', buttonText: { displayText: `👁️‍🗨️ VIEWONCE SAVER [${global.viewOnceSaver ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 },
+            { buttonId: '.ghost antidelete', buttonText: { displayText: `🗑️ ANTI-DELETE [${global.antiDeleteVault ? '🟢 ON' : '🔴 OFF'}]` }, type: 1 }
         ];
 
         return await conn.sendMessage(m.chat, {
-            text: statusText,
+            text: premiumPanelText,
             footer: "𝐙𝐄𝐓𝐀 𝐌𝐃 — 𝐕𝐈𝐏 𝐄𝐝𝐢𝐭𝐢𝐨𝐧",
             buttons: buttons,
             headerType: 1
