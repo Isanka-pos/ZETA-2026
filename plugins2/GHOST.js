@@ -2,13 +2,14 @@
 
 const { cmd } = require('../command');
 
-// Global States සකස් කිරීම
+// Global States initialisation
 if (global.ghostRead === undefined) global.ghostRead = false;
 if (global.ghostStatus === undefined) global.ghostStatus = false;
+if (global.freezeLastSeen === undefined) global.freezeLastSeen = false;
 
 cmd({
     pattern: "ghost",
-    desc: "Ghost Blue Ticks & Ghost Status Viewer Control",
+    desc: "Interactive Toggle Ghost Blue Ticks, Status Viewer & Last Seen Freeze with Buttons",
     category: "owner",
     react: "👻",
     filename: __filename
@@ -18,76 +19,129 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         if (!isOwner) return reply("🚫 *අවසර නැත!* මෙය භාවිත කිරීමට Bot Owner ට පමණක් හැකියාව ඇත.");
 
         // ============================================
-        // 🔒 CORE SYSTEM HOOK (HIJACKING)
+        // 🔒 CORE SYSTEM HOOKS
         // ============================================
         if (!global.ghostHooksApplied) {
+            
+            // 1. Read Receipts (Blue Ticks) & Ghost Status Handler
             const originalReadMessages = conn.readMessages;
-
-            // Baileys readMessages function එක override කිරීම
             conn.readMessages = async function(keys) {
                 if (!Array.isArray(keys)) keys = [keys];
-
                 const filteredKeys = [];
 
                 for (const key of keys) {
                     const isStatus = key.remoteJid === 'status@broadcast';
-
-                    // 1. Ghost Status Viewer ON නම් Status Seen නොයවයි
-                    if (isStatus && global.ghostStatus) {
-                        continue;
-                    }
-
-                    // 2. Anti-Blue Tick ON නම් සාමාන්‍ය Messages වලට Read Receipts නොයවයි
-                    if (!isStatus && global.ghostRead) {
-                        continue;
-                    }
-
+                    if (isStatus && global.ghostStatus) continue;
+                    if (!isStatus && global.ghostRead) continue;
                     filteredKeys.push(key);
                 }
 
-                // කිසිවක් නැත්නම් function එක මෙතැනින් නවතී
                 if (filteredKeys.length === 0) return;
-
                 return originalReadMessages.apply(this, [filteredKeys]);
+            };
+
+            // 2. Last Seen Freeze & Presence Handler
+            const originalSendPresence = conn.sendPresenceUpdate;
+            conn.sendPresenceUpdate = async function(presence, to) {
+                if (global.freezeLastSeen || global.ghostRead) {
+                    if (['available', 'composing', 'recording'].includes(presence)) {
+                        return originalSendPresence.apply(this, ['unavailable', to]);
+                    }
+                }
+                return originalSendPresence.apply(this, [presence, to]);
             };
 
             global.ghostHooksApplied = true;
         }
 
         // ============================================
-        // 🎛️ COMMAND CONTROLLER
+        // 🎛️ COMMAND TOGGLE LOGIC
         // ============================================
         const option = args[0]?.toLowerCase();
 
-        if (option === "on") {
-            global.ghostRead = true;
-            global.ghostStatus = true;
-            return reply(
-                `👻 *𝐙𝐄𝐓𝐀 𝐆𝐇𝐎𝐒𝐓 𝐌𝐎𝐃𝐄 𝐀𝐂𝐓𝐈𝐕𝐀𝐓𝐄𝐃*\n\n` +
-                `✅ *Anti-Blue Tick:* මැසේජ් කියෙව්වද අන් අයට නිල් ටික් යන්නේ නැත.\n` +
-                `✅ *Ghost Status Viewer:* Statuses බැලුවද Seen වැටෙන්නේ නැත.`
-            );
-        } else if (option === "off") {
-            global.ghostRead = false;
-            global.ghostStatus = false;
-            return reply(`🔴 *Ghost Mode අක්‍රීය කළා! (දැන් සාමාන්‍ය පරිදි Blue Ticks සහ Status Seen සක්‍රීයයි).*`);
-        } else if (option === "read") {
+        // Master Toggle (සියල්ල එකවර ON / OFF කිරීම)
+        if (option === "toggle" || option === "all") {
+            const isAllActive = global.ghostRead && global.ghostStatus && global.freezeLastSeen;
+
+            if (isAllActive) {
+                global.ghostRead = false;
+                global.ghostStatus = false;
+                global.freezeLastSeen = false;
+                await conn.sendPresenceUpdate('available');
+                return reply(`🔴 *සියලුම Ghost Features අක්‍රීය කළා (OFF)!*`);
+            } else {
+                global.ghostRead = true;
+                global.ghostStatus = true;
+                global.freezeLastSeen = true;
+                await conn.sendPresenceUpdate('unavailable');
+                return reply(
+                    `👻 *සියලුම Ghost Features සක්‍රීය කළා (ON)!*\n\n` +
+                    `✅ Anti-Blue Tick\n✅ Ghost Status Viewer\n❄️ Last Seen Frozen`
+                );
+            }
+        } 
+        // Read Receipts (Blue Ticks) Toggle
+        else if (option === "read") {
             global.ghostRead = !global.ghostRead;
-            return reply(`🔷 *Anti-Blue Tick (Read Receipts):* ${global.ghostRead ? "🟢 ACTIVE" : "🔴 DISABLED"}`);
-        } else if (option === "status") {
+            return reply(`🔷 *Anti-Blue Tick:* ${global.ghostRead ? "🟢 ACTIVE (ON)" : "🔴 DISABLED (OFF)"}`);
+        } 
+        // Ghost Status Viewer Toggle
+        else if (option === "status") {
             global.ghostStatus = !global.ghostStatus;
-            return reply(`👁️ *Ghost Status Viewer:* ${global.ghostStatus ? "🟢 ACTIVE" : "🔴 DISABLED"}`);
-        } else {
-            return reply(
-                `👻 *𝐙𝐄𝐓𝐀 𝐆𝐇𝐎𝐒𝐓 & 𝐒𝐓𝐀𝐓𝐔𝐒 𝐂𝐎𝐍𝐓𝐑𝐎𝐋*\n\n` +
+            return reply(`👁️ *Ghost Status Viewer:* ${global.ghostStatus ? "🟢 ACTIVE (ON)" : "🔴 DISABLED (OFF)"}`);
+        } 
+        // Last Seen Freeze Toggle
+        else if (option === "freeze") {
+            global.freezeLastSeen = !global.freezeLastSeen;
+            if (global.freezeLastSeen) await conn.sendPresenceUpdate('unavailable');
+            else await conn.sendPresenceUpdate('available');
+            return reply(`❄️ *Last Seen Freeze:* ${global.freezeLastSeen ? "🟢 FROZEN (ON)" : "🔴 UN-FROZEN (OFF)"}`);
+        } 
+        // ============================================
+        // 🔘 ALL COMMAND BUTTONS MENU
+        // ============================================
+        else {
+            const isAllActive = global.ghostRead && global.ghostStatus && global.freezeLastSeen;
+
+            const statusMessage = 
+                `👻 *𝐙𝐄𝐓𝐀 𝐆𝐇𝐎𝐒𝐓 𝐂𝐎𝐍𝐓𝐑𝐎𝐋 𝐏𝐀𝐍𝐄𝐋* 👻\n\n` +
                 `🔷 *Blue Ticks Hidden:* ${global.ghostRead ? "🟢 ON" : "🔴 OFF"}\n` +
-                `👁️ *Ghost Status Viewer:* ${global.ghostStatus ? "🟢 ON" : "🔴 OFF"}\n\n` +
-                `📌 *භාවිතය:*\n` +
-                `• \`.ghost on\` — Feature දෙකම එකවර සක්‍රීය කරන්න\n` +
-                `• \`.ghost off\` — Feature දෙකම එකවර අක්‍රීය කරන්න\n` +
-                `• \`.ghost read\` — Blue Ticks පමණක් On/Off කරන්න\n` +
-                `• \`.ghost status\` — Status Viewer පමණක් On/Off කරන්න`
-            );
+                `👁️ *Ghost Status Viewer:* ${global.ghostStatus ? "🟢 ON" : "🔴 OFF"}\n` +
+                `❄️ *Last Seen Frozen:* ${global.freezeLastSeen ? "🟢 ON" : "🔴 OFF"}\n\n` +
+                `👇 *ඔබට අවශ්‍ය Feature එක Toggle කිරීමට Button එක Click කරන්න:*`;
+
+            // Buttons 4ම මෙහි අඩංගු කර ඇත
+            const buttons = [
+                { 
+                    buttonId: '.ghost toggle', 
+                    buttonText: { displayText: isAllActive ? '🔴 ALL GHOST OFF' : '👻 ALL GHOST ON' }, 
+                    type: 1 
+                },
+                { 
+                    buttonId: '.ghost read', 
+                    buttonText: { displayText: global.ghostRead ? '🔷 BLUE TICK [OFF]' : '🔷 BLUE TICK [ON]' }, 
+                    type: 1 
+                },
+                { 
+                    buttonId: '.ghost status', 
+                    buttonText: { displayText: global.ghostStatus ? '👁️ STATUS [OFF]' : '👁️ STATUS [ON]' }, 
+                    type: 1 
+                },
+                { 
+                    buttonId: '.ghost freeze', 
+                    buttonText: { displayText: global.freezeLastSeen ? '❄️ LAST SEEN [OFF]' : '❄️ LAST SEEN [ON]' }, 
+                    type: 1 
+                }
+            ];
+
+            const buttonMessage = {
+                text: statusMessage,
+                footer: "𝐙𝐄𝐓𝐀 𝐌𝐃 — 𝐒𝐭𝐞𝐚𝐥𝐭𝐡 𝐒𝐲𝐬𝐭𝐞𝐦",
+                buttons: buttons,
+                headerType: 1
+            };
+
+            return await conn.sendMessage(m.chat, buttonMessage, { quoted: mek });
         }
 
     } catch (e) {
@@ -95,4 +149,3 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         return reply(`❌ *Error:* ${e.message}`);
     }
 });
-
