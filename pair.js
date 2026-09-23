@@ -2428,20 +2428,57 @@ const keepAliveServer = () => {
 };
 
 // ── MEMORY MONITOR / WATCHDOG ──
-// Checks RSS every 30s (not just every 5 min — R14 can climb from fine to
-// over-quota inside 30s under load, so a 5 min log alone is too slow to
-// react). Two thresholds, both configurable via env vars:
-//   MEMORY_SOFT_LIMIT_MB (default 800): trim caches to relieve pressure.
-//   MEMORY_HARD_LIMIT_MB (default 950): stop accepting new pair requests and
-//     self-restart via the existing gracefulShutdown() flow (which saves
+// Three thresholds now instead of two, all configurable via env vars:
+//   MEMORY_SOFT_LIMIT_MB   (default 800): trim caches to relieve pressure.
+//   MEMORY_CRIT_LIMIT_MB   (default 875): soft trim wasn't enough — do a
+//     deeper trim (also flushes msgRetryCounterCache, forces gc twice) and
+//     switch the poll interval from 30s to 10s so we react fast if RSS keeps
+//     climbing toward the hard limit.
+//   MEMORY_HARD_LIMIT_MB   (default 950): stop accepting new pair requests
+//     and self-restart via the existing gracefulShutdown() flow (which saves
 //     every session to Mongo first) — so we exit cleanly BEFORE crossing
 //     1000MB / getting SIGKILL'd mid-write, instead of after.
+//
+// Two things changed from the previous version:
+//   1. global.gc() only ever worked if node was started with --expose-gc —
+//      it wasn't, so every previous "trim" call silently no-op'd on that
+//      line. package.json's start script now passes --expose-gc (and
+//      --max-old-space-size=460 to make V8 collect more eagerly instead of
+//      growing the heap toward the RSS ceiling), so gc() calls below now
+//      actually run.
+//   2. The poll interval is adaptive: 30s when healthy, 10s once we're at
+//      or above the soft limit, so a fast climb toward the hard limit gets
+//      caught (and trimmed/restarted) well before the next 30s tick would
+//      have noticed it.
 const MEMORY_SOFT_LIMIT_MB = parseInt(process.env.MEMORY_SOFT_LIMIT_MB, 10) || 800;
+const MEMORY_CRIT_LIMIT_MB = parseInt(process.env.MEMORY_CRIT_LIMIT_MB, 10) || 875;
 const MEMORY_HARD_LIMIT_MB = parseInt(process.env.MEMORY_HARD_LIMIT_MB, 10) || 950;
 let lastPlainLogAt = 0;
+let memoryMonitorTimer = null;
+
+function trimCaches({ deep }) {
+    msgTextCache.flushAll();
+    groupMetaCache.flushAll();
+    settingsCache.flushAll();
+    if (deep) msgRetryCounterCache.flushAll(); // only needed under real pressure — it's a hot-path cache normally
+
+    const keepPerSession = deep ? 10 : 20;
+    for (const sid in sessionChats) {
+        const chatMap = sessionChats[sid];
+        if (chatMap.size > keepPerSession) {
+            const sorted = [...chatMap.entries()].sort((a, b) => a[1].ts - b[1].ts);
+            for (let i = 0; i < sorted.length - keepPerSession; i++) chatMap.delete(sorted[i][0]);
+        }
+    }
+
+    if (global.gc) {
+        global.gc();
+        if (deep) global.gc(); // a second pass catches objects freed by the first
+    }
+}
 
 const memoryMonitor = () => {
-    setInterval(() => {
+    const tick = () => {
         const mem = process.memoryUsage();
         const rssMB = Math.round(mem.rss / 1024 / 1024);
         const heapMB = Math.round(mem.heapUsed / 1024 / 1024);
@@ -2454,30 +2491,39 @@ const memoryMonitor = () => {
             return;
         }
 
-        if (rssMB >= MEMORY_SOFT_LIMIT_MB) {
-            console.log(`⚠️ Memory: RSS ${rssMB}MB >= soft limit ${MEMORY_SOFT_LIMIT_MB}MB — trimming caches.`);
-            msgTextCache.flushAll();
-            groupMetaCache.flushAll();
-            settingsCache.flushAll();
-            for (const sid in sessionChats) {
-                const chatMap = sessionChats[sid];
-                if (chatMap.size > 20) {
-                    const sorted = [...chatMap.entries()].sort((a, b) => a[1].ts - b[1].ts);
-                    for (let i = 0; i < sorted.length - 20; i++) chatMap.delete(sorted[i][0]);
-                }
-            }
-            if (global.gc) global.gc(); // only available if started with --expose-gc
+        if (rssMB >= MEMORY_CRIT_LIMIT_MB) {
+            console.log(`🔥 Memory: RSS ${rssMB}MB >= critical limit ${MEMORY_CRIT_LIMIT_MB}MB — deep trim (polling every 10s until this clears).`);
+            trimCaches({ deep: true });
             console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${activeCount}`);
             lastPlainLogAt = Date.now();
+            rescheduleMonitor(10 * 1000);
             return;
         }
 
-        // Below both thresholds — just log every ~5 min like before, no action needed.
+        if (rssMB >= MEMORY_SOFT_LIMIT_MB) {
+            console.log(`⚠️ Memory: RSS ${rssMB}MB >= soft limit ${MEMORY_SOFT_LIMIT_MB}MB — trimming caches.`);
+            trimCaches({ deep: false });
+            console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${activeCount}`);
+            lastPlainLogAt = Date.now();
+            rescheduleMonitor(10 * 1000);
+            return;
+        }
+
+        // Below all thresholds — just log every ~5 min like before, no action needed,
+        // and drop back to the relaxed 30s poll if we'd sped up earlier.
         if (Date.now() - lastPlainLogAt >= 5 * 60 * 1000) {
             console.log(`📊 Memory: RSS ${rssMB}MB | Heap ${heapMB}MB | External ${extMB}MB | Active sessions: ${activeCount}`);
             lastPlainLogAt = Date.now();
         }
-    }, 30 * 1000);
+        rescheduleMonitor(30 * 1000);
+    };
+
+    function rescheduleMonitor(intervalMs) {
+        clearTimeout(memoryMonitorTimer);
+        memoryMonitorTimer = setTimeout(tick, intervalMs);
+    }
+
+    tick();
 };
 
 app.listen(PORT, async () => {
