@@ -13,6 +13,7 @@ const { downloadMediaMessage } = baileys;
 // ============================================
 const CONFIG = {
     ownerContact: 'wa.me/94763353368',          // ඔයාගේ number එක
+    ownerBypass: true,   // true = Owner ට Premium නැතුවම panel එක පෙනෙනවා | false = Owner ටත් unlock ඕන
     plans: [                                     // මිල ගණන් (ඕනේ දෙයක් වෙනස් කරන්න)
         { name: '7 Days',   days: 7,  price: 'Rs. 300'  },
         { name: '30 Days',  days: 30, price: 'Rs. 800'  },
@@ -33,13 +34,13 @@ const saveJSON = (f, v) => fs.writeFileSync(f, JSON.stringify(v, null, 2));
 
 const numOf = (jid = '') => String(jid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
 
-// පරණ array format එකත් support කරනවා (migrate)
+// පරණ array format එකේ අය AUTO unlock කරන්නේ නෑ.
+// Backup එකක් තියාගෙන ලැයිස්තුව හිස් කරනවා (ඔයා unlock කරනකම් හැමෝටම locked).
 function loadPremium() {
     let db = loadJSON(premiumFile, {});
     if (Array.isArray(db)) {
-        const migrated = {};
-        db.forEach(j => migrated[numOf(j)] = { plan: 'Legacy', expires: 0, addedAt: Date.now() });
-        db = migrated;
+        try { saveJSON(path.join(__dirname, '../premium_users.legacy_backup.json'), db); } catch { }
+        db = {};
         saveJSON(premiumFile, db);
     }
     return db;
@@ -168,7 +169,8 @@ async (conn, mek, m, { args, reply, isOwner }) => {
         // 🔒 PREMIUM CHECK
         // ============================================
         const info = getPremiumInfo(m.sender);
-        const isPremium = !!info || isOwner;
+        // ✅ Unlock කරපු අයට පමණක් (හෝ Owner bypass) — අනිත් හැමෝටම LOCKED caption එක
+        const isPremium = !!info || (CONFIG.ownerBypass && isOwner);
 
         if (!isPremium) {
             const expiredBefore = loadPremium()[numOf(m.sender)];
