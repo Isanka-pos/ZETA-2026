@@ -12,7 +12,7 @@ const { downloadMediaMessage } = baileys;
 // ⚙️ CONFIG  (මෙතන ඔයාගේ විස්තර දාන්න)
 // ============================================
 const CONFIG = {
-    ownerContact: 'wa.me/94765901096',          // ඔයාගේ number එක
+    ownerContact: 'wa.me/94763353368',          // ඔයාගේ number එක
     plans: [                                     // මිල ගණන් (ඕනේ දෙයක් වෙනස් කරන්න)
         { name: '7 Days',   days: 7,  price: 'Rs. 300'  },
         { name: '30 Days',  days: 30, price: 'Rs. 800'  },
