@@ -7,8 +7,44 @@ const config = require('../config');
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_KEY = 'hashu_cd4b0a9d325539de660602e7d8d38d61';
-const API_URL = 'https://hashu-apis-production.up.railway.app/api/fb/dl';
+const API_KEY = 'chama_api_3daf60150f2638c85758346a13162706';
+const API_URL = 'https://api.chamindu.site/api/v1/facebook';
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+
+// ============================================
+// ===== HELPER: extract HD / SD links =====
+// (handles different possible response shapes)
+// ============================================
+function pickLinks(data) {
+    const d = data || {};
+    let hd = d.hd || d.hd_link || d.hdLink || d.hd_url || d.high || '';
+    let sd = d.sd || d.sd_link || d.sdLink || d.sd_url || d.low || '';
+    let single = d.download_url || d.downloadUrl || d.video_url || d.videoUrl || d.video || d.link || '';
+
+    // array style: formats / links / medias / downloads
+    const list = d.formats || d.links || d.medias || d.downloads || d.results || [];
+    if (Array.isArray(list)) {
+        for (const item of list) {
+            if (typeof item === 'string') {
+                if (!single) single = item;
+                continue;
+            }
+            const url = item.url || item.link || item.download_url;
+            const q = String(item.quality || item.label || item.format || '').toLowerCase();
+            if (!url) continue;
+            if (!hd && (q.includes('hd') || q.includes('720') || q.includes('1080'))) hd = url;
+            else if (!sd && (q.includes('sd') || q.includes('360') || q.includes('480'))) sd = url;
+            else if (!single) single = url;
+        }
+    }
+
+    if (typeof hd !== 'string') hd = '';
+    if (typeof sd !== 'string') sd = '';
+    if (typeof single !== 'string') single = '';
+
+    return { hd, sd, single };
+}
 
 // ============================================
 // ===== MAIN COMMAND: .fb =====
@@ -66,30 +102,39 @@ ${prefix}fb https://www.facebook.com/share/r/1D7ZBVmJUP/`);
         const loading = await reply(`📱 Fetching video...\n⏳ Please wait...`);
 
         try {
-            // Build API URL
-            const apiUrl = `${API_URL}?apiKey=${API_KEY}&text=${encodeURIComponent(query)}`;
-            console.log('API URL:', apiUrl);
-
-            const res = await axios.get(apiUrl, {
+            const res = await axios.get(API_URL, {
+                params: { url: query, api_key: API_KEY },
                 headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'User-Agent': UA,
                     'Accept': 'application/json'
                 },
                 timeout: 30000
             });
 
-            console.log('API Response:', JSON.stringify(res.data, null, 2));
+            console.log('FB API Response:', JSON.stringify(res.data, null, 2));
 
-            if (!res.data || !res.data.success) {
-                throw new Error(res.data?.message || 'API returned error');
+            const body = res.data;
+
+            if (!body || !body.success) {
+                throw new Error(body?.message || 'API returned error');
             }
 
-            const results = res.data.results || {};
-            const title = results.title || 'Facebook Video';
-            const sdLink = results.sd_link || '';
-            const hdLink = results.hd_link || '';
+            const data = body.data || {};
 
-            if (!sdLink && !hdLink) {
+            // API can return success:true even when the video can't be resolved
+            if (data.status === 'inaccessible_or_private') {
+                return reply(`❌ Can't access this video.
+
+💡 Try:
+• Make sure the video is public
+• Check if the URL is correct
+• Try a different video`);
+            }
+
+            const title = data.title || 'Facebook Video';
+            const { hd, sd, single } = pickLinks(data);
+
+            if (!hd && !sd && !single) {
                 return reply(`❌ No download links found for this video.
 
 💡 Try:
@@ -98,9 +143,9 @@ ${prefix}fb https://www.facebook.com/share/r/1D7ZBVmJUP/`);
 • Try a different video`);
             }
 
-            // Choose best quality (HD > SD)
-            const videoUrl = hdLink || sdLink;
-            const quality = hdLink ? 'HD' : 'SD';
+            // Choose best quality (HD > SD > single)
+            const videoUrl = hd || sd || single;
+            const quality = hd ? 'HD' : (sd ? 'SD' : 'Best');
 
             // Download video
             await conn.sendMessage(from, {
@@ -113,7 +158,7 @@ ${prefix}fb https://www.facebook.com/share/r/1D7ZBVmJUP/`);
                 url: videoUrl,
                 responseType: 'arraybuffer',
                 headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'User-Agent': UA,
                     'Referer': 'https://www.facebook.com/'
                 },
                 timeout: 60000
@@ -141,7 +186,7 @@ ${prefix}fb https://www.facebook.com/share/r/1D7ZBVmJUP/`);
 
         } catch (error) {
             console.error('❌ FB ERROR:', error);
-            
+
             const errMsg = `❌ Download Failed
 
 ${error.message}
