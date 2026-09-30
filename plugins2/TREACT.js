@@ -1,5 +1,7 @@
 // plugins/treact.js  —  💎 PRO COMMAND (v2)
-// Owner: 94765901096  |  Price: Rs. 100 / month (exact calendar month)
+// Bot number : 94765901096 (connected number)
+// Admin       : 94763353368 (only this number can add/remove PRO — via DM to the bot number)
+// Price       : Rs. 100 / month (exact calendar month)
 //
 // Storage : MongoDB (mongoose) when connected  →  fallback data/treact_pro.json
 // Expiry  : exact calendar month (30 Sep 10:00 → 30 Oct 10:00), checked on every use
@@ -26,7 +28,9 @@ const ALLOWED_COUNTS = [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
 const MAX_EMOJIS = 6;
 
 // ===== PRO CONFIG =====
-const OWNER_NUMBER = '94763353368';   // ONLY this number can manage PRO
+const BOT_NUMBER = '94765901096';     // number the bot is connected with (free PRO use, no management)
+const ADMIN_NUMBER = '94763353368';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
+const ADMIN_DM_ONLY = true;           // admin commands work only in private chat with the bot number
 const PRO_PRICE = 'Rs. 100';
 const COOLDOWN_MS = 30 * 1000;        // per-user cooldown
 const DAILY_LIMIT = 20;               // successful requests / day for PRO users (owner unlimited)
@@ -178,8 +182,8 @@ function normalizeNumber(n) {
 // Collect every JID that could identify the sender (handles @lid too)
 function senderJids(mek, conn, ctxSender) {
     const k = mek.key || {};
+    if (k.fromMe) return [conn.user?.id || conn.user?.jid].filter(Boolean); // remoteJid = chat partner, not sender
     const c = [];
-    if (k.fromMe) c.push(conn.user?.id || conn.user?.jid);
     c.push(ctxSender, k.participantPn, k.participantAlt, k.senderPn, k.participant, k.remoteJid);
     return c.filter(j => j && !/@(g\.us|broadcast|newsletter)$/.test(String(j)));
 }
@@ -212,7 +216,7 @@ function resolveDuration(tokens) {
 // ===== PRO LOGIC =====
 // ============================================
 async function getInfo(num) {
-    if (num === OWNER_NUMBER) return { owner: true, active: true, rec: null };
+    if (num === ADMIN_NUMBER || num === BOT_NUMBER) return { owner: true, active: true, rec: null };
     const rec = await dbGet(num);
     if (!rec) return { active: false, rec: null };
     if (rec.banned) return { active: false, banned: true, rec };
@@ -238,7 +242,7 @@ async function addPro(num, months, days) {
 }
 
 async function recordUse(num, entry, ok) {
-    if (num === OWNER_NUMBER) return;
+    if (num === ADMIN_NUMBER || num === BOT_NUMBER) return;
     const rec = (await dbGet(num)) || {};
     const t = todayStr();
     if (ok) {
@@ -280,19 +284,19 @@ async function sweep() {
                 await dm(num,
                     `⛔ *ᴘʀᴏ ᴇxᴘɪʀᴇᴅ*\n━━━━━━━━━━━━━━━\n\n` +
                     `ඔයාගේ *treact PRO* plan එක expire වුණා (${fmtDate(rec.expiry)}).\n\n` +
-                    `🔁 Renew කරන්න (${PRO_PRICE} / month):\nwa.me/${OWNER_NUMBER}`);
+                    `🔁 Renew කරන්න (${PRO_PRICE} / month):\nwa.me/${ADMIN_NUMBER}`);
             } else if (left > 0 && left <= DAY_MS && !rec.n1) {
                 rec.n1 = true; rec.n3 = true; changed = true;
                 await dm(num,
                     `⚠️ *ᴘʀᴏ ᴇxᴘɪʀɪɴɢ ꜱᴏᴏɴ*\n━━━━━━━━━━━━━━━\n\n` +
                     `ඔයාගේ PRO plan එක *${fmtLeft(left)}* කින් expire වෙනවා (${fmtDate(rec.expiry)}).\n\n` +
-                    `🔁 Renew: wa.me/${OWNER_NUMBER}`);
+                    `🔁 Renew: wa.me/${ADMIN_NUMBER}`);
             } else if (left > DAY_MS && left <= 3 * DAY_MS && !rec.n3) {
                 rec.n3 = true; changed = true;
                 await dm(num,
                     `🔔 *ᴘʀᴏ ʀᴇᴍɪɴᴅᴇʀ*\n━━━━━━━━━━━━━━━\n\n` +
                     `ඔයාගේ PRO plan එක *${fmtLeft(left)}* කින් expire වෙනවා (${fmtDate(rec.expiry)}).\n\n` +
-                    `🔁 Renew: wa.me/${OWNER_NUMBER}`);
+                    `🔁 Renew: wa.me/${ADMIN_NUMBER}`);
             }
             if (changed) await dbSet(num, rec);
         }
@@ -377,13 +381,13 @@ function buyMsg() {
         `😀 Emojis ${MAX_EMOJIS} ක් දක්වා\n` +
         `📆 දවසකට requests ${DAILY_LIMIT}\n` +
         `🔔 Expire වෙන්න කලින් DM reminder\n\n` +
-        `📞 *Buy PRO:* wa.me/${OWNER_NUMBER}` + FOOT
+        `📞 *Buy PRO:* wa.me/${ADMIN_NUMBER}` + FOOT
     );
 }
 
 function notProMsg(prefix, info) {
     if (info.banned) {
-        return `🚫 *ʙʟᴏᴄᴋᴇᴅ*\n\nඔයාට treact use කරන්න බෑ. Owner ට කතා කරන්න: wa.me/${OWNER_NUMBER}`;
+        return `🚫 *ʙʟᴏᴄᴋᴇᴅ*\n\nඔයාට treact use කරන්න බෑ. Owner ට කතා කරන්න: wa.me/${ADMIN_NUMBER}`;
     }
     return (
         `🚫 *ᴘʀᴏ ᴄᴏᴍᴍᴀɴᴅ*\n━━━━━━━━━━━━━━━\n\n` +
@@ -392,7 +396,7 @@ function notProMsg(prefix, info) {
             : `⚠️ මේ command එක *PRO users* ලට විතරයි!\n\n`) +
         `💎 මාසෙකට: *${PRO_PRICE}*\n` +
         `💳 සල්ලි ගෙවලා PRO ගන්නකම් *${prefix}treact* වැඩ කරන්නේ නෑ.\n\n` +
-        `📞 *Buy PRO:* wa.me/${OWNER_NUMBER}` + FOOT
+        `📞 *Buy PRO:* wa.me/${ADMIN_NUMBER}` + FOOT
     );
 }
 
@@ -414,7 +418,7 @@ function helpMsg(prefix, isOwner) {
         `• ${prefix}treact buy — price & contact\n`;
     if (isOwner) {
         t +=
-            `\n*ᴏᴡɴᴇʀ ᴏɴʟʏ:*\n` +
+            `\n*ᴀᴅᴍɪɴ ᴏɴʟʏ (ʙᴏᴛ ɴᴜᴍʙᴇʀ ᴇᴋᴀᴛᴀ DM):*\n` +
             `• ${prefix}treact add <number|@tag|reply> [months]\n` +
             `   (eg: add 94771234567 2 → 2 months, add 94771234567 7d → 7 days trial)\n` +
             `• ${prefix}treact remove <number|@tag|reply>\n` +
@@ -447,8 +451,9 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         // ===== Identify sender =====
         const jids = senderJids(mek, conn, ctxSender);
         const senderNum = pickPrimaryNumber(jids);
-        const isOwner = jids.some(j => toNumber(j) === OWNER_NUMBER);
-        const effNum = isOwner ? OWNER_NUMBER : senderNum;
+        const isOwner = jids.some(j => toNumber(j) === ADMIN_NUMBER);   // admin
+        const effNum = isOwner ? ADMIN_NUMBER : senderNum;
+        const isGroup = String(from || '').endsWith('@g.us');
 
         const raw = (q || '').trim();
         const parts = raw.split(/\s+/).filter(Boolean);
@@ -460,7 +465,10 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         const OWNER_SUBS = ['add', 'extend', 'remove', 'del', 'check', 'ban', 'unban', 'list', 'stats'];
         if (OWNER_SUBS.includes(sub)) {
             if (!isOwner) {
-                return reply(`❌ *ᴏᴡɴᴇʀ ᴏɴʟʏ*\n\nමේ command එක use කරන්න පුළුවන් bot owner ට විතරයි.`);
+                return reply(`❌ *ᴀᴅᴍɪɴ ᴏɴʟʏ*\n\nමේ command එක use කරන්න පුළුවන් bot admin ට විතරයි.`);
+            }
+            if (ADMIN_DM_ONLY && isGroup) {
+                return reply(`🔒 Admin commands use කරන්න පුළුවන් bot number (${BOT_NUMBER}) එකට *private chat* එකෙන් විතරයි.`);
             }
 
             // ---- LIST ----
@@ -513,8 +521,8 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                     `• Reply කරලා ${prefix}treact ${sub}`
                 );
             }
-            if (target === OWNER_NUMBER) {
-                return reply(`👑 Owner ට permanent PRO තියෙනවා.`);
+            if (target === ADMIN_NUMBER || target === BOT_NUMBER) {
+                return reply(`👑 මේ number එකට permanent PRO තියෙනවා.`);
             }
 
             // ---- ADD / EXTEND ----
@@ -682,7 +690,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                 // fresh info for accurate remaining time
                 const left = info.owner ? Infinity : (info.expiry - Date.now());
                 const warn = (!info.owner && left <= 3 * DAY_MS)
-                    ? `\n⚠️ *PRO expire වෙන්න ${fmtLeft(left)} ක් විතරයි!* Renew: wa.me/${OWNER_NUMBER}\n`
+                    ? `\n⚠️ *PRO expire වෙන්න ${fmtLeft(left)} ක් විතරයි!* Renew: wa.me/${ADMIN_NUMBER}\n`
                     : '';
                 const usedNow = info.owner ? null : usedToday(info.rec) + 1;
                 return reply(
