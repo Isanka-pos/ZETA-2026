@@ -322,10 +322,12 @@ let sweeperStarted = false;
 
 async function dm(num, text) {
     try {
-        if (!botConn) return;
+        if (!botConn) return false;
         await botConn.sendMessage(`${num}@s.whatsapp.net`, { text });
+        return true;
     } catch (e) {
         console.error('TReact DM error:', e.message);
+        return false;
     }
 }
 
@@ -801,3 +803,18 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         return reply(`❌ *ᴇʀʀᴏʀ:* ${err.message}`);
     }
 });
+
+// ============================================
+// ===== EXPORTS (used by treact-admin.js web panel) =====
+// ============================================
+module.exports = {
+    store: { dbAll, dbGet, dbSet, dbDel, getModel },
+    addPro,
+    getInfo,
+    dm,
+    setConn: (c) => { if (c) botConn = c; },
+    normalizeNumber,
+    usedToday,
+    fmtDate,
+    config: { ADMIN_NUMBER, BOT_NUMBER, PRO_PRICE, DAILY_LIMIT }
+};
