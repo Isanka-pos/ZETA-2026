@@ -813,6 +813,7 @@ module.exports = {
     getInfo,
     dm,
     setConn: (c) => { if (c) botConn = c; },
+    hasConn: () => !!botConn,
     normalizeNumber,
     usedToday,
     fmtDate,
