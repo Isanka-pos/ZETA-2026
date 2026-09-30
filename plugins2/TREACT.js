@@ -26,7 +26,7 @@ const ALLOWED_COUNTS = [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
 const MAX_EMOJIS = 6;
 
 // ===== PRO CONFIG =====
-const OWNER_NUMBER = '94765901096';   // ONLY this number can manage PRO
+const OWNER_NUMBER = '94763353368';   // ONLY this number can manage PRO
 const PRO_PRICE = 'Rs. 100';
 const COOLDOWN_MS = 30 * 1000;        // per-user cooldown
 const DAILY_LIMIT = 20;               // successful requests / day for PRO users (owner unlimited)
