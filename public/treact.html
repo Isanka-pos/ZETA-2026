@@ -155,7 +155,7 @@
     <p class="text-[11px] text-white/40 mb-4">Enter the admin key to manage PRO users</p>
     <input id="adminKeyInput" type="password" autocomplete="current-password" placeholder="Admin key" class="w-full mb-3 text-center rounded-full" style="height:46px;" onkeydown="if(event.key==='Enter') unlock()">
     <button id="unlockBtn" onclick="unlock()" class="btn btn-cyan w-full justify-center rounded-full" style="height:48px;">Unlock panel</button>
-    <p id="gateError" class="text-[11px] text-red-400 mt-3 hidden"></p>
+    <p id="gateError" class="text-[11px] text-red-400 mt-3 hidden whitespace-pre-line text-left"></p>
   </div>
 
   <!-- Main panel (hidden until unlocked) -->
@@ -252,7 +252,39 @@
 <div id="toast" class="toast"></div>
 
 <script>
-const BASE = location.pathname.replace(/\/+$/, '');
+// Where the panel API lives. Works when the page is opened at the mounted path (e.g. /treact)
+// and also when the HTML file is opened some other way (e.g. /treact-admin.html) — the unlock
+// step probes these candidates and keeps the one that answers as the treact panel.
+const CANDIDATES = Array.from(new Set([
+  location.pathname.replace(/\/+$/, ''),
+  location.pathname.replace(/\/[^\/]*\.[a-z0-9]+$/i, '').replace(/\/+$/, ''),
+  '/treact',
+  ''
+]));
+let BASE = CANDIDATES[0];
+let lastProbeStatus = 0;
+
+async function findPanel(key) {
+  for (const b of CANDIDATES) {
+    try {
+      const r = await fetch(b + '/api/ping', { headers: { 'x-admin-key': key } });
+      if (r.headers.get('x-treact-panel') === '1') {
+        const data = await r.json().catch(() => null);
+        return { base: b, r, data };
+      }
+      lastProbeStatus = r.status;
+    } catch (e) { lastProbeStatus = 0; }
+  }
+  return null;
+}
+
+function panelMissingMsg() {
+  return 'Panel API not found' + (lastProbeStatus ? ' (HTTP ' + lastProbeStatus + ')' : '') + '.\n' +
+    'This server is not running treact-admin.js.\n' +
+    'Add this to your Express server, above any 404 / catch-all route:\n' +
+    "app.use('/treact', require('./treact-admin')());\n" +
+    'Restart, then open /treact';
+}
 const KEY_STORE = 'treact_admin_key';
 const DAY = 86400000;
 
@@ -311,8 +343,10 @@ async function unlock() {
   const btn = $('unlockBtn');
   btn.disabled = true; btn.innerText = 'Checking…';
   try {
-    const r = await fetch(BASE + '/api/ping', { headers: { 'x-admin-key': key } });
-    const data = await r.json().catch(() => null);
+    const found = await findPanel(key);
+    if (!found) { showGateError(panelMissingMsg()); return; }
+    BASE = found.base;
+    const r = found.r, data = found.data;
     if (!data || data.success !== true) {
       if (r.status === 401) sessionStorage.removeItem(KEY_STORE);   // don't keep retrying a wrong key on every reload
       showGateError((data && data.error) || ('Server error (HTTP ' + r.status + ').'));
