@@ -52,7 +52,8 @@ module.exports = function treactAdmin(opts = {}) {
             'X-Robots-Tag': 'noindex, nofollow',
             'X-Frame-Options': 'DENY',
             'X-Content-Type-Options': 'nosniff',
-            'Referrer-Policy': 'no-referrer'
+            'Referrer-Policy': 'no-referrer',
+            'X-Treact-Panel': '1'
         });
         next();
     });
@@ -267,4 +268,3 @@ module.exports = function treactAdmin(opts = {}) {
 
     return router;
 };
-
