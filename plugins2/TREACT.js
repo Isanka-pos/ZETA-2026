@@ -28,7 +28,7 @@ const ALLOWED_COUNTS = [10, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
 const MAX_EMOJIS = 6;
 
 // ===== PRO CONFIG =====
-const BOT_NUMBER = '94765901096';     // number the bot is connected with (free PRO use, no management)
+const BOT_NUMBER = '94760610432';     // number the bot is connected with (free PRO use, no management)
 const ADMIN_NUMBER = '94763353368';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
 const ADMIN_DM_ONLY = true;           // admin commands work only in private chat with the bot number
 const PRO_PRICE = 'Rs. 100';
