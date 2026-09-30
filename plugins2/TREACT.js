@@ -1,5 +1,5 @@
 // plugins/treact.js  —  💎 PRO COMMAND (v2)
-// Bot number : 94765901096 (connected number)
+// Bot number : 94760610432 (connected number)
 // Admin       : 94763353368 (only this number can add/remove PRO — via DM to the bot number)
 // Price       : Rs. 100 / month (exact calendar month)
 //
@@ -31,6 +31,7 @@ const MAX_EMOJIS = 6;
 const BOT_NUMBER = '94760610432';     // number the bot is connected with (free PRO use, no management)
 const ADMIN_NUMBER = '94763353368';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
 const ADMIN_DM_ONLY = true;           // admin commands work only in private chat with the bot number
+const ADMIN_LIDS = [];                // OPTIONAL fallback: paste admin's LID digits here (get it from `.treact id`)
 const PRO_PRICE = 'Rs. 100';
 const COOLDOWN_MS = 30 * 1000;        // per-user cooldown
 const DAILY_LIMIT = 20;               // successful requests / day for PRO users (owner unlimited)
@@ -184,12 +185,59 @@ function senderJids(mek, conn, ctxSender) {
     const k = mek.key || {};
     if (k.fromMe) return [conn.user?.id || conn.user?.jid].filter(Boolean); // remoteJid = chat partner, not sender
     const c = [];
-    c.push(ctxSender, k.participantPn, k.participantAlt, k.senderPn, k.participant, k.remoteJid);
+    c.push(ctxSender, k.participantPn, k.participantAlt, k.senderPn, k.remoteJidAlt, k.participant, k.remoteJid);
     return c.filter(j => j && !/@(g\.us|broadcast|newsletter)$/.test(String(j)));
 }
 function pickPrimaryNumber(jids) {
     const pn = jids.find(j => String(j).endsWith('@s.whatsapp.net'));
     return toNumber(pn || jids[0] || '');
+}
+
+// ---- LID (@lid) → phone number resolving (new WhatsApp accounts hide the phone number) ----
+async function lidToPn(conn, lidJid) {
+    try {
+        const lm = conn.signalRepository?.lidMapping;
+        if (lm?.getPNForLID) {
+            const pn = await lm.getPNForLID(`${toNumber(lidJid)}@lid`);
+            if (pn) return toNumber(pn);
+        }
+    } catch (_) {}
+    return null;
+}
+async function adminLid(conn) {
+    try {
+        const lm = conn.signalRepository?.lidMapping;
+        if (lm?.getLIDForPN) {
+            const l = await lm.getLIDForPN(`${ADMIN_NUMBER}@s.whatsapp.net`);
+            if (l) return toNumber(l);
+        }
+    } catch (_) {}
+    return null;
+}
+
+// Returns every identifier of the sender + whether it is the admin
+async function resolveIdentity(mek, conn, ctxSender) {
+    const raw = senderJids(mek, conn, ctxSender).map(String);
+    const phones = [];
+    const lids = [];
+    const push = (arr, n) => { if (n && !arr.includes(n)) arr.push(n); };
+    for (const j of raw) {
+        const n = toNumber(j);
+        if (!n) continue;
+        if (j.endsWith('@lid')) {
+            push(lids, n);
+            push(phones, await lidToPn(conn, j));
+        } else {
+            push(phones, n);
+        }
+    }
+    const all = [...phones, ...lids];
+    let isAdmin = all.includes(ADMIN_NUMBER) || all.some(n => ADMIN_LIDS.includes(n));
+    if (!isAdmin && lids.length) {
+        const al = await adminLid(conn);
+        if (al && lids.includes(al)) isAdmin = true;
+    }
+    return { raw, phones, lids, all, primary: phones[0] || lids[0] || '', isAdmin };
 }
 
 // Target: @mention → replied user → typed number
@@ -216,13 +264,24 @@ function resolveDuration(tokens) {
 // ===== PRO LOGIC =====
 // ============================================
 async function getInfo(num) {
-    if (num === ADMIN_NUMBER || num === BOT_NUMBER) return { owner: true, active: true, rec: null };
+    if (num === ADMIN_NUMBER || num === BOT_NUMBER) return { owner: true, active: true, rec: null, id: num };
     const rec = await dbGet(num);
-    if (!rec) return { active: false, rec: null };
-    if (rec.banned) return { active: false, banned: true, rec };
+    if (!rec) return { active: false, rec: null, id: num };
+    if (rec.banned) return { active: false, banned: true, rec, id: num };
     const left = (rec.expiry || 0) - Date.now();
-    if (left > 0) return { active: true, left, expiry: rec.expiry, rec };
-    return { active: false, expired: !!rec.expiry, expiry: rec.expiry, rec };
+    if (left > 0) return { active: true, left, expiry: rec.expiry, rec, id: num };
+    return { active: false, expired: !!rec.expiry, expiry: rec.expiry, rec, id: num };
+}
+
+// Try every identifier of the sender (phone number first, then LID)
+async function getInfoAny(ids) {
+    let fallback = null;
+    for (const id of ids) {
+        const inf = await getInfo(id);
+        if (inf.owner || inf.active || inf.banned) return inf;
+        if (!fallback || (inf.rec && !fallback.rec)) fallback = inf;
+    }
+    return fallback || { active: false, rec: null, id: ids[0] || '' };
 }
 
 async function addPro(num, months, days) {
@@ -415,7 +474,8 @@ function helpMsg(prefix, isOwner) {
         `*ᴜꜱᴇʀ ᴄᴏᴍᴍᴀɴᴅꜱ:*\n` +
         `• ${prefix}treact status — plan / expiry / usage\n` +
         `• ${prefix}treact history — last ${LOG_KEEP} requests\n` +
-        `• ${prefix}treact buy — price & contact\n`;
+        `• ${prefix}treact buy — price & contact\n` +
+        `• ${prefix}treact id — detected number / id\n`;
     if (isOwner) {
         t +=
             `\n*ᴀᴅᴍɪɴ ᴏɴʟʏ (ʙᴏᴛ ɴᴜᴍʙᴇʀ ᴇᴋᴀᴛᴀ DM):*\n` +
@@ -449,11 +509,13 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         ensureSweeper(conn);
 
         // ===== Identify sender =====
-        const jids = senderJids(mek, conn, ctxSender);
-        const senderNum = pickPrimaryNumber(jids);
-        const isOwner = jids.some(j => toNumber(j) === ADMIN_NUMBER);   // admin
-        const effNum = isOwner ? ADMIN_NUMBER : senderNum;
+        const ident = await resolveIdentity(mek, conn, ctxSender);
+        const isOwner = ident.isAdmin;                                   // admin
+        const effNum = isOwner ? ADMIN_NUMBER : ident.primary;
         const isGroup = String(from || '').endsWith('@g.us');
+        const getMyInfo = async () => isOwner
+            ? { owner: true, active: true, rec: null, id: ADMIN_NUMBER }
+            : getInfoAny(ident.all);
 
         const raw = (q || '').trim();
         const parts = raw.split(/\s+/).filter(Boolean);
@@ -465,6 +527,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         const OWNER_SUBS = ['add', 'extend', 'remove', 'del', 'check', 'ban', 'unban', 'list', 'stats'];
         if (OWNER_SUBS.includes(sub)) {
             if (!isOwner) {
+                console.log('[treact] admin check failed → ids:', ident.raw.join(', '), '| numbers:', ident.all.join(', '));
                 return reply(`❌ *ᴀᴅᴍɪɴ ᴏɴʟʏ*\n\nමේ command එක use කරන්න පුළුවන් bot admin ට විතරයි.`);
             }
             if (ADMIN_DM_ONLY && isGroup) {
@@ -587,12 +650,23 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         // ============================================
         // ===== PUBLIC SUB-COMMANDS =====
         // ============================================
+        if (sub === 'id' || sub === 'whoami') {
+            const pinfo = await getMyInfo();
+            return reply(
+                `🆔 *ᴅᴇᴛᴇᴄᴛᴇᴅ ɪᴅ*\n━━━━━━━━━━━━━━━\n\n` +
+                `JIDs: ${ident.raw.join(', ') || '-'}\n` +
+                `Numbers: ${ident.all.join(', ') || '-'}\n` +
+                `Admin: ${isOwner ? '✅' : '❌'}\n` +
+                `PRO: ${pinfo.active ? '✅' : '❌'}`
+            );
+        }
+
         if (sub === 'buy' || sub === 'price' || sub === 'plan') {
             return reply(buyMsg());
         }
 
         if (sub === 'status' || sub === 'me') {
-            const inf = await getInfo(effNum);
+            const inf = await getMyInfo();
             if (inf.owner) return reply(`👑 *Owner* — permanent PRO, unlimited.`);
             if (inf.active) {
                 return reply(
@@ -609,10 +683,12 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         // ============================================
         // ===== 🔒 PRO GATE =====
         // ============================================
-        const info = await getInfo(effNum);
+        const info = await getMyInfo();
         if (!info.active) {
             return reply(notProMsg(prefix, info));
         }
+
+        const myId = info.id || effNum;   // the id this user's PRO record is stored under
 
         if (sub === 'history') {
             if (info.owner) return reply(`👑 Owner requests log කරන්නේ නෑ.`);
@@ -658,17 +734,17 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
             if (usedToday(info.rec) >= DAILY_LIMIT) {
                 return reply(`📛 *ᴅᴀɪʟʏ ʟɪᴍɪᴛ*\n\nඅද requests ${DAILY_LIMIT} ම use කරලා. හෙට නැවත try කරන්න.`);
             }
-            const wait = COOLDOWN_MS - (Date.now() - (cooldowns.get(effNum) || 0));
+            const wait = COOLDOWN_MS - (Date.now() - (cooldowns.get(myId) || 0));
             if (wait > 0) {
                 return reply(`⏳ *ᴄᴏᴏʟᴅᴏᴡɴ*\n\nතව *${Math.ceil(wait / 1000)}s* කින් නැවත try කරන්න.`);
             }
         }
-        if (inProgress.has(effNum)) {
+        if (inProgress.has(myId)) {
             return reply(`⏳ ඔයාගේ කලින් request එක තාම process වෙනවා. ටිකක් ඉන්න.`);
         }
 
-        inProgress.add(effNum);
-        cooldowns.set(effNum, Date.now());
+        inProgress.add(myId);
+        cooldowns.set(myId, Date.now());
         let loading = null;
 
         try {
@@ -684,7 +760,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
             if (loading?.key) await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
 
             const ok = res && res.status === 200 && res.data && !res.data.error;
-            await recordUse(effNum, { url, count, emojis }, ok).catch(() => {});
+            await recordUse(myId, { url, count, emojis }, ok).catch(() => {});
 
             if (ok) {
                 // fresh info for accurate remaining time
@@ -705,7 +781,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                 );
             }
 
-            cooldowns.delete(effNum); // failed → no cooldown penalty
+            cooldowns.delete(myId); // failed → no cooldown penalty
             const errMsg = res?.data?.error || res?.data?.message || `HTTP ${res?.status}`;
             return reply(
                 `❌ *ʀᴇǫᴜᴇꜱᴛ ꜰᴀɪʟᴇᴅ*\n━━━━━━━━━━━━━━━\n\n` +
@@ -717,7 +793,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                 `(Failed request එක daily limit එකට ගණන් වෙන්නේ නෑ)`
             );
         } finally {
-            inProgress.delete(effNum);
+            inProgress.delete(myId);
         }
 
     } catch (err) {
