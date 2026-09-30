@@ -1,258 +1,580 @@
-// treact-admin.js — ADMIN-ONLY web panel for the treact PRO plugin
-//
-// Mount it in the Express server your bot already runs (same place your dashboard routes live):
-//
-//     app.use('/treact', require('./treact-admin')());
-//
-// Then open  https://<your-app>/treact  and enter your ADMIN_KEY.
-//
-// Env:
-//   ADMIN_KEY          key used by the panel (same one your dashboard uses)
-//   TREACT_ADMIN_KEY   optional — if set, it is used instead of ADMIN_KEY
-//
-// Files (put treact-admin.js + treact-admin.html in the project root, next to plugins/):
-//   plugins/treact.js  (updated version — exports the PRO store)
-//   treact-admin.js    (this file)
-//   treact-admin.html  (the page)
-//
-// Options: require('./treact-admin')({ adminKey, pluginPath, htmlFile, getConn })
-//   getConn: () => baileysSocket   (optional — lets the panel send WhatsApp DMs even before
-//                                   anyone has used .treact since the last restart)
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Zeta-MD Treact PRO Panel</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#020204; --purple:#7B2CBF; --cyan:#00F5FF; --pink:#FF3D9A; }
+  * { font-family:'Plus Jakarta Sans',sans-serif; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  html, body { background:var(--bg); color:#fff; min-height:100vh; min-height:100dvh; }
+  body { position:relative; overflow-x:hidden; padding: env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0); }
 
-'use strict';
+  .grid-overlay {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background-image: linear-gradient(rgba(255,255,255,0.022) 1px, transparent 1px),
+                         linear-gradient(90deg, rgba(255,255,255,0.022) 1px, transparent 1px);
+      background-size: 38px 38px;
+      -webkit-mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 25%, transparent 88%);
+      mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 25%, transparent 88%);
+  }
+  .grain-overlay {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.03;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .glow { position: fixed; z-index:0; pointer-events:none; border-radius:9999px; filter:blur(110px); animation: float 12s ease-in-out infinite; }
+  @keyframes float { 0%,100% { transform: translate(0,0); } 50% { transform: translate(20px,25px); } }
 
-const express = require('express');
-const crypto = require('crypto');
-const path = require('path');
+  .card { position:relative; z-index:1; background:rgba(255,255,255,0.022); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); border:1px solid rgba(255,255,255,0.075); border-radius:18px; box-shadow: 0 25px 60px -25px rgba(0,0,0,0.9), inset 0 1px 1px rgba(255,255,255,0.035); transition: border-color .25s, transform .25s; }
+  .card:hover { border-color:rgba(0,245,255,0.22); }
+  .card-lift:hover { transform: translateY(-2px); }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const EXPIRING_MS = 3 * DAY_MS;
-const MAX_FAILS = 8;                 // wrong keys allowed per IP …
-const LOCK_MS = 15 * 60 * 1000;      // … before that IP is locked for 15 minutes
+  .stat-card { position:relative; z-index:1; overflow:hidden; }
+  .stat-card::after { content:""; position:absolute; right:-20px; top:-20px; width:90px; height:90px; border-radius:9999px; filter:blur(30px); opacity:.5; }
+  .stat-card.c1::after { background:var(--cyan); }
+  .stat-card.c2::after { background:var(--purple); }
+  .stat-card.c3::after { background:#00FF87; }
+  .stat-card.c4::after { background:var(--pink); }
 
-module.exports = function treactAdmin(opts = {}) {
-    const treact = opts.plugin || require(opts.pluginPath || './plugins/treact.js');
-    if (!treact || !treact.store || !treact.addPro) {
-        throw new Error('treact-admin: plugins/treact.js must be the updated version that exports { store, addPro, ... }');
+  .icon-badge { width:30px; height:30px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:14px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); }
+  .avatar-ring { width:100px; height:100px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 30%, rgba(0,245,255,0.16), transparent 70%); border:2px solid rgba(0,245,255,0.4); box-shadow:0 0 0 6px rgba(0,245,255,0.05), 0 0 40px -6px rgba(0,245,255,0.35); overflow:hidden; }
+  .avatar-ring svg { border-radius:50%; }
+
+  .btn { border-radius:11px; padding:9px 15px; font-weight:700; font-size:12px; transition:.15s; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+  .btn:active { transform: scale(0.96); }
+  .btn-cyan { background:linear-gradient(90deg,var(--cyan),#00c2ff); color:#001a1d; box-shadow:0 8px 20px rgba(0,245,255,0.14); }
+  .btn-cyan:hover { filter:brightness(1.1); box-shadow:0 8px 24px rgba(0,245,255,0.22); }
+  .btn-outline { border:1px solid rgba(255,255,255,0.15); color:#ddd; background:rgba(255,255,255,0.02); }
+  .btn-outline:hover { border-color:var(--cyan); color:var(--cyan); }
+  .btn-danger { background:linear-gradient(90deg,#FF416C,#FF4B2B); color:#fff; box-shadow:0 8px 20px rgba(255,65,108,0.16); }
+  .btn-danger:hover { filter:brightness(1.08); }
+
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .dot-on { background:#00FF87; box-shadow:0 0 10px #00FF87; animation: pulse 2s ease-in-out infinite; }
+  .dot-off { background:#555; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
+
+  input, textarea, select { background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.1); color:#fff; border-radius:10px; padding:9px 12px; font-size:12px; transition: border-color .15s, box-shadow .15s; }
+  input:focus, textarea:focus, select:focus { outline:none; border-color:var(--cyan); box-shadow:0 0 0 3px rgba(0,245,255,0.08); }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.15); border-radius:4px; }
+
+  .session-row { position:relative; z-index:1; }
+  .avatar-ring { width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:800; background:linear-gradient(135deg, rgba(123,44,191,.35), rgba(0,245,255,.25)); border:1px solid rgba(255,255,255,0.12); }
+
+  .modal-card::before {
+      content:""; position:absolute; inset:-1px; border-radius:inherit; padding:1px;
+      background: conic-gradient(from var(--rot,0deg), transparent 0deg, rgba(123,44,191,0.45) 60deg, transparent 140deg, rgba(0,245,255,0.35) 230deg, transparent 320deg);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor; mask-composite: exclude;
+      opacity:.5; animation: rotBorder 7s linear infinite; pointer-events:none; z-index:-1;
+  }
+  @property --rot { syntax: '<angle>'; inherits:false; initial-value:0deg; }
+  @keyframes rotBorder { to { --rot:360deg; } }
+
+  .section-label { font-size:10px; letter-spacing:.18em; text-transform:uppercase; color:rgba(255,255,255,0.35); font-weight:700; }
+
+  /* ===== Treact PRO panel additions ===== */
+  .badge { font-size:10px; padding:2px 9px; border-radius:9999px; border:1px solid; font-weight:700; white-space:nowrap; }
+  .b-active  { color:#00FF87; border-color:rgba(0,255,135,.30); background:rgba(0,255,135,.06); }
+  .b-expiring{ color:#fbbf24; border-color:rgba(251,191,36,.35); background:rgba(251,191,36,.06); }
+  .b-expired { color:#f87171; border-color:rgba(248,113,113,.30); background:rgba(248,113,113,.06); }
+  .b-banned  { color:var(--pink); border-color:rgba(255,61,154,.35); background:rgba(255,61,154,.06); }
+  .b-none    { color:rgba(255,255,255,.4); border-color:rgba(255,255,255,.15); }
+  input[type=checkbox] { padding:0; width:15px; height:15px; accent-color:#00F5FF; cursor:pointer; }
+  select option { background:#0c0c14; color:#fff; }
+  .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%) translateY(20px); opacity:0; z-index:80; padding:10px 16px; border-radius:12px; font-size:12px; font-weight:700; background:rgba(12,12,20,.95); border:1px solid rgba(255,255,255,.12); transition:.25s; pointer-events:none; max-width:92vw; text-align:center; }
+  .toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  .toast.ok  { border-color:rgba(0,255,135,.4); color:#00FF87; }
+  .toast.err { border-color:rgba(255,61,154,.45); color:#ff8ab8; }
+  .kv { display:grid; grid-template-columns:110px 1fr; gap:6px 10px; font-size:11px; }
+  .kv dt { color:rgba(255,255,255,.4); }
+  .kv dd { margin:0; word-break:break-word; }
+  @media (prefers-reduced-motion: reduce) { .glow, .dot-on, .modal-card::before { animation:none; } }
+</style>
+</head>
+<body class="p-4 md:p-8">
+
+<div class="grid-overlay"></div>
+<div class="grain-overlay"></div>
+<div class="glow w-[340px] h-[340px] bg-purple-600/12 top-[-70px] left-[-70px]"></div>
+<div class="glow w-[340px] h-[340px] bg-cyan-500/12 top-[-70px] right-[-70px]" style="animation-delay:-5s"></div>
+
+<div class="max-w-6xl mx-auto relative z-10">
+  <div class="flex items-center justify-between mb-6 flex-wrap gap-3">
+    <div class="flex items-center gap-3">
+      <div class="icon-badge text-base" style="width:42px;height:42px;border-radius:12px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></div>
+      <div>
+        <h1 class="text-xl md:text-2xl font-extrabold mono leading-none">Zeta-MD <span style="color:var(--cyan)">TREACT PRO</span></h1>
+        <p class="text-[11px] text-white/40 mt-1">Subscription control center</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="refreshBtn" onclick="refreshAll(true)" class="btn btn-outline text-[10px] hidden">↻ Refresh</button>
+      <button id="lockBtn" onclick="lockPanel()" class="btn btn-outline text-[10px] hidden">🔒 Lock</button>
+      <div id="storageBadge" class="mono text-[10px] text-white/40 border border-white/10 rounded-full px-3 py-1.5 bg-white/[0.02]">—</div>
+    </div>
+  </div>
+
+  <!-- Admin key gate -->
+  <div id="gate" class="card hero p-7 max-w-sm mx-auto mt-16 text-center">
+    <div class="avatar-ring mx-auto mb-5">
+      <svg viewBox="0 0 120 120" width="92" height="92">
+        <defs>
+          <clipPath id="avClipD"><circle cx="60" cy="60" r="58"/></clipPath>
+          <linearGradient id="avBgD" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#0c1424"/><stop offset="1" stop-color="#081018"/>
+          </linearGradient>
+          <linearGradient id="hairGradD" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#2b2f45"/><stop offset="1" stop-color="#161826"/>
+          </linearGradient>
+        </defs>
+        <g clip-path="url(#avClipD)">
+          <rect width="120" height="120" fill="url(#avBgD)"/>
+          <circle cx="30" cy="20" r="30" fill="#00F5FF" opacity=".10"/>
+          <circle cx="95" cy="100" r="34" fill="#7B2CBF" opacity=".14"/>
+          <path d="M60 118c0-22 12-30 12-46 0-14-9-24-24-24s-24 10-24 24c0 16 12 24 12 46z" fill="#e8b596"/>
+          <path d="M39 66c-3 8-3 16 0 22h42c3-6 3-14 0-22-4 10-38 10-42 0z" fill="#d99f7d" opacity=".55"/>
+          <path d="M24 44c0-18 13-30 24-30 3 8 10 12 18 13 6 1 10 5 11 10 1 4-1 6-1 10-10-4-13-12-13-12s-2 9-13 13c-10 4-15 2-19 6-2-4-7-3-7 0-2-4 0-10 0-10z" fill="url(#hairGradD)"/>
+          <circle cx="47" cy="58" r="3" fill="#182430"/>
+          <circle cx="73" cy="58" r="3" fill="#182430"/>
+          <path d="M52 68c3 2 13 2 16 0" stroke="#9c5c3f" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+          <path d="M12 78 100 40" stroke="#334155" stroke-width="3" stroke-linecap="round" opacity=".5"/>
+          <path d="M14 76 96 40" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round" opacity=".85"/>
+        </g>
+        <circle cx="60" cy="60" r="58" fill="none" stroke="rgba(0,245,255,0.35)" stroke-width="2"/>
+      </svg>
+    </div>
+    <p class="text-sm font-bold mb-1">Admin access</p>
+    <p class="text-[11px] text-white/40 mb-4">Enter your ADMIN_KEY to manage PRO users</p>
+    <input id="adminKeyInput" type="password" autocomplete="current-password" placeholder="Enter ADMIN_KEY" class="w-full mb-3 text-center rounded-full" style="height:46px;" onkeydown="if(event.key==='Enter') unlock()">
+    <button id="unlockBtn" onclick="unlock()" class="btn btn-cyan w-full justify-center rounded-full" style="height:48px;">Unlock panel</button>
+    <p id="gateError" class="text-[11px] text-red-400 mt-3 hidden"></p>
+  </div>
+
+  <!-- Main panel (hidden until unlocked) -->
+  <div id="app" class="hidden">
+
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+      <div class="card stat-card c3 card-lift p-4">
+        <p class="section-label mb-1">Active PRO</p>
+        <p id="statActive" class="text-2xl font-extrabold mono" style="color:#00FF87">0</p>
+        <p id="statActiveSub" class="text-[10px] text-white/35 mt-1">&nbsp;</p>
+      </div>
+      <div class="card stat-card c4 card-lift p-4">
+        <p class="section-label mb-1">Expired</p>
+        <p id="statExpired" class="text-2xl font-extrabold mono">0</p>
+        <p id="statExpiredSub" class="text-[10px] text-white/35 mt-1">&nbsp;</p>
+      </div>
+      <div class="card stat-card c1 card-lift p-4">
+        <p class="section-label mb-1">Revenue</p>
+        <p id="statRevenue" class="text-2xl font-extrabold mono" style="color:var(--cyan)">Rs. 0</p>
+        <p id="statRevenueSub" class="text-[10px] text-white/35 mt-1">&nbsp;</p>
+      </div>
+      <div class="card stat-card c2 card-lift p-4">
+        <p class="section-label mb-1">Requests</p>
+        <p id="statUses" class="text-2xl font-extrabold mono">0</p>
+        <p id="statUsesSub" class="text-[10px] text-white/35 mt-1">&nbsp;</p>
+      </div>
+    </div>
+
+    <!-- Grant PRO -->
+    <div class="card p-4 mb-6">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-1">
+        <p class="text-sm font-bold flex items-center gap-2"><span class="icon-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg></span> Grant PRO</p>
+        <p class="text-[11px] text-white/40 mono">Renewing an active user adds time on top of the current expiry</p>
+      </div>
+      <div class="flex gap-2 flex-wrap items-center">
+        <input id="grantNumber" inputmode="numeric" placeholder="947XXXXXXXX or 07XXXXXXXX" class="flex-1 min-w-[190px]" onkeydown="if(event.key==='Enter') grant()">
+        <select id="grantDur" class="w-44">
+          <option value="m1">1 month</option>
+          <option value="m2">2 months</option>
+          <option value="m3">3 months</option>
+          <option value="m6">6 months</option>
+          <option value="m12">12 months</option>
+          <option value="d7">7 days (trial)</option>
+          <option value="d3">3 days (trial)</option>
+        </select>
+        <label class="flex items-center gap-2 text-[11px] text-white/50 cursor-pointer"><input id="grantNotify" type="checkbox" checked> Send WhatsApp DM</label>
+        <button id="grantBtn" onclick="grant()" class="btn btn-cyan">+ Grant PRO</button>
+      </div>
+      <p id="grantStatus" class="text-[11px] mt-2"></p>
+    </div>
+
+    <!-- Users -->
+    <div class="card p-4">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <p class="text-sm font-bold flex items-center gap-2"><span class="icon-badge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></span> PRO users</p>
+        <input id="search" inputmode="numeric" placeholder="Search number…" class="w-full sm:w-52" oninput="renderUsers()">
+      </div>
+      <div id="tabs" class="flex gap-2 flex-wrap mb-3"></div>
+      <div id="usersList" class="space-y-2"></div>
+      <p id="emptyMsg" class="text-center text-white/30 text-xs py-6 hidden">No users here yet. Grant PRO above to add the first one.</p>
+    </div>
+  </div>
+</div>
+
+<!-- User modal -->
+<div id="userModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-4 z-50" onclick="if(event.target===this) closeModal()">
+  <div class="card modal-card p-5 w-full max-w-md max-h-[88vh] max-h-[88dvh] overflow-y-auto">
+    <div class="flex items-center justify-between mb-4">
+      <p class="font-bold mono" id="modalNumber">User</p>
+      <button onclick="closeModal()" class="text-white/50 hover:text-white text-lg leading-none w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/5" aria-label="Close">✕</button>
+    </div>
+    <div id="modalBody" class="text-xs"></div>
+
+    <div class="mt-5 pt-4 border-t border-white/10">
+      <p class="section-label mb-2">Extend</p>
+      <div class="flex gap-2 flex-wrap items-center">
+        <button onclick="extend(1,0)" class="btn btn-cyan text-[11px]">+1 month</button>
+        <button onclick="extend(3,0)" class="btn btn-outline text-[11px]">+3 months</button>
+        <button onclick="extend(0,7)" class="btn btn-outline text-[11px]">+7 days</button>
+        <label class="flex items-center gap-2 text-[11px] text-white/50 cursor-pointer ml-1"><input id="modalNotify" type="checkbox" checked> DM user</label>
+      </div>
+    </div>
+
+    <div class="flex gap-2 mt-5 flex-wrap">
+      <button onclick="resetToday()" class="btn btn-outline">Reset today's usage</button>
+      <button id="banBtn" onclick="toggleBan()" class="btn btn-outline">Ban</button>
+      <button onclick="revoke()" class="btn btn-danger">Revoke PRO</button>
+    </div>
+    <p id="modalMsg" class="text-[11px] mt-3 text-center"></p>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const BASE = location.pathname.replace(/\/+$/, '');
+const KEY_STORE = 'treact_admin_key';
+const DAY = 86400000;
+
+let adminKey = '';
+let USERS = [];
+let FILTER = 'all';
+let cur = null;        // number open in the modal
+let curUser = null;
+let timers = [];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function fmtDate(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString('en-GB', { timeZone:'Asia/Colombo', day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', hour12:true });
+}
+function fmtLeft(ms) {
+  if (ms <= 0) return '0m';
+  const d = Math.floor(ms / DAY), h = Math.floor((ms % DAY) / 3600000), m = Math.floor((ms % 3600000) / 60000);
+  if (d > 0) return d + 'd ' + h + 'h';
+  if (h > 0) return h + 'h ' + m + 'm';
+  return m + 'm';
+}
+function fmtNum(n) { return Number(n || 0).toLocaleString('en-US'); }
+
+let toastT;
+function toast(msg, ok = true) {
+  const t = $('toast');
+  t.className = 'toast show ' + (ok ? 'ok' : 'err');
+  t.innerText = msg;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { t.className = 'toast ' + (ok ? 'ok' : 'err'); }, 3200);
+}
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({ 'Content-Type': 'application/json', 'x-admin-key': adminKey }, opts.headers || {});
+  const r = await fetch(BASE + '/api' + path, opts);
+  const data = await r.json().catch(() => ({ success:false, error:'Bad response from server' }));
+  if (r.status === 401) { lockPanel('Session expired. Enter the key again.'); throw new Error('unauthorized'); }
+  return data;
+}
+
+/* ---------- gate ---------- */
+function showGateError(msg) {
+  const el = $('gateError');
+  el.innerText = msg;
+  el.classList.remove('hidden');
+}
+
+async function unlock() {
+  const key = $('adminKeyInput').value.trim();
+  $('gateError').classList.add('hidden');
+  if (!key) { showGateError('Enter the admin key.'); return; }
+
+  const btn = $('unlockBtn');
+  btn.disabled = true; btn.innerText = 'Checking…';
+  try {
+    const r = await fetch(BASE + '/api/ping', { headers: { 'x-admin-key': key } });
+    const data = await r.json().catch(() => null);
+    if (!data || data.success !== true) {
+      showGateError((data && data.error) || ('Server error (HTTP ' + r.status + ').'));
+      return;
     }
-    const { store, addPro, dm, normalizeNumber, usedToday, setConn } = treact;
-    const CFG = treact.config;
-    const PRICE_NUM = parseInt(String(CFG.PRO_PRICE).replace(/\D/g, ''), 10) || 100;
-    const htmlFile = opts.htmlFile || path.join(__dirname, 'treact-admin.html');
+    adminKey = key;
+    sessionStorage.setItem(KEY_STORE, key);
+    $('adminKeyInput').value = '';
+    $('gate').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    $('lockBtn').classList.remove('hidden');
+    $('refreshBtn').classList.remove('hidden');
+    boot();
+  } catch (e) {
+    showGateError('Network error — could not reach the server.');
+  } finally {
+    btn.disabled = false; btn.innerText = 'Unlock panel';
+  }
+}
 
-    const getKey = () => opts.adminKey || process.env.TREACT_ADMIN_KEY || process.env.ADMIN_KEY || '';
+function lockPanel(msg) {
+  timers.forEach(clearInterval); timers = [];
+  adminKey = '';
+  sessionStorage.removeItem(KEY_STORE);
+  closeModal();
+  $('app').classList.add('hidden');
+  $('lockBtn').classList.add('hidden');
+  $('refreshBtn').classList.add('hidden');
+  $('gate').classList.remove('hidden');
+  $('storageBadge').innerText = '—';
+  if (typeof msg === 'string') showGateError(msg); else $('gateError').classList.add('hidden');
+}
 
-    const router = express.Router();
+/* ---------- boot / refresh ---------- */
+async function boot() {
+  await refreshAll();
+  timers.push(setInterval(() => refreshAll(), 15000));
+}
 
-    // ---------- security headers ----------
-    router.use((req, res, next) => {
-        res.set({
-            'Cache-Control': 'no-store',
-            'X-Robots-Tag': 'noindex, nofollow',
-            'X-Frame-Options': 'DENY',
-            'X-Content-Type-Options': 'nosniff',
-            'Referrer-Policy': 'no-referrer'
-        });
-        next();
-    });
-    router.use(express.json({ limit: '20kb' }));
+async function refreshAll(manual) {
+  try {
+    await Promise.all([loadOverview(), loadUsers()]);
+    if (manual) toast('Refreshed');
+  } catch (e) {}
+}
 
-    // ---------- auth (constant-time key check + brute-force lockout) ----------
-    const sha = s => crypto.createHash('sha256').update(String(s)).digest();
-    const keyOk = (provided, real) => crypto.timingSafeEqual(sha(provided), sha(real));
+async function loadOverview() {
+  const d = await api('/overview');
+  if (!d.success) return;
+  $('statActive').innerText = fmtNum(d.active);
+  $('statActiveSub').innerText = d.expiring + ' expiring within 3 days';
+  $('statExpired').innerText = fmtNum(d.expired);
+  $('statExpiredSub').innerText = d.banned + ' banned';
+  $('statRevenue').innerText = 'Rs. ' + fmtNum(d.revenue);
+  $('statRevenueSub').innerText = fmtNum(d.paidMonths) + ' paid months';
+  $('statUses').innerText = fmtNum(d.uses);
+  $('statUsesSub').innerText = fmtNum(d.today) + ' today';
+  $('storageBadge').innerText = d.storage;
+}
 
-    // Last X-Forwarded-For entry = the address your host's proxy actually saw (can't be spoofed by the client)
-    function clientIp(req) {
-        const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
-        return xff.length ? xff[xff.length - 1] : (req.socket && req.socket.remoteAddress) || 'unknown';
+/* ---------- users list ---------- */
+const TABS = [
+  ['all', 'All'], ['active', 'Active'], ['expiring', 'Expiring'], ['expired', 'Expired'], ['banned', 'Banned']
+];
+function matches(u, f) {
+  if (f === 'all') return true;
+  if (f === 'active') return u.status === 'active' || u.status === 'expiring';
+  return u.status === f;
+}
+
+async function loadUsers() {
+  const d = await api('/users');
+  if (!d.success) return;
+  USERS = d.users || [];
+  renderUsers();
+}
+
+function badgeFor(u) {
+  if (u.status === 'banned') return '<span class="badge b-banned">banned</span>';
+  if (u.status === 'expired') return '<span class="badge b-expired">expired</span>';
+  if (u.status === 'none') return '<span class="badge b-none">no plan</span>';
+  const cls = u.status === 'expiring' ? 'b-expiring' : 'b-active';
+  return '<span class="badge ' + cls + '">' + esc(fmtLeft(u.expiry - Date.now())) + ' left</span>';
+}
+
+function renderUsers() {
+  const tabs = $('tabs');
+  tabs.innerHTML = '';
+  TABS.forEach(([key, label]) => {
+    const n = USERS.filter(u => matches(u, key)).length;
+    const b = document.createElement('button');
+    b.className = 'btn ' + (FILTER === key ? 'btn-cyan' : 'btn-outline') + ' text-[10px]';
+    b.innerText = label + ' ' + n;
+    b.onclick = () => { FILTER = key; renderUsers(); };
+    tabs.appendChild(b);
+  });
+
+  const qd = $('search').value.replace(/\D/g, '');
+  const order = { expiring:0, active:1, expired:2, banned:3, none:4 };
+  const list = USERS
+    .filter(u => matches(u, FILTER) && (!qd || u.number.includes(qd)))
+    .sort((a, b) => (order[a.status] - order[b.status]) ||
+      (a.status === 'expired' ? b.expiry - a.expiry : a.expiry - b.expiry));
+
+  const box = $('usersList');
+  box.innerHTML = '';
+  $('emptyMsg').classList.toggle('hidden', list.length > 0);
+  $('emptyMsg').innerText = USERS.length
+    ? 'No users match this filter.'
+    : 'No users here yet. Grant PRO above to add the first one.';
+
+  list.forEach(u => {
+    const row = document.createElement('div');
+    row.className = 'session-row flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.05] hover:border-cyan-400/20 cursor-pointer transition';
+    row.onclick = () => openUser(u.number);
+    const sub = u.expiry
+      ? (u.status === 'expired' ? 'Expired ' : 'Expires ') + fmtDate(u.expiry)
+      : 'No plan';
+    row.innerHTML =
+      '<div class="flex items-center gap-3 min-w-0">' +
+        '<div class="avatar-ring mono">' + esc(String(u.number).slice(-2)) + '</div>' +
+        '<div class="flex flex-col min-w-0">' +
+          '<span class="mono text-xs">+' + esc(u.number) + '</span>' +
+          '<span class="text-[10px] text-white/35 truncate">' + esc(sub) + ' · ' + esc(fmtNum(u.uses)) + ' requests</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="flex items-center gap-2 shrink-0">' + badgeFor(u) + '<span class="text-white/20 text-lg">›</span></div>';
+    box.appendChild(row);
+  });
+}
+
+/* ---------- grant ---------- */
+function parseDur(v) {
+  const n = parseInt(v.slice(1), 10);
+  return v[0] === 'd' ? { months: 0, days: n } : { months: n, days: 0 };
+}
+
+async function grant() {
+  const number = $('grantNumber').value.trim();
+  const st = $('grantStatus');
+  if (!number) { st.className = 'text-[11px] mt-2 text-red-400'; st.innerText = 'Enter the user\'s number.'; return; }
+  const { months, days } = parseDur($('grantDur').value);
+  const notify = $('grantNotify').checked;
+
+  const btn = $('grantBtn');
+  btn.disabled = true;
+  st.className = 'text-[11px] mt-2 text-white/40'; st.innerText = 'Granting…';
+  try {
+    const res = await api('/grant', { method:'POST', body: JSON.stringify({ number, months, days, notify }) });
+    if (res.success) {
+      $('grantNumber').value = '';
+      st.className = 'text-[11px] mt-2 text-emerald-400';
+      st.innerText = '✅ PRO granted to +' + res.number + ' until ' + fmtDate(res.expiry) +
+        (notify ? (res.delivered ? ' — DM sent' : ' — DM not sent (bot is offline or has not run .treact yet)') : '');
+      toast('PRO granted');
+      refreshAll();
+    } else {
+      st.className = 'text-[11px] mt-2 text-red-400';
+      st.innerText = '❌ ' + (res.error || 'Could not grant PRO');
     }
+  } catch (e) {} finally { btn.disabled = false; }
+}
 
-    const fails = new Map();
-    const sweepFails = setInterval(() => {
-        const now = Date.now();
-        for (const [ip, f] of fails) if (now - f.first > LOCK_MS && f.lockedUntil < now) fails.delete(ip);
-    }, 10 * 60 * 1000);
-    if (sweepFails.unref) sweepFails.unref();
+/* ---------- modal ---------- */
+async function openUser(number) {
+  cur = number;
+  $('modalNumber').innerText = '+' + number;
+  $('modalBody').innerHTML = '';
+  $('modalMsg').className = 'text-[11px] mt-3 text-center text-white/40';
+  $('modalMsg').innerText = 'Loading…';
+  $('userModal').classList.remove('hidden');
+  $('userModal').classList.add('flex');
+  await reloadUser();
+  if ($('modalMsg').innerText === 'Loading…') $('modalMsg').innerText = '';
+}
 
-    function auth(req, res, next) {
-        const real = getKey();
-        if (!real) {
-            return res.status(503).json({ success: false, error: 'ADMIN_KEY is not set on the server.' });
-        }
-        const ip = clientIp(req);
-        const now = Date.now();
-        let f = fails.get(ip);
-        if (f && f.lockedUntil > now) {
-            const mins = Math.ceil((f.lockedUntil - now) / 60000);
-            return res.status(429).json({ success: false, error: `Too many wrong attempts. Try again in ${mins} min.` });
-        }
-        if (!keyOk(req.get('x-admin-key') || '', real)) {
-            if (!f || now - f.first > LOCK_MS) f = { n: 0, first: now, lockedUntil: 0 };
-            f.n++;
-            if (f.n >= MAX_FAILS) f.lockedUntil = now + LOCK_MS;
-            fails.set(ip, f);
-            return res.status(401).json({ success: false, error: 'Invalid key.' });
-        }
-        fails.delete(ip);
-        if (typeof opts.getConn === 'function') {
-            try { setConn(opts.getConn()); } catch (_) {}
-        }
-        next();
-    }
+async function reloadUser() {
+  try {
+    const d = await api('/user?number=' + encodeURIComponent(cur));
+    if (!d.success) { setModalMsg('❌ ' + (d.error || 'Failed'), false); return; }
+    curUser = d.user;
+    renderUser(d.user);
+  } catch (e) {}
+}
 
-    const wrap = fn => (req, res) =>
-        Promise.resolve(fn(req, res)).catch(e => {
-            console.error('❌ treact-admin error:', e && e.message);
-            res.status(500).json({ success: false, error: 'Server error' });
-        });
+function renderUser(u) {
+  $('banBtn').innerText = u.banned ? 'Unban' : 'Ban';
+  const logs = (u.log || []).map(l =>
+    '<div class="px-3 py-2 rounded-lg bg-white/[0.02] border border-white/[0.05]">' +
+      '<div class="flex justify-between gap-2"><span>' + (l.ok ? '✅' : '❌') + ' ' + esc(l.count) + ' × ' + esc((l.emojis || []).join('')) + '</span>' +
+      '<span class="text-white/35">' + esc(fmtDate(l.at)) + '</span></div>' +
+      '<div class="mono text-[10px] text-white/35 truncate mt-0.5">' + esc(l.url) + '</div>' +
+    '</div>').join('');
 
-    // ---------- helpers ----------
-    const isProtected = n => n === CFG.ADMIN_NUMBER || n === CFG.BOT_NUMBER;
+  $('modalBody').innerHTML =
+    '<div class="mb-3">' + badgeFor(u) + '</div>' +
+    '<dl class="kv">' +
+      '<dt>Expires</dt><dd>' + esc(fmtDate(u.expiry)) + '</dd>' +
+      '<dt>Added</dt><dd>' + esc(fmtDate(u.addedAt)) + '</dd>' +
+      '<dt>Paid months</dt><dd>' + esc(fmtNum(u.paidMonths)) + '</dd>' +
+      '<dt>Requests</dt><dd>' + esc(fmtNum(u.uses)) + ' total, ' + esc(u.today) + '/' + esc(u.dailyLimit) + ' today</dd>' +
+      '<dt>Last used</dt><dd>' + esc(fmtDate(u.lastUsed)) + '</dd>' +
+    '</dl>' +
+    '<p class="section-label mt-4 mb-2">Recent requests</p>' +
+    '<div class="space-y-1.5">' + (logs || '<p class="text-white/30">No requests yet.</p>') + '</div>';
+}
 
-    function cleanNumber(raw) {
-        const n = normalizeNumber(String(raw || ''));
-        return /^\d{9,20}$/.test(n) ? n : null;
-    }
+function setModalMsg(t, ok) {
+  const el = $('modalMsg');
+  el.className = 'text-[11px] mt-3 text-center ' + (ok === false ? 'text-red-400' : ok === true ? 'text-emerald-400' : 'text-white/40');
+  el.innerText = t;
+}
 
-    function statusOf(rec, now) {
-        if (rec.banned) return 'banned';
-        if (!rec.expiry) return 'none';
-        const left = rec.expiry - now;
-        if (left <= 0) return 'expired';
-        return left <= EXPIRING_MS ? 'expiring' : 'active';
-    }
+function closeModal() {
+  $('userModal').classList.add('hidden');
+  $('userModal').classList.remove('flex');
+  cur = null; curUser = null;
+}
 
-    function summarize(number, rec, now) {
-        return {
-            number,
-            status: statusOf(rec, now),
-            banned: !!rec.banned,
-            expiry: rec.expiry || 0,
-            addedAt: rec.addedAt || 0,
-            paidMonths: rec.paidMonths || 0,
-            uses: rec.uses || 0,
-            lastUsed: rec.lastUsed || 0,
-            today: usedToday(rec),
-            dailyLimit: CFG.DAILY_LIMIT
-        };
-    }
+async function extend(months, days) {
+  if (!cur) return;
+  setModalMsg('Extending…');
+  try {
+    const res = await api('/grant', { method:'POST', body: JSON.stringify({ number: cur, months, days, notify: $('modalNotify').checked }) });
+    if (res.success) { setModalMsg('✅ Extended until ' + fmtDate(res.expiry), true); toast('PRO extended'); await reloadUser(); loadUsers(); loadOverview(); }
+    else setModalMsg('❌ ' + (res.error || 'Failed'), false);
+  } catch (e) {}
+}
 
-    // ---------- page ----------
-    router.get('/', (req, res) => {
-        res.type('html').sendFile(htmlFile, err => {
-            if (err && !res.headersSent) res.status(500).send('treact-admin.html not found next to treact-admin.js');
-        });
-    });
+async function resetToday() {
+  if (!cur) return;
+  try {
+    const res = await api('/reset-today', { method:'POST', body: JSON.stringify({ number: cur }) });
+    if (res.success) { setModalMsg('✅ Today\'s usage reset', true); await reloadUser(); loadUsers(); }
+    else setModalMsg('❌ ' + (res.error || 'Failed'), false);
+  } catch (e) {}
+}
 
-    // ---------- API (all require the admin key) ----------
-    router.get('/api/ping', auth, (req, res) => res.json({ success: true }));
+async function toggleBan() {
+  if (!cur || !curUser) return;
+  const banning = !curUser.banned;
+  if (banning && !confirm('Ban +' + cur + '? They will not be able to use .treact.')) return;
+  try {
+    const res = await api(banning ? '/ban' : '/unban', { method:'POST', body: JSON.stringify({ number: cur }) });
+    if (res.success) { toast(banning ? 'User banned' : 'User unbanned'); await reloadUser(); loadUsers(); loadOverview(); }
+    else setModalMsg('❌ ' + (res.error || 'Failed'), false);
+  } catch (e) {}
+}
 
-    router.get('/api/overview', auth, wrap(async (req, res) => {
-        const db = await store.dbAll();
-        const now = Date.now();
-        const o = { active: 0, expiring: 0, expired: 0, banned: 0, paidMonths: 0, uses: 0, today: 0 };
-        for (const rec of Object.values(db)) {
-            const st = statusOf(rec, now);
-            if (st === 'active') o.active++;
-            else if (st === 'expiring') { o.active++; o.expiring++; }
-            else if (st === 'expired') o.expired++;
-            else if (st === 'banned') o.banned++;
-            o.paidMonths += rec.paidMonths || 0;
-            o.uses += rec.uses || 0;
-            o.today += usedToday(rec);
-        }
-        res.json({
-            success: true, ...o,
-            revenue: o.paidMonths * PRICE_NUM,
-            storage: store.getModel() ? 'MongoDB' : 'JSON file'
-        });
-    }));
+async function revoke() {
+  if (!cur) return;
+  if (!confirm('Revoke PRO for +' + cur + '? Their record and history will be deleted.')) return;
+  try {
+    const res = await api('/revoke', { method:'POST', body: JSON.stringify({ number: cur }) });
+    if (res.success) { closeModal(); toast('PRO revoked'); refreshAll(); }
+    else setModalMsg('❌ ' + (res.error || 'Failed'), false);
+  } catch (e) {}
+}
 
-    router.get('/api/users', auth, wrap(async (req, res) => {
-        const db = await store.dbAll();
-        const now = Date.now();
-        const users = Object.entries(db).map(([n, rec]) => summarize(n, rec, now));
-        res.json({ success: true, users });
-    }));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
-    router.get('/api/user', auth, wrap(async (req, res) => {
-        const number = cleanNumber(req.query.number);
-        if (!number) return res.status(400).json({ success: false, error: 'Invalid number.' });
-        const rec = await store.dbGet(number);
-        if (!rec) return res.status(404).json({ success: false, error: 'User not found.' });
-        res.json({ success: true, user: { ...summarize(number, rec, Date.now()), log: rec.log || [] } });
-    }));
-
-    router.post('/api/grant', auth, wrap(async (req, res) => {
-        const number = cleanNumber(req.body && req.body.number);
-        if (!number) return res.status(400).json({ success: false, error: 'Enter a valid number, e.g. 947XXXXXXXX.' });
-        if (isProtected(number)) {
-            return res.status(400).json({ success: false, error: 'That number already has permanent PRO.' });
-        }
-
-        const months = parseInt(req.body.months, 10) || 0;
-        const days = parseInt(req.body.days, 10) || 0;
-        if (!((months >= 1 && months <= 24 && !days) || (days >= 1 && days <= 365 && !months))) {
-            return res.status(400).json({ success: false, error: 'Choose 1–24 months or 1–365 days.' });
-        }
-
-        const rec = await addPro(number, months, days);
-        let delivered = false;
-        if (req.body.notify) {
-            const label = days ? `${days} day(s)` : `${months} month(s)`;
-            delivered = await dm(number,
-                `🎉 *ᴘʀᴏ ᴀᴄᴛɪᴠᴀᴛᴇᴅ!*\n━━━━━━━━━━━━━━━\n\n` +
-                `ඔයාගේ *treact PRO* plan එක activate වුණා ✅\n` +
-                `📅 Duration: *${label}*\n` +
-                `⏳ Expires: *${treact.fmtDate(rec.expiry)}*\n\n` +
-                `⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ`);
-        }
-        res.json({ success: true, number, expiry: rec.expiry, delivered });
-    }));
-
-    router.post('/api/revoke', auth, wrap(async (req, res) => {
-        const number = cleanNumber(req.body && req.body.number);
-        if (!number) return res.status(400).json({ success: false, error: 'Invalid number.' });
-        const done = await store.dbDel(number);
-        if (!done) return res.status(404).json({ success: false, error: 'User not found.' });
-        res.json({ success: true });
-    }));
-
-    router.post('/api/ban', auth, wrap(async (req, res) => {
-        const number = cleanNumber(req.body && req.body.number);
-        if (!number) return res.status(400).json({ success: false, error: 'Invalid number.' });
-        if (isProtected(number)) return res.status(400).json({ success: false, error: 'You cannot ban this number.' });
-        const rec = (await store.dbGet(number)) || { expiry: 0, log: [] };
-        rec.banned = true;
-        await store.dbSet(number, rec);
-        res.json({ success: true });
-    }));
-
-    router.post('/api/unban', auth, wrap(async (req, res) => {
-        const number = cleanNumber(req.body && req.body.number);
-        if (!number) return res.status(400).json({ success: false, error: 'Invalid number.' });
-        const rec = await store.dbGet(number);
-        if (!rec) return res.status(404).json({ success: false, error: 'User not found.' });
-        rec.banned = false;
-        await store.dbSet(number, rec);
-        res.json({ success: true });
-    }));
-
-    router.post('/api/reset-today', auth, wrap(async (req, res) => {
-        const number = cleanNumber(req.body && req.body.number);
-        if (!number) return res.status(400).json({ success: false, error: 'Invalid number.' });
-        const rec = await store.dbGet(number);
-        if (!rec) return res.status(404).json({ success: false, error: 'User not found.' });
-        rec.dayCount = 0;
-        await store.dbSet(number, rec);
-        res.json({ success: true });
-    }));
-
-    // ---------- errors (bad JSON etc.) ----------
-    router.use((err, req, res, next) => {
-        if (res.headersSent) return next(err);
-        res.status(400).json({ success: false, error: 'Bad request' });
-    });
-
-    return router;
-};
+// Auto-unlock if the key was remembered for this tab
+(function () {
+  const saved = sessionStorage.getItem(KEY_STORE);
+  if (saved) { $('adminKeyInput').value = saved; unlock(); }
+})();
+</script>
+</body>
+</html>
