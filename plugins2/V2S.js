@@ -444,7 +444,7 @@ async function localConvert(buf, kind, crop = false) {
 // ============================================
 function helpText(prefix) {
     return (
-        `🎞️ *${mono('VIDEO TO STICKER')}*\n${LINE}\n\n` +
+        `🎞️ *${mono('VIDEO/PHOTO TO STICKER')}*\n${LINE}\n\n` +
         `*${small('usage')}:*\n` +
         `• Video / GIF / Image එකකට reply කරලා *${prefix}v2s*\n` +
         `• Video එකක caption එකේ *${prefix}v2s*\n` +
