@@ -1,4 +1,4 @@
-// plugins/imagine.js  —  💎 PRO COMMAND (v2)
+// plugins/imagine.js  —  💎 PRO COMMAND (v3 — WhiteShadow API)
 // Bot number : 94760610432 (connected number)
 // Admin       : 94763353368 (only this number can add/remove PRO — via DM to the bot number)
 // Price       : Rs. 80 / month (exact calendar month)
@@ -20,11 +20,11 @@ try { mongoose = require('mongoose'); } catch (_) {}
 // ============================================
 // ===== CONFIG =====
 // ============================================
-const API_URL = 'https://api.kurox.site/api/v1/ai-image';
-const API_KEY = process.env.KUROX_API_KEY || 'kx_8cb4ac8c6a0295197785813b36271647';
+const API_URL = 'https://whiteshadow-x-api.onrender.com/api/ai/text2img';
+const API_TOKEN = process.env.WHITESHADOW_API_TOKEN || 'aWK0z4';
 
-const DEFAULT_MODEL = 'flux';
-const ALLOWED_MODELS = ['flux', 'sdxl', 'sd3'];
+const DEFAULT_MODEL = 'text2img';          // this API has no model option (kept for panel compatibility)
+const ALLOWED_MODELS = ['text2img'];       // kept so lib/imagine-admin.js export doesn't break
 const MAX_PROMPT = 500;
 
 // ===== PRO CONFIG =====
@@ -410,59 +410,19 @@ function truncate(text, len = 60) {
     return text.slice(0, len) + '...';
 }
 
-// Parse flags from message
+// This API only takes a prompt, so everything typed is the prompt
 function parseArgs(args) {
-    const options = {
-        prompt: '',
-        width: 1024,
-        height: 1024,
-        model: DEFAULT_MODEL,
-        seed: Math.floor(Math.random() * 1000000)
-    };
-
-    const promptParts = [];
-
-    for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-
-        if (arg === '--width' || arg === '-w') {
-            options.width = parseInt(args[++i], 10) || 1024;
-        } else if (arg === '--height' || arg === '-h') {
-            options.height = parseInt(args[++i], 10) || 1024;
-        } else if (arg === '--model' || arg === '-m') {
-            options.model = String(args[++i] || DEFAULT_MODEL).toLowerCase();
-        } else if (arg === '--seed' || arg === '-s') {
-            options.seed = parseInt(args[++i], 10) || 42;
-        } else {
-            promptParts.push(arg);
-        }
-    }
-
-    options.prompt = promptParts.join(' ').trim();
-
-    if (!ALLOWED_MODELS.includes(options.model)) options.model = DEFAULT_MODEL;
-
-    // Clamp dimensions
-    options.width = Math.min(2048, Math.max(256, options.width));
-    options.height = Math.min(2048, Math.max(256, options.height));
-
-    return options;
+    return { prompt: args.join(' ').trim() };
 }
 
 async function generateImage(options) {
     const params = new URLSearchParams({
-        apiKey: API_KEY,
         prompt: options.prompt,
-        width: String(options.width),
-        height: String(options.height),
-        model: options.model,
-        seed: String(options.seed),
-        format: 'json'
+        apitoken: API_TOKEN
     });
 
     const res = await axios.get(`${API_URL}?${params.toString()}`, {
         headers: {
-            'X-API-KEY': API_KEY,
             'Accept': 'application/json',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         },
@@ -473,7 +433,10 @@ async function generateImage(options) {
     console.log('📦 Imagine status:', res.status);
 
     if (res.status !== 200) {
-        throw new Error(res.data?.message || `HTTP ${res.status}`);
+        throw new Error(res.data?.message || res.data?.error || `HTTP ${res.status}`);
+    }
+    if (res.data && res.data.success === false) {
+        throw new Error(res.data.message || res.data.error || 'API returned success: false');
     }
     return res.data;
 }
@@ -482,8 +445,8 @@ function extractImageUrl(data) {
     if (!data) return null;
 
     if (typeof data === 'string' && data.startsWith('http')) return data;
+    if (data.image) return data.image;          // WhiteShadow API → { image: "https://..." }
     if (data.url) return data.url;
-    if (data.image) return data.image;
     if (data.imageUrl) return data.imageUrl;
     if (data.image_url) return data.image_url;
     if (data.data) {
@@ -531,8 +494,7 @@ function buyMsg() {
     return (
         `💎 *ɪᴍᴀɢɪɴᴇ ᴘʀᴏ ᴘʟᴀɴ*\n━━━━━━━━━━━━━━━\n\n` +
         `💰 මාසෙකට: *${PRO_PRICE}*\n` +
-        `🎨 AI images — flux / sdxl / sd3\n` +
-        `📐 Size 2048px දක්වා\n` +
+        `🎨 AI images — text to image\n` +
         `📆 දවසකට images ${DAILY_LIMIT}\n` +
         `🔔 Expire වෙන්න කලින් DM reminder\n\n` +
         `📞 *Buy PRO:* wa.me/${ADMIN_NUMBER}` + FOOT
@@ -557,19 +519,12 @@ function notProMsg(prefix, info) {
 function helpMsg(prefix, isOwner) {
     let t =
         `${mono('AI IMAGE GENERATOR')} 🎨 💎 *PRO*\n━━━━━━━━━━━━━━━\n\n` +
-        `*ᴜꜱᴀɢᴇ:*\n${prefix}imagine <prompt> [options]\n\n` +
+        `*ᴜꜱᴀɢᴇ:*\n${prefix}imagine <prompt>\n\n` +
         `*ᴇxᴀᴍᴘʟᴇꜱ:*\n` +
         `• ${prefix}imagine futuristic car in tokyo\n` +
-        `• ${prefix}imagine cute cat, anime style\n` +
-        `• ${prefix}imagine car --width 1920 --height 1080\n` +
-        `• ${prefix}imagine cat --model sdxl --seed 42\n\n` +
-        `*ᴏᴘᴛɪᴏɴꜱ:*\n` +
-        `• --width <px>   (default 1024)\n` +
-        `• --height <px>  (default 1024)\n` +
-        `• --model <name> (${ALLOWED_MODELS.join(' / ')})\n` +
-        `• --seed <number> (random)\n\n` +
+        `• ${prefix}imagine cute cat with sunglasses\n` +
+        `• ${prefix}imagine anime girl, cherry blossom, sunset\n\n` +
         `*ᴅᴇꜰᴀᴜʟᴛꜱ:*\n` +
-        `• Model: ${DEFAULT_MODEL}\n` +
         `• Daily limit: ${DAILY_LIMIT}\n` +
         `• Generate time: 10-30 seconds\n\n` +
         `*ᴜꜱᴇʀ ᴄᴏᴍᴍᴀɴᴅꜱ:*\n` +
@@ -597,7 +552,7 @@ function helpMsg(prefix, isOwner) {
 // ============================================
 cmd({
     pattern: 'imagine',
-    desc: '💎 PRO: Generate AI images with Kurox',
+    desc: '💎 PRO: Generate AI images',
     category: 'ai',
     react: '🎨',
     filename: __filename
@@ -792,7 +747,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
             const log = info.rec.log || [];
             if (!log.length) return reply(`📭 තාම images නෑ.`);
             const lines = log.map((l, i) =>
-                `${i + 1}. ${l.ok ? '✅' : '❌'} ${l.model || ''} ${l.width || ''}x${l.height || ''}\n` +
+                `${i + 1}. ${l.ok ? '✅' : '❌'}\n` +
                 `   ${truncate(l.prompt, 45)}\n   ${fmtDate(l.at)}`);
             return reply(`📜 *ʜɪꜱᴛᴏʀʏ*\n━━━━━━━━━━━━━━━\n\n` + lines.join('\n\n'));
         }
@@ -802,7 +757,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
             return reply(helpMsg(prefix, isOwner));
         }
 
-        // ===== Parse options =====
+        // ===== Parse prompt =====
         const options = parseArgs(parts);
 
         if (!options.prompt || options.prompt.length < 3) {
@@ -829,15 +784,12 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
         inProgress.add(myId);
         cooldowns.set(myId, Date.now());
         let loading = null;
-        const logEntry = { prompt: options.prompt, width: options.width, height: options.height, model: options.model };
+        const logEntry = { prompt: options.prompt };
 
         try {
             loading = await reply(
                 `${mono('GENERATING IMAGE')} 🎨\n\n` +
-                `${mono('Prompt')} : ${mono(truncate(options.prompt, 50))}\n` +
-                `${mono('Size')} : ${mono(`${options.width}x${options.height}`)}\n` +
-                `${mono('Model')} : ${mono(options.model)}\n` +
-                `${mono('Seed')} : ${mono(String(options.seed))}\n\n` +
+                `${mono('Prompt')} : ${mono(truncate(options.prompt, 50))}\n\n` +
                 `${mono('Please wait... 10-30 seconds')}`
             );
 
@@ -859,9 +811,6 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
             const caption =
                 `${mono('IMAGE GENERATED')} ✅\n\n` +
                 `${mono('Prompt')} : ${mono(truncate(options.prompt, 60))}\n` +
-                `${mono('Size')} : ${mono(`${options.width}x${options.height}`)}\n` +
-                `${mono('Model')} : ${mono(options.model)}\n` +
-                `${mono('Seed')} : ${mono(String(options.seed))}\n` +
                 `${mono('Time')} : ${mono(elapsed + 's')}\n` +
                 (usedNow ? `${mono('Today')} : ${mono(`${usedNow}/${limitOf(info.rec)}`)}\n` : '') +
                 warn + FOOT;
@@ -885,7 +834,6 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                 `${mono(truncate(error.message, 100))}\n\n` +
                 `${mono('Tips')} :\n` +
                 `• ${mono('Try a different prompt')}\n` +
-                `• ${mono('Reduce image size')}\n` +
                 `• ${mono('Try again in a moment')}\n\n` +
                 `(Failed request එක daily limit එකට ගණන් වෙන්නේ නෑ)`;
 
