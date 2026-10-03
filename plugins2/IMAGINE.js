@@ -28,7 +28,7 @@ const ALLOWED_MODELS = ['text2img'];       // kept so lib/imagine-admin.js expor
 const MAX_PROMPT = 500;
 
 // ===== PRO CONFIG =====
-const BOT_NUMBER = '94760610432';     // number the bot is connected with (free PRO use, no management)
+const BOT_NUMBER = '94765480861';     // number the bot is connected with (free PRO use, no management)
 const ADMIN_NUMBER = '94763353368';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
 const ADMIN_DM_ONLY = true;           // admin commands work only in private chat with the bot number
 const ADMIN_LIDS = [];                // OPTIONAL fallback: paste admin's LID digits here (get it from `.imagine id`)
