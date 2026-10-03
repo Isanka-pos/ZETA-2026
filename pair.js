@@ -648,11 +648,7 @@ const MAX_RECONNECT_DELAY = 60000; // cap at 60s
 // eka RAM ivara wela bot eka crash wenna epa kiyala thiyena safety-net eka.
 // MEMORY FIX: was 25. Each Baileys socket costs ~15-30MB; 25 at once blows a 512MB Heroku dyno.
 // Override with STARTUP_CONCURRENCY env var if you upgrade to a bigger dyno.
-// Sessions are restored in batches of 7 on boot (7 sockets connect at the same time,
-// then a 4s breather, then the next 7...). Override with STARTUP_CONCURRENCY=N in Heroku config vars.
-// STARTUP_STAGGER_MS = tiny gap between each socket START inside a batch (default 150ms). Set 0 for a true same-tick start.
-const MAX_STARTUP_CONCURRENCY = parseInt(process.env.STARTUP_CONCURRENCY, 10) || 7;
-const STARTUP_STAGGER_MS = process.env.STARTUP_STAGGER_MS !== undefined ? (parseInt(process.env.STARTUP_STAGGER_MS, 10) || 0) : 150;
+const MAX_STARTUP_CONCURRENCY = parseInt(process.env.STARTUP_CONCURRENCY, 10) || 3; // how many sessions to restore in parallel on boot (needs ~4GB+ RAM for 50 sessions)
 
 // permanent=true kiyanne "meka forever delete karanawa" kiyana eka — e nisa pending
 // save ekak thibbath eka run karanne na (nathnam delete karapu piyasata passe eka
@@ -1785,35 +1781,32 @@ async function restoreAllSessions() {
         const sessions = await Session.find({}, { sessionId: 1 }).lean();
         console.log(`Restoring ${sessions.length} session(s)...`);
 
-        // Batches of MAX_STARTUP_CONCURRENCY (7 by default) with a 4s breather between batches.
-        const batchSize = MAX_STARTUP_CONCURRENCY > 0 ? MAX_STARTUP_CONCURRENCY : (sessions.length || 1);
-
-        const restoreOne = async (s, idx) => {
-            if (!s.sessionId) return;
-            const number = s.sessionId.replace('dina_', '');
-            try {
-                if (STARTUP_STAGGER_MS > 0 && idx > 0) {
-                    await new Promise(r => setTimeout(r, idx * STARTUP_STAGGER_MS));
+        // Restore in small batches instead of "start all of them, just
+        // staggered by 2s each". With many sessions the old approach still
+        // meant every socket ended up alive in memory within a couple of
+        // minutes of boot, which is exactly when Railway's free/trial RAM
+        // limit gets hit and the process gets Killed. Batching keeps peak
+        // memory during startup lower.
+        for (let i = 0; i < sessions.length; i += MAX_STARTUP_CONCURRENCY) {
+            const batch = sessions.slice(i, i + MAX_STARTUP_CONCURRENCY);
+            await Promise.all(batch.map(async (s) => {
+                if (!s.sessionId) return;
+                const number = s.sessionId.replace('dina_', '');
+                try {
+                    if (await isSubscriptionExpired(s.sessionId)) {
+                        console.log(`⛔ Skipping restore — subscription expired: ${s.sessionId}`);
+                        await forceLogoutExpiredSession(s.sessionId, number);
+                        return;
+                    }
+                    await Pair(number);
+                } catch (err) {
+                    console.error('Failed to restore session', s.sessionId, err);
                 }
-                if (await isSubscriptionExpired(s.sessionId)) {
-                    console.log(`⛔ Skipping restore — subscription expired: ${s.sessionId}`);
-                    await forceLogoutExpiredSession(s.sessionId, number);
-                    return;
-                }
-                await Pair(number);
-            } catch (err) {
-                console.error('Failed to restore session', s.sessionId, err);
-            }
-        };
-
-        for (let i = 0; i < sessions.length; i += batchSize) {
-            const batch = sessions.slice(i, i + batchSize);
-            await Promise.all(batch.map((s, idx) => restoreOne(s, idx)));
-            if (i + batchSize < sessions.length) {
+            }));
+            if (i + MAX_STARTUP_CONCURRENCY < sessions.length) {
                 await new Promise(r => setTimeout(r, 4000)); // breathing room between batches
             }
         }
-        console.log(`✅ restoreAllSessions done — ${Object.keys(activeSockets).length} socket(s) started`);
     } catch (err) {
         console.error('restoreAllSessions error:', err);
     }
