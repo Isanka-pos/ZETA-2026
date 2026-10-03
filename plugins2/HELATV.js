@@ -1,8 +1,7 @@
-// plugins2/HELAFLIX-TV.js — 📺 HELAFLIX TV SERIES (v8 · SEARCH & DOWNLOAD)
+// plugins2/HELAFLIX-TV.js — 📺 HELAFLIX TV SERIES
 // API : api.chamindu.site (/api/v1/movies/helaflix/tv/{search|info|dl})
 //
-// Clean version — ONLY search & download. No store, no alerts, no zip, no discovery.
-// Settings are hardcoded below (ENV optional, auto-overrides if present).
+// Simple: search → pick series → pick episode → download as document.
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -10,15 +9,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pipeline } = require('stream/promises');
-const { spawnSync, spawn } = require('child_process');
 const config = require('../config') || {};
 
 // ============================================
-// ===== 👇 HARDCODED SETTINGS (මෙතනින් වෙනස් කරන්න) 👇 =====
+// ===== 👇 SETTINGS (මෙතනින් වෙනස් කරන්න) 👇 =====
 // ============================================
 const HARDCODED_API_KEY = 'chama_api_3daf60150f2638c85758346a13162706';
 const HARDCODED_BUTTON_MODE = 'auto';      // 'auto' | 'menu' | 'native' | 'legacy' | 'text'
-const HARDCODED_SEND_AS = 'document';      // 'document' | 'video'
 
 // ============================================
 // ===== Priority: ENV → config.js → hardcoded =====
@@ -35,14 +32,9 @@ const BUTTON_MODE = String(
     (config && config.HELATV_BUTTON_MODE) ||
     HARDCODED_BUTTON_MODE
 ).toLowerCase();
-const DEFAULT_SEND_AS = String(
-    process.env.HELATV_SEND_AS ||
-    (config && config.HELATV_SEND_AS) ||
-    HARDCODED_SEND_AS
-).toLowerCase();
 
 // ============================================
-// ===== LIMITS & INTERNALS =====
+// ===== LIMITS =====
 // ============================================
 const MAX_FILE_BYTES = 1500 * 1024 * 1024;
 const MAX_CONCURRENT = 2;
@@ -98,7 +90,7 @@ const SMALL = {
 const small = (t) => Array.from(String(t)).map(ch => SMALL[ch.toLowerCase()] || ch).join('');
 
 const LINE = '━━━━━━━━━━━━━━━━━━';
-const FOOTER = `⚡ ${small('powered by zeta-md')} • ${small('helaflix tv v8')}`;
+const FOOTER = `⚡ ${small('powered by zeta-md')}`;
 const FOOT = `\n\n${FOOTER}`;
 
 // ============================================
@@ -162,19 +154,6 @@ function rmQuiet(f) { try { if (f) fs.unlinkSync(f); } catch (_) {} }
 function epNum(ep) {
     const n = Number(ep && ep.episode_number);
     return Number.isFinite(n) ? String(n).padStart(2, '0') : '??';
-}
-
-// ============================================
-// ===== OPTIONAL DEP (ffmpeg) =====
-// ============================================
-let FFMPEG_OK = null;
-function hasFfmpeg() {
-    if (FFMPEG_OK !== null) return FFMPEG_OK;
-    try {
-        const r = spawnSync('ffmpeg', ['-version'], { timeout: 3000, stdio: 'ignore' });
-        FFMPEG_OK = r.status === 0;
-    } catch (_) { FFMPEG_OK = false; }
-    return FFMPEG_OK;
 }
 
 // ============================================
@@ -380,107 +359,6 @@ async function downloadToFile(url, dest, onProgress) {
 }
 
 // ============================================
-// ===== OPTIONAL HELPERS =====
-// ============================================
-async function downloadBuffer(url, maxBytes = 5 * 1024 * 1024, timeoutMs = 20000) {
-    try {
-        if (!isHttpUrl(url)) return null;
-        const res = await axios.get(url, {
-            responseType: 'arraybuffer', timeout: timeoutMs, maxRedirects: 5,
-            maxContentLength: maxBytes, validateStatus: () => true,
-            headers: { 'User-Agent': UA }
-        });
-        if (res.status >= 400) return null;
-        const buf = Buffer.from(res.data);
-        if (!buf.length || buf.length > maxBytes) return null;
-        return buf;
-    } catch (e) {
-        console.error('[HELATV] downloadBuffer (safe):', e.message);
-        return null;
-    }
-}
-async function extractMp3(srcPath, dstPath) {
-    if (!hasFfmpeg()) return null;
-    return new Promise((resolve) => {
-        try {
-            const p = spawn('ffmpeg', ['-y', '-i', srcPath, '-vn', '-acodec', 'libmp3lame', '-ab', '128k', dstPath], { stdio: 'ignore' });
-            const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} resolve(null); }, 5 * 60 * 1000);
-            p.on('error', () => { clearTimeout(t); resolve(null); });
-            p.on('close', (code) => {
-                clearTimeout(t);
-                try { if (code === 0 && fs.existsSync(dstPath) && fs.statSync(dstPath).size > 1024) return resolve(dstPath); } catch (_) {}
-                resolve(null);
-            });
-        } catch (e) { console.error('[HELATV] extractMp3 (safe):', e.message); resolve(null); }
-    });
-}
-async function attachThumbnail(srcPath, posterPath, outPath) {
-    if (!hasFfmpeg()) return null;
-    return new Promise((resolve) => {
-        try {
-            const p = spawn('ffmpeg', ['-y', '-i', srcPath, '-i', posterPath,
-                '-map', '0', '-map', '1', '-c', 'copy',
-                '-disposition:v:1', 'attached_pic', outPath], { stdio: 'ignore' });
-            const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} resolve(null); }, 90 * 1000);
-            p.on('error', () => { clearTimeout(t); resolve(null); });
-            p.on('close', (code) => {
-                clearTimeout(t);
-                try { if (code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 1024) return resolve(outPath); } catch (_) {}
-                resolve(null);
-            });
-        } catch (e) { console.error('[HELATV] attachThumbnail (safe):', e.message); resolve(null); }
-    });
-}
-function findSubtitleUrl(obj, wantLang) {
-    if (!obj || typeof obj !== 'object') return null;
-    try {
-        const keys = ['subtitles', 'subtitle', 'subs', 'captions', 'captions_list'];
-        for (const k of keys) {
-            const v = obj[k];
-            if (!v) continue;
-            if (typeof v === 'string' && isHttpUrl(v)) return v;
-            if (Array.isArray(v)) {
-                for (const it of v) {
-                    if (typeof it === 'string' && isHttpUrl(it)) return it;
-                    if (it && typeof it === 'object') {
-                        const lang = String(it.language || it.lang || it.label || '').toLowerCase();
-                        const url = it.url || it.link || it.file;
-                        if (typeof url === 'string' && isHttpUrl(url) && (!wantLang || lang.includes(wantLang))) return url;
-                    }
-                }
-            }
-            if (typeof v === 'object' && !Array.isArray(v)) {
-                for (const lang of Object.keys(v)) {
-                    const url = v[lang];
-                    if (typeof url === 'string' && isHttpUrl(url) && (!wantLang || lang.toLowerCase().includes(wantLang))) return url;
-                }
-            }
-        }
-    } catch (_) {}
-    return null;
-}
-function parseEpisodeFlags(flags) {
-    const o = {};
-    const fl = Array.isArray(flags) ? flags : [];
-    if (fl.some(x => /^(l|link|url)$/.test(x))) o.linkOnly = true;
-    if (fl.includes('video')) o.sendAs = 'video';
-    else if (fl.some(x => /^(doc|document|file)$/.test(x))) o.sendAs = 'document';
-    for (const q of ['480p', '720p', '1080p', '2160p', '4k']) {
-        if (fl.includes(q)) { o.quality = q; break; }
-    }
-    if (fl.some(x => /^(audio|mp3|song)$/.test(x))) o.audio = true;
-    if (fl.some(x => /^(thumb|poster|cover)$/.test(x))) o.thumb = true;
-    const si = fl.indexOf('sub');
-    if (si >= 0) {
-        const nx = fl[si + 1];
-        if (nx && /^(si|sin|sinhala|en|eng|english)$/.test(nx)) o.sub = nx.slice(0, 2);
-        else o.sub = true;
-    }
-    if (fl.indexOf('subs') >= 0) o.sub = true;
-    return o;
-}
-
-// ============================================
 // ===== BUTTON ENGINE =====
 // ============================================
 async function sendMenuButtons(conn, from, mek, spec) {
@@ -488,10 +366,6 @@ async function sendMenuButtons(conn, from, mek, spec) {
     for (const b of spec.buttons) {
         if (b.type === 'reply') {
             btns.push({ buttonId: b.id, buttonText: { displayText: truncate(b.text, 25) }, type: 1 });
-        } else if (b.type === 'url') {
-            btns.push({ buttonId: b.url, buttonText: { displayText: truncate(b.text, 25) }, type: 2, url: b.url });
-        } else if (b.type === 'copy') {
-            btns.push({ buttonId: b.code, buttonText: { displayText: truncate(b.text, 25) }, type: 1 });
         } else if (b.type === 'list') {
             const rows = [];
             for (const s of b.sections) for (const r of s.rows) rows.push(r);
@@ -536,10 +410,6 @@ function toNativeButtons(buttons) {
                     rows: s.rows.map(r => ({ header: '', title: truncate(r.title, 60), description: truncate(r.description || '', 72), id: r.id }))
                 }))
             }) });
-        } else if (b.type === 'url') {
-            out.push({ name: 'cta_url', buttonParamsJson: JSON.stringify({ display_text: truncate(b.text, 25), url: b.url, merchant_url: b.url }) });
-        } else if (b.type === 'copy') {
-            out.push({ name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: truncate(b.text, 25), copy_code: b.code }) });
         }
     }
     return out;
@@ -594,7 +464,7 @@ async function sendPlain(conn, from, mek, spec) {
     for (const L of lists) {
         const rows = [];
         for (const s of L.sections) for (const r of s.rows) rows.push(r);
-        if (rows.length) text += `\n\n📋 *${small('or type')}:*\n` + rows.map(r => `• ${r.title}`).join('\n');
+        if (rows.length) text += `\n\n📋 *${small('or type')}:*\n` + rows.map(r => `• ${r.title} → ${r.id}`).join('\n');
     }
     text += `\n\n${spec.footer || FOOTER}`;
     if (spec.image && isHttpUrl(spec.image)) {
@@ -641,16 +511,10 @@ async function sendUI(conn, from, mek, spec) {
 // ============================================
 function helpText(prefix) {
     return (
-        `📺 *${mono('HELAFLIX TV')}* ${small('v8')}\n${LINE}\n\n` +
+        `📺 *${mono('HELAFLIX TV')}*\n${LINE}\n\n` +
         `*${small('usage')}:*\n` +
         `• ${prefix}helatv <name>       → search\n` +
-        `• ${prefix}helatv <n>          → pick series / episode\n` +
-        `• ${prefix}helatv <n> link     → direct link\n` +
-        `• ${prefix}helatv <n> video    → send as video\n` +
-        `• ${prefix}helatv <n> 720p     → pick quality\n` +
-        `• ${prefix}helatv <n> audio    → mp3 (ffmpeg)\n` +
-        `• ${prefix}helatv <n> sub si   → + subtitle\n` +
-        `• ${prefix}helatv <n> thumb    → + poster\n\n` +
+        `• ${prefix}helatv <n>          → pick series / episode\n\n` +
         `*${small('navigation')}:*\n` +
         `• ${prefix}helatv list  ·  last\n\n` +
         `*${small('example')}:*\n` +
@@ -688,7 +552,6 @@ function seriesText(state, withInfo) {
             (info.language ? `${mono('Language')} : ${truncate(info.language, 30)}\n` : '') +
             `${mono('Episodes')} : ${mono(String(eps.length))}\n`;
         if (info.description) t += `\n📝 ${truncate(info.description, 260)}\n`;
-        if (info.trailer) t += `\n🎞️ ${mono('Trailer')} : ${info.trailer}\n`;
         t += `\n`;
     } else {
         t += `🎞️ *${mono('EPISODE LIST')}*\n${LINE}\n\n📺 *${truncate(state.title, 60)}*\n\n`;
@@ -704,7 +567,7 @@ function seriesText(state, withInfo) {
 // ============================================
 cmd({
     pattern: 'helatv',
-    desc: '📺 Helaflix TV series search & episode download (v8)',
+    desc: '📺 Helaflix TV series search & episode download',
     category: 'download',
     react: '📺',
     dontAddCommandList: true,
@@ -718,7 +581,6 @@ async (conn, mek, m, { from, reply, args, sender }) => {
     const words = (args || []).map(String).filter(Boolean);
     const first = words[0] || '';
     const sub = first.toLowerCase();
-    const flags = words.slice(1).map(w => w.toLowerCase());
 
     const react = (e) => conn.sendMessage(from, { react: { text: e, key: mek.key } }).catch(() => {});
     const edit = async (msg, text) => {
@@ -804,43 +666,33 @@ async (conn, mek, m, { from, reply, args, sender }) => {
     };
 
     // ---------- EPISODE DOWNLOAD ----------
-    const handleEpisode = async (state, n, opts) => {
-        opts = opts || {};
-        const linkOnly = !!opts.linkOnly;
-        const fmtFlag = opts.sendAs || null;
-        const qualityWanted = opts.quality || null;
-        const wantAudio = !!opts.audio;
-        const wantSub = opts.sub || null;
-        const wantThumb = !!opts.thumb;
-
+    const handleEpisode = async (state, n) => {
         if (!state || !Array.isArray(state.episodes)) return { ok: false, n, error: 'no state' };
         const ep = state.episodes.find(e => e.episode_number === n);
         if (!ep) {
             const nums = state.episodes.map(e => e.episode_number);
-            reply(`❌ Episode ${n} නෑ. (${nums[0]} - ${nums[nums.length - 1]} අතර දෙන්න)`);
+            reply(`❌ Episode ${n} නෑ. (${nums[0]} - ${nums[nums.length - 1]} අතර දෙන්න)`).catch(() => {});
             return { ok: false, n, error: 'not found' };
         }
         if (busyUsers.has(userId)) {
-            reply(`⏳ ඔයාගේ කලින් request එක තාම process වෙනවා. පොඩ්ඩක් ඉන්න.`);
+            reply(`⏳ ඔයාගේ කලින් request එක තාම process වෙනවා. පොඩ්ඩක් ඉන්න.`).catch(() => {});
             return { ok: false, n, error: 'busy' };
         }
-        const kind = linkOnly ? 'search' : 'dl';
-        const left = coolLeft(kind, userId, linkOnly ? SEARCH_COOLDOWN_MS : DL_COOLDOWN_MS);
+        const left = coolLeft('dl', userId, DL_COOLDOWN_MS);
         if (left) {
-            reply(`⏱️ තව *${left}s* ඉන්න, ඊට පස්සේ try කරන්න.`);
+            reply(`⏱️ තව *${left}s* ඉන්න, ඊට පස්සේ try කරන්න.`).catch(() => {});
             return { ok: false, n, error: 'cooldown' };
         }
 
         busyUsers.add(userId);
-        coolSet(kind, userId);
+        coolSet('dl', userId);
         setPending(key, state);
 
         let release = null;
-        let tmpPath = null, mp3Path = null, thumbPath = null;
+        let tmpPath = null;
         let loading = null;
         let link = null;
         const epLabel = `Episode ${epNum(ep)}`;
-        const sendAs = fmtFlag || (DEFAULT_SEND_AS === 'video' ? 'video' : 'document');
 
         try {
             await react('⏳');
@@ -851,24 +703,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             if (!link || !isHttpUrl(link)) throw new Error('Download link එක හම්බුණේ නෑ');
 
             const niceTitle = dl.title || `${state.title} ${epLabel}`;
-            const quality = qualityWanted || dl.quality || ep.quality || '-';
-            const sizeTxt = dl.size || ep.size || '-';
-
-            if (linkOnly) {
-                await finishWith(loading, {
-                    text: `🔗 *${mono('DOWNLOAD LINK')}*\n${LINE}\n\n` +
-                        `📺 ${truncate(niceTitle, 60)}\n` +
-                        `${mono('Quality')} : ${mono(quality)}\n` +
-                        `${mono('Size')} : ${mono(sizeTxt)}\n\n${link}`,
-                    buttons: [
-                        { type: 'url', text: '🌐 Open Link', url: link },
-                        { type: 'copy', text: '📋 Copy Link', code: link },
-                        { type: 'reply', text: '⬇️ Download Here', id: P(String(n)) }
-                    ]
-                });
-                await react('✅');
-                return { ok: true, n };
-            }
+            const quality = dl.quality || ep.quality || '-';
 
             const qpos = queuePosition();
             if (qpos && loading) {
@@ -903,55 +738,10 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 }
             });
 
-            let finalPath = tmpPath;
-            let finalMime = MIME[ext] || 'video/mp4';
-            let finalName = `${safeName(niceTitle)}.${ext}`;
-            let usedThumb = false;
-
-            if (wantAudio) {
-                if (!hasFfmpeg()) {
-                    if (loading) await edit(loading, `⚠️ ${mono('FFMPEG NOT AVAILABLE')}\n\nVideo එක document විදිහට යවනවා.`);
-                    await sleep(1500);
-                } else {
-                    mp3Path = tmpPath + '.mp3';
-                    const out = await extractMp3(tmpPath, mp3Path);
-                    if (out) { finalPath = mp3Path; finalMime = 'audio/mpeg'; finalName = `${safeName(niceTitle)}.mp3`; }
-                    else { rmQuiet(mp3Path); mp3Path = null; }
-                }
-            }
-
-            if (wantThumb && !wantAudio && (ext === 'mp4' || ext === 'mkv')) {
-                const posterUrl = state.info?.thumbnail || state.thumb;
-                const posterBuf = posterUrl ? await downloadBuffer(posterUrl, 2 * 1024 * 1024) : null;
-                if (posterBuf && hasFfmpeg()) {
-                    thumbPath = tmpPath + '.jpg';
-                    let wrote = false;
-                    try { fs.writeFileSync(thumbPath, posterBuf); wrote = true; } catch (_) { thumbPath = null; }
-                    if (wrote && thumbPath) {
-                        const out2 = tmpPath + '.thumbed.' + ext;
-                        const ok2 = await attachThumbnail(tmpPath, thumbPath, out2);
-                        if (ok2) {
-                            usedThumb = true; finalPath = out2;
-                            try { rmQuiet(tmpPath); } catch (_) {}
-                            tmpPath = out2;
-                        } else rmQuiet(out2);
-                    }
-                }
-            }
-
-            let subBuf = null;
-            if (wantSub) {
-                const wantLang = typeof wantSub === 'string' ? wantSub : null;
-                const subUrl = findSubtitleUrl(dl, wantLang) || findSubtitleUrl(state.info, wantLang);
-                if (subUrl) {
-                    const b = await downloadBuffer(subUrl, 2 * 1024 * 1024);
-                    if (b) {
-                        subBuf = { buf: b, url: subUrl, name: `${safeName(niceTitle)}${wantLang ? '.' + wantLang : ''}.srt` };
-                    }
-                }
-            }
-
             if (loading) await edit(loading, `📤 *${mono('UPLOADING TO WHATSAPP...')}*\n${LINE}\n\n${head}\n💾 ${mono(fmtSize(bytes))}`);
+
+            const finalName = `${safeName(niceTitle)}.${ext}`;
+            const finalMime = MIME[ext] || 'video/mp4';
 
             const caption =
                 `✅ *${mono('EPISODE READY')}*\n${LINE}\n\n` +
@@ -959,27 +749,14 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 `${mono('Quality')} : ${mono(quality)}\n` +
                 `${mono('Size')} : ${mono(fmtSize(bytes))}\n` +
                 `${mono('Runtime')} : ${mono(ep.runtime || '-')}` +
-                (wantAudio && finalMime === 'audio/mpeg' ? `\n🎵 ${mono('Extracted audio')}` : '') +
-                (usedThumb ? `\n🖼️ ${mono('Poster attached')}` : '') +
                 FOOT;
 
-            if (sendAs === 'video' && finalMime.startsWith('video/') && finalPath.endsWith('.mp4')) {
-                await conn.sendMessage(from, { video: { url: finalPath }, mimetype: finalMime, fileName: finalName, caption }, { quoted: mek });
-            } else if (finalMime === 'audio/mpeg') {
-                await conn.sendMessage(from, { audio: { url: finalPath }, mimetype: 'audio/mpeg', fileName: finalName, ptt: false }, { quoted: mek });
-                await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
-            } else {
-                await conn.sendMessage(from, { document: { url: finalPath }, mimetype: finalMime, fileName: finalName, caption }, { quoted: mek });
-            }
-
-            if (subBuf) {
-                try {
-                    await conn.sendMessage(from, {
-                        document: subBuf.buf, mimetype: 'application/x-subrip', fileName: subBuf.name,
-                        caption: `📝 ${mono('Subtitle')}`
-                    }, { quoted: mek });
-                } catch (e) { console.error('[HELATV] subtitle send (safe):', e.message); }
-            }
+            await conn.sendMessage(from, {
+                document: { url: tmpPath },
+                mimetype: finalMime,
+                fileName: finalName,
+                caption
+            }, { quoted: mek });
 
             if (loading) await del(loading);
             state.lastEp = n;
@@ -998,7 +775,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             return { ok: true, n, bytes };
         } catch (e) {
             console.error('[HELATV] episode error:', e.message);
-            cooldowns.delete(`${kind}:${userId}`);
+            cooldowns.delete(`dl:${userId}`);
             const tooBig = e.code === 'TOO_BIG';
             const queueFull = e.code === 'QUEUE_FULL';
             const text =
@@ -1008,8 +785,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             if (link && isHttpUrl(link)) {
                 const btns = [];
                 if (!tooBig && !queueFull) btns.push({ type: 'reply', text: '🔄 Retry', id: P(String(n)) });
-                btns.push({ type: 'url', text: '🌐 Open Link', url: link });
-                btns.push({ type: 'copy', text: '📋 Copy Link', code: link });
+                btns.push({ type: 'reply', text: '📋 Episode List', id: P('list') });
                 await finishWith(loading, { text, buttons: btns });
             } else {
                 await fail(loading, text + FOOT);
@@ -1017,7 +793,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             await react('❌');
             return { ok: false, n, error: e.message };
         } finally {
-            rmQuiet(tmpPath); rmQuiet(mp3Path); rmQuiet(thumbPath);
+            rmQuiet(tmpPath);
             if (release) release();
             busyUsers.delete(userId);
             if (typeof global.gc === 'function') { try { global.gc(); } catch (_) {} }
@@ -1047,20 +823,16 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             if (!state0 || state0.type !== 'episodes') return needSession();
             if (!state0.episodes.length) return reply('❌ Episodes නෑ.');
             const lastN = state0.episodes[state0.episodes.length - 1].episode_number;
-            const opts = parseEpisodeFlags(flags);
-            return await handleEpisode(state0, lastN, opts);
+            return await handleEpisode(state0, lastN);
         }
 
         // ===== NUMBER =====
-        const isNumber = words.length <= 6 && /^\d{1,3}$/.test(first);
+        const isNumber = /^\d{1,3}$/.test(first);
         if (isNumber) {
             if (!state0) return needSession();
             const n = parseInt(first, 10);
             if (state0.type === 'search') return await handleSeries(state0, n);
-            if (state0.type === 'episodes') {
-                const opts = parseEpisodeFlags(flags);
-                return await handleEpisode(state0, n, opts);
-            }
+            if (state0.type === 'episodes') return await handleEpisode(state0, n);
             return;
         }
 
@@ -1107,6 +879,5 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 
 module.exports = {
     parseConfirmUrl, safeName, bar, fmtSize, fmtDur, detectExt,
-    downloadToFile, openStream, toNativeButtons,
-    parseEpisodeFlags, findSubtitleUrl, hasFfmpeg
+    downloadToFile, openStream, toNativeButtons
 };
