@@ -32,7 +32,7 @@ const BOT_NUMBER = '94760610432';     // number the bot is connected with (free 
 const ADMIN_NUMBER = '94763353368';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
 const ADMIN_DM_ONLY = true;           // admin commands work only in private chat with the bot number
 const ADMIN_LIDS = [];                // OPTIONAL fallback: paste admin's LID digits here (get it from `.imagine id`)
-const PRO_PRICE = 'Rs. 40';
+const PRO_PRICE = 'Rs. 80';
 const PRO_PRICE_NUM = 80;
 const COOLDOWN_MS = 20 * 1000;        // per-user cooldown
 const DAILY_LIMIT = 30;               // successful images / day for PRO users (owner unlimited)
@@ -187,6 +187,11 @@ function todayStr() {
 function usedToday(rec) {
     return rec && rec.dayDate === todayStr() ? (rec.dayCount || 0) : 0;
 }
+// Per-user daily limit (web panel can override; falls back to DAILY_LIMIT)
+function limitOf(rec) {
+    const n = rec && parseInt(rec.dailyLimit, 10);
+    return n > 0 ? n : DAILY_LIMIT;
+}
 
 // ============================================
 // ===== IDENTITY HELPERS =====
@@ -300,7 +305,7 @@ async function getInfoAny(ids) {
     return fallback || { active: false, rec: null, id: ids[0] || '' };
 }
 
-async function addPro(num, months, days) {
+async function addPro(num, months, days, amount) {
     const rec = (await dbGet(num)) || {};
     const now = Date.now();
     const base = rec.expiry && rec.expiry > now ? rec.expiry : now; // renew before expiry = stacks
@@ -308,6 +313,11 @@ async function addPro(num, months, days) {
     rec.addedAt = rec.addedAt || now;
     rec.updatedAt = now;
     rec.paidMonths = (rec.paidMonths || 0) + (days ? 0 : months);
+    // revenue tracking (legacy users: seed from paidMonths first)
+    if (typeof rec.revenue !== 'number') rec.revenue = (rec.paidMonths - (days ? 0 : months)) * PRO_PRICE_NUM;
+    const paid = (typeof amount === 'number' && amount >= 0) ? amount : (days ? 0 : months * PRO_PRICE_NUM);
+    rec.revenue += paid;
+    rec.payments = [{ at: now, amount: paid, months: days ? 0 : months, days: days || 0 }, ...(rec.payments || [])].slice(0, 50);
     rec.banned = false;
     rec.n3 = false; rec.n1 = false; rec.nx = false;   // reset notice flags
     rec.uses = rec.uses || 0;
@@ -639,12 +649,13 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
             if (sub === 'stats') {
                 const db = await dbAll();
                 const now = Date.now();
-                let active = 0, expired = 0, banned = 0, months = 0, uses = 0;
+                let active = 0, expired = 0, banned = 0, months = 0, uses = 0, revenue = 0;
                 Object.values(db).forEach(r => {
                     if (r.banned) banned++;
                     else if (r.expiry > now) active++;
                     else if (r.expiry) expired++;
                     months += r.paidMonths || 0;
+                    revenue += typeof r.revenue === 'number' ? r.revenue : (r.paidMonths || 0) * PRO_PRICE_NUM;
                     uses += r.uses || 0;
                 });
                 return reply(
@@ -653,7 +664,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                     `❌ Expired: *${expired}*\n` +
                     `🚫 Banned: *${banned}*\n` +
                     `📆 Paid months: *${months}*\n` +
-                    `💰 Revenue: *Rs. ${months * PRO_PRICE_NUM}*\n` +
+                    `💰 Revenue: *Rs. ${revenue}*\n` +
                     `🎨 Total images: *${uses}*\n` +
                     `🗄️ Storage: *${getModel() ? 'MongoDB' : 'JSON file'}*` + FOOT
                 );
@@ -724,7 +735,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                     return reply(
                         `✅ *ᴘʀᴏ ᴀᴄᴛɪᴠᴇ*\n\n👤 wa.me/${target}\n` +
                         `⏳ Left: *${fmtLeft(inf.left)}*\n📅 Expires: ${fmtDate(inf.expiry)}\n` +
-                        `🎨 Images: ${inf.rec.uses || 0} (today ${usedToday(inf.rec)}/${DAILY_LIMIT})`
+                        `🎨 Images: ${inf.rec.uses || 0} (today ${usedToday(inf.rec)}/${limitOf(inf.rec)})`
                     );
                 }
                 return reply(inf.expired
@@ -759,7 +770,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                     `💎 *ᴘʀᴏ ᴀᴄᴛɪᴠᴇ*\n━━━━━━━━━━━━━━━\n\n` +
                     `⏳ Time left: *${fmtLeft(inf.left)}*\n` +
                     `📅 Expires: *${fmtDate(inf.expiry)}*\n` +
-                    `📆 Today: *${usedToday(inf.rec)}/${DAILY_LIMIT}*\n` +
+                    `📆 Today: *${usedToday(inf.rec)}/${limitOf(inf.rec)}*\n` +
                     `🎨 Total images: *${inf.rec.uses || 0}*` + FOOT
                 );
             }
@@ -803,8 +814,8 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
 
         // ===== Limits (owner bypass) =====
         if (!info.owner) {
-            if (usedToday(info.rec) >= DAILY_LIMIT) {
-                return reply(`📛 *ᴅᴀɪʟʏ ʟɪᴍɪᴛ*\n\nඅද images ${DAILY_LIMIT} ම use කරලා. හෙට නැවත try කරන්න.`);
+            if (usedToday(info.rec) >= limitOf(info.rec)) {
+                return reply(`📛 *ᴅᴀɪʟʏ ʟɪᴍɪᴛ*\n\nඅද images ${limitOf(info.rec)} ම use කරලා. හෙට නැවත try කරන්න.`);
             }
             const wait = COOLDOWN_MS - (Date.now() - (cooldowns.get(myId) || 0));
             if (wait > 0) {
@@ -852,7 +863,7 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
                 `${mono('Model')} : ${mono(options.model)}\n` +
                 `${mono('Seed')} : ${mono(String(options.seed))}\n` +
                 `${mono('Time')} : ${mono(elapsed + 's')}\n` +
-                (usedNow ? `${mono('Today')} : ${mono(`${usedNow}/${DAILY_LIMIT}`)}\n` : '') +
+                (usedNow ? `${mono('Today')} : ${mono(`${usedNow}/${limitOf(info.rec)}`)}\n` : '') +
                 warn + FOOT;
 
             await conn.sendMessage(from, {
@@ -896,17 +907,20 @@ async (conn, mek, m, { from, reply, q, sender: ctxSender }) => {
 });
 
 // ============================================
-// ===== EXPORTS (for an admin web panel, same shape as treact.js) =====
+// ===== EXPORTS (used by lib/imagine-admin.js web panel) =====
 // ============================================
 module.exports = {
     store: { dbAll, dbGet, dbSet, dbDel, getModel },
     addPro,
     getInfo,
     dm,
-    setConn: (c) => { if (c) botConn = c; },
+    // the panel hands over the live socket, which also starts the expiry-notice sweeper
+    setConn: (c) => { if (c) ensureSweeper(c); },
     hasConn: () => !!botConn,
     normalizeNumber,
     usedToday,
+    limitOf,
     fmtDate,
-    config: { ADMIN_NUMBER, BOT_NUMBER, PRO_PRICE, DAILY_LIMIT }
+    fmtLeft,
+    config: { ADMIN_NUMBER, BOT_NUMBER, PRO_PRICE, PRO_PRICE_NUM, DAILY_LIMIT, COOLDOWN_MS, ALLOWED_MODELS }
 };
