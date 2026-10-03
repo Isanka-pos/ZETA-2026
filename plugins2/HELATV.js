@@ -1,12 +1,8 @@
-// plugins2/HELAFLIX-TV.js — 📺 HELAFLIX TV SERIES (v4 · PRO · SAFE · MENU-BUTTONS)
+// plugins2/HELAFLIX-TV.js — 📺 HELAFLIX TV SERIES (v7 · SAFE · HARDCODED)
 // API : api.chamindu.site (/api/v1/movies/helaflix/tv/{search|info|dl})
 //
-// v4 highlights:
-//   • MENU.js-proven button style as PRIMARY (buttonId + buttonText + type:1/2 + headerType:1/4)
-//   • Native-flow kept ONLY for episode pickers (list buttons)
-//   • Cascade fallback: menu → native → legacy → plain text (never silent fail)
-//   • v3 features kept 100%: watchlist, batch, quality, sub, thumb, discovery
-//   • All bugs from v3 fixed (see changelog above)
+// ✨ Settings ඔක්කොම මේ FILE එකේම තියෙනවා — ENV file එකක් ඕන නෑ.
+//    ENV/config.js එකක් තිබුනොත් ඒක auto override වෙනවා (priority: ENV → config → hardcoded).
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -15,35 +11,81 @@ const os = require('os');
 const path = require('path');
 const { pipeline } = require('stream/promises');
 const { spawnSync, spawn } = require('child_process');
-const config = require('../config');
+const config = require('../config') || {};
+
+// optional — archiver for zip bundle
+let archiverLib = null;
+try { archiverLib = require('archiver'); } catch (_) { archiverLib = null; }
 
 // ============================================
-// ===== CONFIG =====
+// ===== 👇 HARDCODED SETTINGS (මෙතනින් වෙනස් කරන්න) 👇 =====
+// ============================================
+const HARDCODED_API_KEY = 'chama_api_3daf60150f2638c85758346a13162706';
+const HARDCODED_BUTTON_MODE = 'auto';      // 'auto' | 'menu' | 'native' | 'legacy' | 'text'
+const HARDCODED_SEND_AS = 'document';      // 'document' | 'video'
+const HARDCODED_ALERTS = 'on';             // 'on' | 'off'
+
+// ============================================
+// ===== Priority: ENV → config.js → hardcoded =====
 // ============================================
 const API_BASE = 'https://api.chamindu.site/api/v1/movies/helaflix/tv';
-const API_KEY = process.env.CHAMINDU_API_KEY || 'chama_api_3daf60150f2638c85758346a13162706';
 
-const BUTTON_MODE = String(process.env.HELATV_BUTTON_MODE || config.HELATV_BUTTON_MODE || 'auto').toLowerCase();
-const DEFAULT_SEND_AS = String(process.env.HELATV_SEND_AS || config.HELATV_SEND_AS || 'document').toLowerCase();
+const API_KEY = String(
+    process.env.CHAMINDU_API_KEY ||
+    (config && config.CHAMINDU_API_KEY) ||
+    HARDCODED_API_KEY
+);
 
-const MAX_FILE_BYTES = 1500 * 1024 * 1024;
-const MAX_CONCURRENT = 2;
-const MAX_QUEUE = 6;
+const BUTTON_MODE = String(
+    process.env.HELATV_BUTTON_MODE ||
+    (config && config.HELATV_BUTTON_MODE) ||
+    HARDCODED_BUTTON_MODE
+).toLowerCase();
+
+const DEFAULT_SEND_AS = String(
+    process.env.HELATV_SEND_AS ||
+    (config && config.HELATV_SEND_AS) ||
+    HARDCODED_SEND_AS
+).toLowerCase();
+
+const ALERTS_ENABLED = String(
+    process.env.HELATV_ALERTS ||
+    (config && config.HELATV_ALERTS) ||
+    HARDCODED_ALERTS
+).toLowerCase() !== 'off';
+
+// ============================================
+// ===== LIMITS & INTERNALS (ඕන නම් වෙනස් කරන්න) =====
+// ============================================
+const MAX_FILE_BYTES = 1500 * 1024 * 1024;   // per-file download cap (1.5GB)
+const MAX_CONCURRENT = 2;                    // simultaneous global downloads
+const MAX_QUEUE = 6;                         // queue depth
 const DL_RETRIES = 3;
 const STALL_MS = 60 * 1000;
 const PROGRESS_EVERY_MS = 8 * 1000;
-const PENDING_TTL_MS = 10 * 60 * 1000;
+const PENDING_TTL_MS = 10 * 60 * 1000;       // session lifetime
 const PENDING_MAX = 200;
 const SEARCH_COOLDOWN_MS = 4 * 1000;
 const DL_COOLDOWN_MS = 15 * 1000;
 const MAX_SEARCH_SHOW = 15;
-const EP_PAGE = 10;
+const EP_CHUNK = 10;                         // rows per list-section
 
-const BATCH_MAX = 10;
 const WATCHLIST_MAX = 50;
+const STATS_RECENT_MAX = 100;
+const STATS_DISPLAY_MAX = 10;
+const STATS_FAV_MAX = 5;
+
+const ZIP_MAX_EPISODES = 3;
+const ZIP_MAX_FILE_BYTES = 800 * 1024 * 1024;
+const ZIP_MAX_TOTAL_BYTES = 1800 * 1024 * 1024;
+
+const ALERT_SCAN_INTERVAL_MS = 60 * 60 * 1000;
+const ALERT_SCAN_MAX_USERS = 5;
+const ALERT_SCAN_MAX_SERIES_PER_USER = 5;
+const ALERT_API_GAP_MS = 3000;
+
 const TRENDING_CACHE_MS = 30 * 60 * 1000;
 const GENRE_CACHE_MS = 30 * 60 * 1000;
-
 const CACHE_TTL = {
     search: 10 * 60 * 1000,
     info: 10 * 60 * 1000,
@@ -68,7 +110,7 @@ try {
 
 const STORE_DIR = path.join(__dirname, '..', 'data');
 try { fs.mkdirSync(STORE_DIR, { recursive: true }); } catch (_) {}
-const WATCHLIST_FILE = path.join(STORE_DIR, 'helatv-watchlist.json');
+const STORE_FILE = path.join(STORE_DIR, 'helatv-watchlist.json');
 
 // ============================================
 // ===== FONTS =====
@@ -92,67 +134,53 @@ const SMALL = {
 const small = (t) => Array.from(String(t)).map(ch => SMALL[ch.toLowerCase()] || ch).join('');
 
 const LINE = '━━━━━━━━━━━━━━━━━━';
-const FOOTER = `⚡ ${small('powered by zeta-md')} • ${small('helaflix tv v4')}`;
+const FOOTER = `⚡ ${small('powered by zeta-md')} • ${small('helaflix tv v7')}`;
 const FOOT = `\n\n${FOOTER}`;
 
 // ============================================
 // ===== HELPERS =====
 // ============================================
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
 const truncate = (s, n) => {
     s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
     return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
-
 function fmtSize(bytes) {
     if (!bytes || bytes < 0) return 'Unknown';
     if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GB';
     if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MB';
     return Math.max(1, Math.round(bytes / 1024)) + ' KB';
 }
-
 function fmtDur(sec) {
     sec = Math.max(0, Math.round(sec));
     if (sec >= 3600) return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
     if (sec >= 60) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
     return `${sec}s`;
 }
-
 function bar(pct) {
     const full = Math.max(0, Math.min(10, Math.round(pct / 10)));
     return '▰'.repeat(full) + '▱'.repeat(10 - full);
 }
-
 function safeName(s) {
-    return String(s || 'episode')
-        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 80) || 'episode';
+    return String(s || 'episode').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
+        .replace(/\s+/g, ' ').trim().slice(0, 80) || 'episode';
 }
-
 function isHttpUrl(s) {
     try { const u = new URL(String(s)); return u.protocol === 'http:' || u.protocol === 'https:'; }
     catch (_) { return false; }
 }
-
 function isGoogleHost(u) {
     try {
         const h = new URL(u).hostname;
         return /(^|\.)google\.com$/.test(h) || /(^|\.)googleusercontent\.com$/.test(h);
     } catch (_) { return false; }
 }
-
 function decodeHtml(s) {
-    return String(s)
-        .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    return String(s).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
         .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
         .replace(/&#x3D;/gi, '=').replace(/&#61;/g, '=');
 }
-
 const MIME = { mp4: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', avi: 'video/x-msvideo' };
-
 function detectExt(res) {
     const cd = String(res.headers['content-disposition'] || '');
     const m = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
@@ -166,23 +194,32 @@ function detectExt(res) {
     if (ct.includes('x-msvideo')) return 'avi';
     return 'mp4';
 }
-
 function rmQuiet(f) { try { if (f) fs.unlinkSync(f); } catch (_) {} }
+function rmDirQuiet(d) { try { if (d) fs.rmSync(d, { recursive: true, force: true }); } catch (_) {} }
+function epNum(ep) {
+    const n = Number(ep && ep.episode_number);
+    return Number.isFinite(n) ? String(n).padStart(2, '0') : '??';
+}
+function topEntries(obj, n) {
+    try {
+        return Object.entries(obj || {})
+            .sort((a, b) => (b[1] || 0) - (a[1] || 0))
+            .slice(0, n);
+    } catch (_) { return []; }
+}
 
 // ============================================
-// ===== SAFE JSON STORE (atomic writes) =====
+// ===== SAFE JSON STORE =====
 // ============================================
 const store = {
     data: { users: {} },
-    dirty: false,
-    saving: false,
-    loaded: false,
+    dirty: false, saving: false, loaded: false,
     load() {
         if (this.loaded) return;
         this.loaded = true;
         try {
-            if (fs.existsSync(WATCHLIST_FILE)) {
-                const raw = fs.readFileSync(WATCHLIST_FILE, 'utf8');
+            if (fs.existsSync(STORE_FILE)) {
+                const raw = fs.readFileSync(STORE_FILE, 'utf8');
                 const j = JSON.parse(raw);
                 if (j && typeof j === 'object' && j.users && typeof j.users === 'object') {
                     this.data = j;
@@ -198,28 +235,42 @@ const store = {
         if (!this.dirty || this.saving) return;
         this.saving = true;
         try {
-            const tmp = WATCHLIST_FILE + '.tmp';
+            const tmp = STORE_FILE + '.tmp';
             await fs.promises.writeFile(tmp, JSON.stringify(this.data), 'utf8');
-            await fs.promises.rename(tmp, WATCHLIST_FILE);
+            await fs.promises.rename(tmp, STORE_FILE);
             this.dirty = false;
         } catch (e) {
             console.error('[HELATV] store save failed (safe):', e.message);
-        } finally {
-            this.saving = false;
-        }
+        } finally { this.saving = false; }
     },
     getUser(userId) {
         this.load();
-        if (!this.data.users[userId]) this.data.users[userId] = { list: [] };
-        if (!Array.isArray(this.data.users[userId].list)) this.data.users[userId].list = [];
-        return this.data.users[userId];
+        const u = this.data.users[userId] || (this.data.users[userId] = {});
+        if (!Array.isArray(u.list)) u.list = [];
+        if (!u.stats || typeof u.stats !== 'object') {
+            u.stats = { downloads: 0, bytes: 0, recent: [], genres: {}, series: {} };
+        }
+        const s = u.stats;
+        if (!Array.isArray(s.recent)) s.recent = [];
+        if (!s.genres || typeof s.genres !== 'object') s.genres = {};
+        if (!s.series || typeof s.series !== 'object') s.series = {};
+        if (typeof s.downloads !== 'number' || s.downloads < 0) s.downloads = 0;
+        if (typeof s.bytes !== 'number' || s.bytes < 0) s.bytes = 0;
+        if (!u.alerts || typeof u.alerts !== 'object') {
+            u.alerts = { enabled: false, notifyJid: null, baseline: {} };
+        }
+        const a = u.alerts;
+        if (!a.baseline || typeof a.baseline !== 'object') a.baseline = {};
+        if (typeof a.enabled !== 'boolean') a.enabled = false;
+        return u;
     }
 };
 const flushTimer = setInterval(() => store.save().catch(() => {}), 5000);
 if (flushTimer.unref) flushTimer.unref();
+process.on('SIGTERM', () => { try { store.save().catch(() => {}); } catch (_) {} });
 
 // ============================================
-// ===== OPTIONAL DEP DETECTION (ffmpeg) =====
+// ===== OPTIONAL DEPS =====
 // ============================================
 let FFMPEG_OK = null;
 function hasFfmpeg() {
@@ -243,16 +294,15 @@ function setPending(key, state) {
     const old = pending.get(key);
     if (old?.timer) clearTimeout(old.timer);
     if (pending.size >= PENDING_MAX && !pending.has(key)) {
-        const first = pending.keys().next().value;
-        const f = pending.get(first);
+        const firstK = pending.keys().next().value;
+        const f = pending.get(firstK);
         if (f?.timer) clearTimeout(f.timer);
-        pending.delete(first);
+        pending.delete(firstK);
     }
     state.timer = setTimeout(() => pending.delete(key), PENDING_TTL_MS);
     if (state.timer.unref) state.timer.unref();
     pending.set(key, state);
 }
-
 function coolLeft(kind, user, ms) {
     const left = (cooldowns.get(`${kind}:${user}`) || 0) + ms - Date.now();
     return left > 0 ? Math.ceil(left / 1000) : 0;
@@ -287,7 +337,7 @@ function acquireSlot() {
 }
 
 // ============================================
-// ===== API LAYER =====
+// ===== API =====
 // ============================================
 async function apiRaw(endpoint, q) {
     let lastErr = null;
@@ -315,7 +365,6 @@ async function apiRaw(endpoint, q) {
     }
     throw lastErr || new Error('API request failed');
 }
-
 async function api(endpoint, q) {
     const k = `${endpoint}:${q}`;
     const hit = cache.get(k);
@@ -325,7 +374,6 @@ async function api(endpoint, q) {
     cache.set(k, { t: Date.now(), v });
     return v;
 }
-
 async function apiSafe(endpoint, q) {
     try { return await api(endpoint, q); }
     catch (e) {
@@ -335,7 +383,7 @@ async function apiSafe(endpoint, q) {
 }
 
 // ============================================
-// ===== DOWNLOAD (unchanged — core safe path) =====
+// ===== DOWNLOAD =====
 // ============================================
 async function readLimited(stream, limit) {
     const chunks = [];
@@ -347,7 +395,6 @@ async function readLimited(stream, limit) {
     }
     return Buffer.concat(chunks).toString('utf8');
 }
-
 function parseConfirmUrl(html, baseUrl) {
     try {
         const form = html.match(/<form[^>]+action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/i);
@@ -365,16 +412,13 @@ function parseConfirmUrl(html, baseUrl) {
     } catch (_) {}
     return null;
 }
-
 async function openStream(url, depth = 0, extra = {}) {
     let target = url;
     if (depth === 0 && isGoogleHost(target) && !/[?&]confirm=/.test(target)) {
         target += (target.includes('?') ? '&' : '?') + 'confirm=t';
     }
     const res = await axios.get(target, {
-        responseType: 'stream',
-        timeout: 60000,
-        maxRedirects: 5,
+        responseType: 'stream', timeout: 60000, maxRedirects: 5,
         validateStatus: () => true,
         headers: Object.assign({ 'User-Agent': UA, 'Accept': '*/*' }, extra)
     });
@@ -399,8 +443,7 @@ async function openStream(url, depth = 0, extra = {}) {
     }
     return res;
 }
-
-async function downloadToFile(url, dest, onProgress) {
+async function downloadToFile(url, dest, onProgress, maxBytes = MAX_FILE_BYTES) {
     let got = 0, total = 0, ext = 'mp4', lastErr = null;
     rmQuiet(dest);
     for (let attempt = 0; attempt <= DL_RETRIES; attempt++) {
@@ -416,7 +459,7 @@ async function downloadToFile(url, dest, onProgress) {
                 total = parseInt(res.headers['content-length'] || '0', 10) || 0;
             }
             if (attempt === 0) ext = detectExt(res);
-            if (total > MAX_FILE_BYTES) {
+            if (total > maxBytes) {
                 res.data.destroy();
                 throw Object.assign(new Error(`File too large (${fmtSize(total)})`), { code: 'TOO_BIG', size: total, fatal: true });
             }
@@ -427,12 +470,10 @@ async function downloadToFile(url, dest, onProgress) {
             res.data.on('data', (c) => {
                 got += c.length;
                 lastData = Date.now();
-                if (got > MAX_FILE_BYTES) {
+                if (got > maxBytes) {
                     res.data.destroy(Object.assign(new Error('File exceeds size limit'), { code: 'TOO_BIG', size: got, fatal: true }));
                 }
-                if (onProgress) {
-                    try { onProgress(got, total, attempt); } catch (_) {}
-                }
+                if (onProgress) { try { onProgress(got, total, attempt); } catch (_) {} }
             });
             await pipeline(res.data, fs.createWriteStream(dest, { flags: append ? 'a' : 'w' }));
             clearInterval(watchdog);
@@ -451,17 +492,14 @@ async function downloadToFile(url, dest, onProgress) {
 }
 
 // ============================================
-// ===== OPTIONAL HELPERS (safe) =====
+// ===== OPTIONAL HELPERS =====
 // ============================================
 async function downloadBuffer(url, maxBytes = 5 * 1024 * 1024, timeoutMs = 20000) {
     try {
         if (!isHttpUrl(url)) return null;
         const res = await axios.get(url, {
-            responseType: 'arraybuffer',
-            timeout: timeoutMs,
-            maxRedirects: 5,
-            maxContentLength: maxBytes,
-            validateStatus: () => true,
+            responseType: 'arraybuffer', timeout: timeoutMs, maxRedirects: 5,
+            maxContentLength: maxBytes, validateStatus: () => true,
             headers: { 'User-Agent': UA }
         });
         if (res.status >= 400) return null;
@@ -473,7 +511,6 @@ async function downloadBuffer(url, maxBytes = 5 * 1024 * 1024, timeoutMs = 20000
         return null;
     }
 }
-
 async function extractMp3(srcPath, dstPath) {
     if (!hasFfmpeg()) return null;
     return new Promise((resolve) => {
@@ -483,43 +520,29 @@ async function extractMp3(srcPath, dstPath) {
             p.on('error', () => { clearTimeout(t); resolve(null); });
             p.on('close', (code) => {
                 clearTimeout(t);
-                try {
-                    if (code === 0 && fs.existsSync(dstPath) && fs.statSync(dstPath).size > 1024) return resolve(dstPath);
-                } catch (_) {}
+                try { if (code === 0 && fs.existsSync(dstPath) && fs.statSync(dstPath).size > 1024) return resolve(dstPath); } catch (_) {}
                 resolve(null);
             });
-        } catch (e) {
-            console.error('[HELATV] extractMp3 (safe):', e.message);
-            resolve(null);
-        }
+        } catch (e) { console.error('[HELATV] extractMp3 (safe):', e.message); resolve(null); }
     });
 }
-
 async function attachThumbnail(srcPath, posterPath, outPath) {
     if (!hasFfmpeg()) return null;
     return new Promise((resolve) => {
         try {
-            const p = spawn('ffmpeg', [
-                '-y', '-i', srcPath, '-i', posterPath,
+            const p = spawn('ffmpeg', ['-y', '-i', srcPath, '-i', posterPath,
                 '-map', '0', '-map', '1', '-c', 'copy',
-                '-disposition:v:1', 'attached_pic', outPath
-            ], { stdio: 'ignore' });
+                '-disposition:v:1', 'attached_pic', outPath], { stdio: 'ignore' });
             const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch (_) {} resolve(null); }, 90 * 1000);
             p.on('error', () => { clearTimeout(t); resolve(null); });
             p.on('close', (code) => {
                 clearTimeout(t);
-                try {
-                    if (code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 1024) return resolve(outPath);
-                } catch (_) {}
+                try { if (code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 1024) return resolve(outPath); } catch (_) {}
                 resolve(null);
             });
-        } catch (e) {
-            console.error('[HELATV] attachThumbnail (safe):', e.message);
-            resolve(null);
-        }
+        } catch (e) { console.error('[HELATV] attachThumbnail (safe):', e.message); resolve(null); }
     });
 }
-
 function findSubtitleUrl(obj, wantLang) {
     if (!obj || typeof obj !== 'object') return null;
     try {
@@ -534,14 +557,14 @@ function findSubtitleUrl(obj, wantLang) {
                     if (it && typeof it === 'object') {
                         const lang = String(it.language || it.lang || it.label || '').toLowerCase();
                         const url = it.url || it.link || it.file;
-                        if (isHttpUrl(url) && (!wantLang || lang.includes(wantLang))) return url;
+                        if (typeof url === 'string' && isHttpUrl(url) && (!wantLang || lang.includes(wantLang))) return url;
                     }
                 }
             }
             if (typeof v === 'object' && !Array.isArray(v)) {
                 for (const lang of Object.keys(v)) {
                     const url = v[lang];
-                    if (isHttpUrl(url) && (!wantLang || lang.toLowerCase().includes(wantLang))) return url;
+                    if (typeof url === 'string' && isHttpUrl(url) && (!wantLang || lang.toLowerCase().includes(wantLang))) return url;
                 }
             }
         }
@@ -550,26 +573,8 @@ function findSubtitleUrl(obj, wantLang) {
 }
 
 // ============================================
-// ===== MODULE-SCOPE PARSERS (BUG FIX #1, #2) =====
+// ===== PARSERS =====
 // ============================================
-function parseBatchSpec(str) {
-    try {
-        const s = String(str || '').trim();
-        if (!s) return null;
-        if (/^\d{1,3}-\d{1,3}$/.test(s)) {
-            const [a, b] = s.split('-').map(Number);
-            const from = Math.min(a, b), to = Math.max(a, b);
-            if (to - from + 1 > BATCH_MAX) return null;
-            return { kind: 'range', from, to };
-        }
-        if (/^\d{1,3}(,\d{1,3})+$/.test(s)) {
-            const nums = s.split(',').map(Number).filter(n => n >= 0).slice(0, BATCH_MAX);
-            return nums.length ? { kind: 'list', nums } : null;
-        }
-        return null;
-    } catch (_) { return null; }
-}
-
 function parseEpisodeFlags(flags) {
     const o = {};
     const fl = Array.isArray(flags) ? flags : [];
@@ -590,113 +595,82 @@ function parseEpisodeFlags(flags) {
     if (fl.indexOf('subs') >= 0) o.sub = true;
     return o;
 }
+function parseZipSpec(str) {
+    try {
+        const s = String(str || '').trim();
+        if (!s) return null;
+        if (/^\d{1,3}-\d{1,3}$/.test(s)) {
+            const [a, b] = s.split('-').map(Number);
+            const from = Math.min(a, b), to = Math.max(a, b);
+            if (to - from + 1 > ZIP_MAX_EPISODES) return null;
+            const nums = [];
+            for (let i = from; i <= to; i++) nums.push(i);
+            return nums;
+        }
+        if (/^\d{1,3}(,\d{1,3})+$/.test(s)) {
+            const nums = s.split(',').map(Number).filter(n => n > 0).slice(0, ZIP_MAX_EPISODES);
+            return nums.length >= 2 ? nums : null;
+        }
+        return null;
+    } catch (_) { return null; }
+}
 
 // ============================================
-// ===== BUTTON ENGINE — MENU.js style PRIMARY =====
+// ===== BUTTON ENGINE =====
 // ============================================
-// Bug fix #4: cascade order is menu → native → legacy → plain,
-// and MENU-style errors no longer skip to plain without trying native.
-
-// ---- MENU.js style sender (PRIMARY) ----
 async function sendMenuButtons(conn, from, mek, spec) {
     const btns = [];
     for (const b of spec.buttons) {
         if (b.type === 'reply') {
-            btns.push({
-                buttonId: b.id,
-                buttonText: { displayText: truncate(b.text, 25) },
-                type: 1
-            });
+            btns.push({ buttonId: b.id, buttonText: { displayText: truncate(b.text, 25) }, type: 1 });
         } else if (b.type === 'url') {
-            btns.push({
-                buttonId: b.url,
-                buttonText: { displayText: truncate(b.text, 25) },
-                type: 2,
-                url: b.url
-            });
+            btns.push({ buttonId: b.url, buttonText: { displayText: truncate(b.text, 25) }, type: 2, url: b.url });
         } else if (b.type === 'copy') {
-            btns.push({
-                buttonId: b.code,
-                buttonText: { displayText: truncate(b.text, 25) },
-                type: 1
-            });
+            btns.push({ buttonId: b.code, buttonText: { displayText: truncate(b.text, 25) }, type: 1 });
         } else if (b.type === 'list') {
-            // Flatten list rows to quick-reply buttons (preserve order)
-            for (const s of b.sections) {
-                for (const r of s.rows) {
-                    btns.push({
-                        buttonId: r.id,
-                        buttonText: { displayText: truncate(r.title, 25) },
-                        type: 1
-                    });
-                }
+            const rows = [];
+            for (const s of b.sections) for (const r of s.rows) rows.push(r);
+            for (const r of rows.slice(0, 3)) {
+                btns.push({ buttonId: r.id, buttonText: { displayText: truncate(r.title, 25) }, type: 1 });
             }
         }
     }
     if (!btns.length) throw new Error('no buttons for menu style');
-
     const buildPayload = (buttons) => {
         const hasImage = spec.image && isHttpUrl(spec.image);
-        if (hasImage) {
-            return {
-                image: { url: spec.image },
-                caption: spec.text,
-                footer: spec.footer || FOOTER,
-                buttons,
-                headerType: 4
-            };
-        }
-        return {
-            text: spec.text,
-            footer: spec.footer || FOOTER,
-            buttons,
-            headerType: 1
-        };
+        if (hasImage) return { image: { url: spec.image }, caption: spec.text, footer: spec.footer || FOOTER, buttons, headerType: 4 };
+        return { text: spec.text, footer: spec.footer || FOOTER, buttons, headerType: 1 };
     };
-
-    // WhatsApp button count tolerance: full → 5 → 3
     let lastErr = null;
     const limits = [btns.length, 5, 3].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
     for (const lim of limits) {
-        try {
-            return await conn.sendMessage(from, buildPayload(btns.slice(0, lim)), { quoted: mek });
-        } catch (e) { lastErr = e; }
+        try { return await conn.sendMessage(from, buildPayload(btns.slice(0, lim)), { quoted: mek }); }
+        catch (e) { lastErr = e; }
     }
     throw lastErr || new Error('menu-style buttons failed');
 }
 
-// ---- Native-flow sender (for LIST buttons) ----
 let baileysLib = null;
 function getBaileys() {
     if (baileysLib !== null) return baileysLib || null;
     for (const name of ['@whiskeysockets/baileys', 'baileys', '@adiwajshing/baileys']) {
         try { baileysLib = require(name); return baileysLib; } catch (_) {}
     }
-    baileysLib = false;
-    return null;
+    baileysLib = false; return null;
 }
-
 function toNativeButtons(buttons) {
     const out = [];
     for (const b of buttons) {
         if (b.type === 'reply') {
             out.push({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: truncate(b.text, 25), id: b.id }) });
         } else if (b.type === 'list') {
-            out.push({
-                name: 'single_select',
-                buttonParamsJson: JSON.stringify({
-                    title: truncate(b.title, 25),
-                    sections: b.sections.map(s => ({
-                        title: truncate(s.title, 24),
-                        rows: s.rows.map(r => ({
-                            header: '',
-                            title: truncate(r.title, 60),
-                            description: truncate(r.description || '', 72),
-                            id: r.id
-                        }))
-                    }))
-                })
-            });
+            out.push({ name: 'single_select', buttonParamsJson: JSON.stringify({
+                title: truncate(b.title, 25),
+                sections: b.sections.map(s => ({
+                    title: truncate(s.title, 24),
+                    rows: s.rows.map(r => ({ header: '', title: truncate(r.title, 60), description: truncate(r.description || '', 72), id: r.id }))
+                }))
+            }) });
         } else if (b.type === 'url') {
             out.push({ name: 'cta_url', buttonParamsJson: JSON.stringify({ display_text: truncate(b.text, 25), url: b.url, merchant_url: b.url }) });
         } else if (b.type === 'copy') {
@@ -705,75 +679,57 @@ function toNativeButtons(buttons) {
     }
     return out;
 }
-
 async function sendNative(conn, from, mek, spec, withImage) {
     const B = getBaileys();
     if (!B || typeof conn.relayMessage !== 'function') throw new Error('native buttons unavailable');
     const { generateWAMessageFromContent, proto, prepareWAMessageMedia } = B;
-
     let header = { title: '', subtitle: '', hasMediaAttachment: false };
     if (withImage && spec.image && isHttpUrl(spec.image)) {
         const media = await prepareWAMessageMedia({ image: { url: spec.image } }, { upload: conn.waUploadToServer });
         header = { title: '', subtitle: '', hasMediaAttachment: true, imageMessage: media.imageMessage };
     }
-
     const IM = proto.Message.InteractiveMessage;
-    const content = {
-        viewOnceMessage: {
-            message: {
-                messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-                interactiveMessage: IM.create({
-                    body: IM.Body.create({ text: spec.text }),
-                    footer: IM.Footer.create({ text: spec.footer || FOOTER }),
-                    header: IM.Header.create(header),
-                    nativeFlowMessage: IM.NativeFlowMessage.create({ buttons: toNativeButtons(spec.buttons), messageParamsJson: '' })
-                })
-            }
-        }
-    };
+    const content = { viewOnceMessage: { message: {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        interactiveMessage: IM.create({
+            body: IM.Body.create({ text: spec.text }),
+            footer: IM.Footer.create({ text: spec.footer || FOOTER }),
+            header: IM.Header.create(header),
+            nativeFlowMessage: IM.NativeFlowMessage.create({ buttons: toNativeButtons(spec.buttons), messageParamsJson: '' })
+        })
+    } } };
     const msg = generateWAMessageFromContent(from, content, { quoted: mek, userJid: conn.user?.id });
     await conn.relayMessage(from, msg.message, { messageId: msg.key.id });
     return msg;
 }
-
-// ---- Legacy list style (fallback) ----
 async function sendLegacy(conn, from, mek, spec, withImage) {
     const list = spec.buttons.find(b => b.type === 'list');
     if (list) {
         return conn.sendMessage(from, {
-            text: spec.text,
-            footer: spec.footer || FOOTER,
-            title: '',
+            text: spec.text, footer: spec.footer || FOOTER, title: '',
             buttonText: truncate(list.title, 20),
-            sections: list.sections.map(s => ({
-                title: truncate(s.title, 24),
-                rows: s.rows.map(r => ({
-                    title: truncate(r.title, 24),
-                    description: truncate(r.description || '', 72),
-                    rowId: r.id
-                }))
-            }))
+            sections: list.sections.map(s => ({ title: truncate(s.title, 24), rows: s.rows.map(r => ({
+                title: truncate(r.title, 24), description: truncate(r.description || '', 72), rowId: r.id
+            })) }))
         }, { quoted: mek });
     }
     const replies = spec.buttons.filter(b => b.type === 'reply').slice(0, 3);
     if (!replies.length) throw new Error('no legacy buttons');
-    const buttons = replies.map(b => ({
-        buttonId: b.id,
-        buttonText: { displayText: truncate(b.text, 20) },
-        type: 1
-    }));
+    const buttons = replies.map(b => ({ buttonId: b.id, buttonText: { displayText: truncate(b.text, 20) }, type: 1 }));
     if (withImage && spec.image && isHttpUrl(spec.image)) {
         return conn.sendMessage(from, { image: { url: spec.image }, caption: spec.text, footer: spec.footer || FOOTER, buttons, headerType: 4 }, { quoted: mek });
     }
     return conn.sendMessage(from, { text: spec.text, footer: spec.footer || FOOTER, buttons, headerType: 1 }, { quoted: mek });
 }
-
-// ---- Plain text fallback (always works) ----
 async function sendPlain(conn, from, mek, spec) {
     let text = spec.text;
     const cmds = spec.buttons.filter(b => b.type === 'reply');
-    if (cmds.length) {
-        text += `\n\n⌨️ *${small('quick commands')}:*\n` + cmds.map(b => `• ${b.text} → ${b.id}`).join('\n');
+    if (cmds.length) text += `\n\n⌨️ *${small('quick commands')}:*\n` + cmds.map(b => `• ${b.text} → ${b.id}`).join('\n');
+    const lists = spec.buttons.filter(b => b.type === 'list');
+    for (const L of lists) {
+        const rows = [];
+        for (const s of L.sections) for (const r of s.rows) rows.push(r);
+        if (rows.length) text += `\n\n📋 *${small('or type')}:*\n` + rows.map(r => `• ${r.title}`).join('\n');
     }
     text += `\n\n${spec.footer || FOOTER}`;
     if (spec.image && isHttpUrl(spec.image)) {
@@ -781,53 +737,36 @@ async function sendPlain(conn, from, mek, spec) {
     }
     return conn.sendMessage(from, { text }, { quoted: mek });
 }
-
-// ---- UNIFIED SENDER ----
 async function sendUI(conn, from, mek, spec) {
     const hasList = spec.buttons.some(b => b.type === 'list');
     const hasImage = spec.image && isHttpUrl(spec.image);
-
-    // BUILD MODE CHAIN
-    // env override wins; otherwise smart auto-detect:
-    //   - list present → native first (only style with lists), then menu flatten, then legacy, then plain
-    //   - no list → menu first (proven working), then native, then legacy, then plain
     let chain;
-    if (BUTTON_MODE === 'text')             chain = ['plain'];
-    else if (BUTTON_MODE === 'menu')        chain = ['menu', 'plain'];
-    else if (BUTTON_MODE === 'native')      chain = ['native', 'menu', 'plain'];
-    else if (BUTTON_MODE === 'legacy')      chain = ['legacy', 'menu', 'plain'];
-    else if (hasList)                       chain = ['native', 'menu', 'legacy', 'plain'];
-    else                                    chain = ['menu', 'native', 'legacy', 'plain'];
+    if (BUTTON_MODE === 'text') chain = ['plain'];
+    else if (BUTTON_MODE === 'menu') chain = ['menu', 'plain'];
+    else if (BUTTON_MODE === 'native') chain = ['native', 'menu', 'plain'];
+    else if (BUTTON_MODE === 'legacy') chain = ['legacy', 'menu', 'plain'];
+    else if (hasList) chain = ['native', 'menu', 'legacy', 'plain'];
+    else chain = ['menu', 'native', 'legacy', 'plain'];
 
     for (const mode of chain) {
         try {
-            if (mode === 'menu') {
-                return await sendMenuButtons(conn, from, mek, spec);
-            }
+            if (mode === 'menu') return await sendMenuButtons(conn, from, mek, spec);
             if (mode === 'native') {
                 try { return await sendNative(conn, from, mek, spec, true); }
                 catch (e) {
-                    if (hasImage) {
-                        try { return await sendNative(conn, from, mek, spec, false); }
-                        catch (_) {}
-                    }
+                    if (hasImage) { try { return await sendNative(conn, from, mek, spec, false); } catch (_) {} }
                     throw e;
                 }
             }
             if (mode === 'legacy') {
                 try { return await sendLegacy(conn, from, mek, spec, true); }
                 catch (e) {
-                    if (hasImage) {
-                        try { return await sendLegacy(conn, from, mek, spec, false); }
-                        catch (_) {}
-                    }
+                    if (hasImage) { try { return await sendLegacy(conn, from, mek, spec, false); } catch (_) {} }
                     throw e;
                 }
             }
             return await sendPlain(conn, from, mek, spec);
-        } catch (e) {
-            console.error(`[HELATV] ${mode} send failed:`, e.message);
-        }
+        } catch (e) { console.error(`[HELATV] ${mode} send failed:`, e.message); }
     }
     return null;
 }
@@ -837,7 +776,7 @@ async function sendUI(conn, from, mek, spec) {
 // ============================================
 function helpText(prefix) {
     return (
-        `📺 *${mono('HELAFLIX TV')}* ${small('v4 pro')}\n${LINE}\n\n` +
+        `📺 *${mono('HELAFLIX TV')}* ${small('v7')}\n${LINE}\n\n` +
         `*${small('search & download')}:*\n` +
         `• ${prefix}helatv <name>       → search\n` +
         `• ${prefix}helatv <n>          → pick / episode\n` +
@@ -845,41 +784,37 @@ function helpText(prefix) {
         `• ${prefix}helatv <n> video    → send as video\n` +
         `• ${prefix}helatv <n> 720p     → pick quality\n` +
         `• ${prefix}helatv <n> audio    → mp3 (ffmpeg)\n` +
-        `• ${prefix}helatv <n> sub      → + subtitle\n` +
+        `• ${prefix}helatv <n> sub si   → + subtitle\n` +
         `• ${prefix}helatv <n> thumb    → + poster\n\n` +
-        `*${small('batch')}:*\n` +
-        `• ${prefix}helatv 1-5   ·  1,3,7  ·  latest 3  ·  all\n\n` +
-        `*${small('navigation')}:*\n` +
-        `• ${prefix}helatv list  ·  pg 2  ·  mode  ·  last\n\n` +
+        `*${small('zip bundle')}* (max ${ZIP_MAX_EPISODES}):\n` +
+        `• ${prefix}helatv zip 1-3   ·  zip 1,2,3\n\n` +
+        `*${small('share')}:*\n` +
+        `• ${prefix}helatv share  ·  share 5\n\n` +
+        `*${small('stats')}:*\n` +
+        `• ${prefix}helatv stats  ·  stats reset\n\n` +
+        `*${small('alerts')}:*\n` +
+        `• ${prefix}helatv alerts on  ·  off  ·  alerts\n\n` +
         `*${small('watchlist')}:*\n` +
         `• ${prefix}helatv watch  ·  mylist  ·  continue  ·  unwatch\n\n` +
         `*${small('discovery')}:*\n` +
         `• ${prefix}helatv trending  ·  genre action  ·  similar\n\n` +
-        `*${small('notes')}:*\n` +
-        `• Session ${PENDING_TTL_MS / 60000}m · Cooldown ${DL_COOLDOWN_MS / 1000}s\n` +
-        `• ${fmtSize(MAX_FILE_BYTES)} ට වැඩි files → link only\n` +
-        `• Auto-resume ♻️  ·  Batch max ${BATCH_MAX}` + FOOT
+        `*${small('navigation')}:*\n` +
+        `• ${prefix}helatv list  ·  last` + FOOT
     );
 }
-
 function searchText(query, items) {
     const shown = items.slice(0, MAX_SEARCH_SHOW);
     let t = `🔎 *${mono('SEARCH RESULTS')}*\n${LINE}\n\n` +
         `${mono('Query')} : ${mono(truncate(query, 40))}\n` +
         `${mono('Found')} : ${mono(String(items.length))}\n\n`;
     shown.forEach((it, i) => {
-        const cats = Array.isArray(it.categories) && it.categories.length
-            ? `\n    ┗ ${truncate(it.categories.join(' • '), 40)}`
-            : '';
+        const cats = Array.isArray(it.categories) && it.categories.length ? `\n    ┗ ${truncate(it.categories.join(' • '), 40)}` : '';
         t += `*${i + 1}.* ${truncate(it.title || 'Unknown', 60)}${cats}\n`;
     });
     t += `\n👇 *Select Series* බටන් එකෙන් තෝරන්න`;
     return t;
 }
-
-function epNum(ep) { return String(ep.episode_number).padStart(2, '0'); }
-
-function seriesText(state, slice, page, pages, withInfo) {
+function seriesText(state, withInfo) {
     const info = state.info || {};
     const eps = state.episodes;
     let t = '';
@@ -897,12 +832,34 @@ function seriesText(state, slice, page, pages, withInfo) {
     } else {
         t += `🎞️ *${mono('EPISODE LIST')}*\n${LINE}\n\n📺 *${truncate(state.title, 60)}*\n\n`;
     }
-    t += `*${small('episodes')}* (${page + 1}/${pages}) • ${state.linkMode ? '🔗 Link mode' : '⬇️ Download mode'}\n`;
-    slice.forEach(ep => {
-        const meta = [ep.runtime, ep.quality, ep.size].filter(Boolean).join(' • ');
-        t += `*${epNum(ep)}* ┃ ${meta || '-'}\n`;
-    });
+    t += `${mono('Total Episodes')} : ${mono(String(eps.length))}\n`;
+    if (eps.length) t += `${mono('Range')} : Ep ${mono(epNum(eps[0]))} - ${mono(epNum(eps[eps.length - 1]))}\n`;
     t += `\n👇 *Select Episode* බටන් එකෙන් තෝරන්න`;
+    return t;
+}
+function statsText(u) {
+    const s = u.stats;
+    let t = `📊 *${mono('YOUR STATS')}*\n${LINE}\n\n` +
+        `${mono('Downloads')} : ${mono(String(s.downloads))}\n` +
+        `${mono('Data Used')} : ${mono(fmtSize(s.bytes))}\n` +
+        `${mono('Series')} : ${mono(String(Object.keys(s.series).length))}\n` +
+        `${mono('Watchlist')} : ${mono(String(u.list.length))}\n`;
+    const genres = topEntries(s.genres, STATS_FAV_MAX);
+    if (genres.length) {
+        t += `\n🎭 *${small('top genres')}:*\n`;
+        genres.forEach(([g, c], i) => { t += `${i + 1}. ${truncate(g, 30)} (${c})\n`; });
+    }
+    const series = topEntries(s.series, STATS_FAV_MAX);
+    if (series.length) {
+        t += `\n📺 *${small('most watched')}:*\n`;
+        series.forEach(([n, c], i) => { t += `${i + 1}. ${truncate(n, 40)} — ${c} ep\n`; });
+    }
+    const recent = Array.isArray(s.recent) ? s.recent.slice(0, STATS_DISPLAY_MAX) : [];
+    if (recent.length) {
+        t += `\n🔥 *${small('recent downloads')}:*\n`;
+        recent.forEach((r, i) => { t += `${i + 1}. ${truncate(r.title || '?', 40)} — ${fmtSize(r.bytes || 0)}\n`; });
+    }
+    if (!s.downloads) t += `\n${small('no downloads yet')} — එකක් try කරන්න! 🎬`;
     return t;
 }
 
@@ -911,14 +868,14 @@ function seriesText(state, slice, page, pages, withInfo) {
 // ============================================
 cmd({
     pattern: 'helatv',
-    desc: '📺 Helaflix TV series search & episode download (v4)',
+    desc: '📺 Helaflix TV series search & episode download (v7)',
     category: 'download',
     react: '📺',
     dontAddCommandList: true,
     filename: __filename
 },
 async (conn, mek, m, { from, reply, args, sender }) => {
-    const prefix = config.PREFIX || '.';
+    const prefix = (config && config.PREFIX) || '.';
     const P = (sub) => `${prefix}helatv ${sub}`;
     const userId = String(sender || mek.key?.participant || from || '').split('@')[0].split(':')[0];
     const key = `${from}:${userId}`;
@@ -927,13 +884,13 @@ async (conn, mek, m, { from, reply, args, sender }) => {
     const sub = first.toLowerCase();
     const flags = words.slice(1).map(w => w.toLowerCase());
 
+    registerConn(conn);
+
     const react = (e) => conn.sendMessage(from, { react: { text: e, key: mek.key } }).catch(() => {});
     const edit = async (msg, text) => {
         try { if (msg?.key) await conn.sendMessage(from, { text, edit: msg.key }); } catch (_) {}
     };
-    const del = async (msg) => {
-        if (msg?.key) await conn.sendMessage(from, { delete: msg.key }).catch(() => {});
-    };
+    const del = async (msg) => { if (msg?.key) await conn.sendMessage(from, { delete: msg.key }).catch(() => {}); };
     const fail = async (loading, text) => {
         if (loading?.key) {
             try { await conn.sendMessage(from, { text, edit: loading.key }); return; } catch (_) {}
@@ -943,95 +900,48 @@ async (conn, mek, m, { from, reply, args, sender }) => {
     const finishWith = async (loading, spec) => {
         const sent = await sendUI(conn, from, mek, spec);
         if (sent) await del(loading);
-        else await fail(loading, spec.text + FOOT);
+        else if (loading) await fail(loading, spec.text + FOOT);
+        else await reply(spec.text + FOOT).catch(() => {});
         return sent;
     };
 
-    // ---------- EPISODE LIST / PAGE RENDERER ----------
-    const showEpisodes = async (state, page, withInfo, loading) => {
-        const pages = Math.max(1, Math.ceil(state.episodes.length / EP_PAGE));
-        page = Math.max(0, Math.min(pages - 1, page));
-        state.page = page;
-        setPending(key, state);
-
-        const slice = state.episodes.slice(page * EP_PAGE, (page + 1) * EP_PAGE);
-        const suffix = state.linkMode ? ' link' : '';
-
-        const buttons = [{
-            type: 'list',
-            title: state.linkMode ? '🔗 Select Episode' : '🎞️ Select Episode',
-            sections: [{
-                title: `Episodes ${epNum(slice[0])} - ${epNum(slice[slice.length - 1])}`,
-                rows: slice.map(ep => ({
-                    id: P(`${ep.episode_number}${suffix}`),
-                    title: `Episode ${epNum(ep)}`,
-                    description: [ep.runtime, ep.quality, ep.size].filter(Boolean).join(' • ') || (state.linkMode ? 'Get link' : 'Download')
-                }))
-            }]
-        }];
-
-        if (page > 0) buttons.push({ type: 'reply', text: '⬅️ Prev Page', id: P(`pg ${page}`) });
-        if (page < pages - 1) buttons.push({ type: 'reply', text: 'Next Page ➡️', id: P(`pg ${page + 2}`) });
-        buttons.push({ type: 'reply', text: state.linkMode ? '⬇️ Download Mode' : '🔗 Link Mode', id: P('mode') });
-        if (slice.length > 1) {
-            buttons.push({ type: 'reply', text: '🎯 Batch', id: P(`batch ${slice[0].episode_number}-${slice[slice.length - 1].episode_number}`) });
-        }
-
-        const spec = {
-            text: seriesText(state, slice, page, pages, withInfo),
-            footer: FOOTER,
-            buttons
-        };
-        if (withInfo) spec.image = state.info?.thumbnail || state.thumb || null;
-        return finishWith(loading, spec);
-    };
-
-    // ---------- SERIES PICKER ----------
-    const handleSeries = async (state, n) => {
-        if (n < 1 || n > Math.min(state.items.length, MAX_SEARCH_SHOW)) {
-            return reply(`❌ වැරදි number එකක්. 1 - ${Math.min(state.items.length, MAX_SEARCH_SHOW)} අතර දෙන්න.`);
-        }
-        const left = coolLeft('search', userId, SEARCH_COOLDOWN_MS);
-        if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
-        coolSet('search', userId);
-
-        const picked = state.items[n - 1];
-        await react('⏳');
-        const loading = await reply(`📡 *${mono('LOADING SERIES...')}*\n${LINE}\n\n${truncate(picked.title, 60)}`);
-
+    const trackDownload = (uid, info) => {
         try {
-            const info = await api('info', picked.link);
-            let episodes = (Array.isArray(info?.episodes) ? info.episodes : []).filter(e => e && e.download_page_url);
-            if (!episodes.length) throw new Error('Episodes කිසිවක් හම්බුණේ නෑ');
-
-            episodes = episodes.map((e, i) => Object.assign({}, e, {
-                episode_number: e.episode_number != null && !isNaN(Number(e.episode_number))
-                    ? Number(e.episode_number) : i + 1
-            })).sort((a, b) => a.episode_number - b.episode_number);
-
-            const st = {
-                type: 'episodes',
-                title: info.title || picked.title,
-                info, episodes,
-                thumb: picked.thumbnail,
-                page: 0, linkMode: false, lastEp: null,
-                seriesLink: picked.link
+            if (!uid || !info) return;
+            const u = store.getUser(uid);
+            const s = u.stats;
+            const bytes = Math.max(0, Number(info.bytes) || 0);
+            s.downloads = (s.downloads || 0) + 1;
+            s.bytes = (s.bytes || 0) + bytes;
+            const rec = {
+                title: truncate(info.title || '?', 60),
+                series: info.series ? truncate(String(info.series), 60) : null,
+                ep: info.ep != null ? Number(info.ep) : null,
+                bytes,
+                quality: info.quality ? String(info.quality).slice(0, 20) : null,
+                ts: Date.now()
             };
-            await showEpisodes(st, 0, true, loading);
-            await react('✅');
-        } catch (e) {
-            cooldowns.delete(`search:${userId}`);
-            console.error('[HELATV] info error:', e.message);
-            await fail(loading, `❌ *${mono('FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
-            await react('❌');
-        }
+            s.recent.unshift(rec);
+            if (s.recent.length > STATS_RECENT_MAX) s.recent.length = STATS_RECENT_MAX;
+            if (info.series) {
+                const k = String(info.series).trim().slice(0, 80);
+                if (k) s.series[k] = (s.series[k] || 0) + 1;
+            }
+            if (Array.isArray(info.genres)) {
+                for (const g of info.genres) {
+                    if (typeof g === 'string' && g.trim()) {
+                        const k = g.trim().slice(0, 30);
+                        s.genres[k] = (s.genres[k] || 0) + 1;
+                    }
+                }
+            }
+            store.markDirty();
+        } catch (e) { console.error('[HELATV] trackDownload (safe):', e.message); }
     };
 
-    // ---------- WATCHLIST HELPERS ----------
     const updateWatchProgress = (uid, state, epNumber) => {
         try {
             const u = store.getUser(uid);
-            if (!Array.isArray(u.list)) u.list = [];
             const title = String(state.title || '').trim();
             if (!title) return;
             const item = u.list.find(x => x && x.title === title);
@@ -1039,9 +949,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             item.lastEp = epNumber;
             item.updatedAt = Date.now();
             store.markDirty();
-        } catch (e) {
-            console.error('[HELATV] watch update (safe):', e.message);
-        }
+        } catch (e) { console.error('[HELATV] watch update (safe):', e.message); }
     };
     const addToWatchlist = (uid, state) => {
         try {
@@ -1051,15 +959,16 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             if (!title) return { ok: false, msg: 'Title නෑ' };
             const existing = u.list.find(x => x && x.title === title);
             if (existing) return { ok: false, msg: 'දැනටමත් watchlist එකේ තියෙනවා' };
-            if (u.list.length >= WATCHLIST_MAX) {
-                return { ok: false, msg: `Watchlist max ${WATCHLIST_MAX}ක් — පරණ එකක් remove කරන්න` };
-            }
+            if (u.list.length >= WATCHLIST_MAX) return { ok: false, msg: `Watchlist max ${WATCHLIST_MAX}ක් — පරණ එකක් remove කරන්න` };
             u.list.unshift({
                 title, link,
                 lastEp: state.lastEp || null,
                 addedAt: Date.now(),
                 updatedAt: Date.now()
             });
+            if (u.alerts && Array.isArray(state.episodes)) {
+                u.alerts.baseline[title] = state.episodes.length;
+            }
             store.markDirty();
             store.save().catch(() => {});
             return { ok: true };
@@ -1087,7 +996,75 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         } catch (_) { return null; }
     };
 
-    // ---------- EPISODE DOWNLOAD ----------
+    const showEpisodes = async (state, withInfo, loading) => {
+        if (!state || !Array.isArray(state.episodes) || !state.episodes.length) {
+            return fail(loading, `❌ *${mono('NO EPISODES')}*\n${LINE}\n\nමේ series එකට episodes හම්බුණේ නෑ.`);
+        }
+        setPending(key, state);
+        const eps = state.episodes;
+        const sections = [];
+        for (let i = 0; i < eps.length; i += EP_CHUNK) {
+            const chunk = eps.slice(i, i + EP_CHUNK);
+            if (!chunk.length) continue;
+            sections.push({
+                title: `Episodes ${epNum(chunk[0])} - ${epNum(chunk[chunk.length - 1])}`,
+                rows: chunk.map(ep => ({
+                    id: P(String(ep.episode_number)),
+                    title: `Episode ${epNum(ep)}`,
+                    description: [ep.runtime, ep.quality, ep.size].filter(Boolean).join(' • ') || 'Download'
+                }))
+            });
+        }
+        const buttons = [{ type: 'list', title: '🎞️ Select Episode', sections }];
+        if (eps.length > 1) buttons.push({ type: 'reply', text: '⭐ Watchlist', id: P('watch') });
+        const spec = { text: seriesText(state, withInfo), footer: FOOTER, buttons };
+        if (withInfo) spec.image = state.info?.thumbnail || state.thumb || null;
+        return finishWith(loading, spec);
+    };
+
+    const handleSeries = async (state, n) => {
+        if (!state || !Array.isArray(state.items)) return;
+        const maxN = Math.min(state.items.length, MAX_SEARCH_SHOW);
+        if (n < 1 || n > maxN) return reply(`❌ වැරදි number එකක්. 1 - ${maxN} අතර දෙන්න.`);
+        const left = coolLeft('search', userId, SEARCH_COOLDOWN_MS);
+        if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
+        coolSet('search', userId);
+        const picked = state.items[n - 1];
+        if (!picked || !picked.link) return reply(`❌ Result එකේ link එකක් නෑ.`);
+        await react('⏳');
+        const loading = await reply(`📡 *${mono('LOADING SERIES...')}*\n${LINE}\n\n${truncate(picked.title, 60)}`);
+        try {
+            const info = await api('info', picked.link);
+            let episodes = (Array.isArray(info?.episodes) ? info.episodes : []).filter(e => e && e.download_page_url);
+            if (!episodes.length) throw new Error('Episodes කිසිවක් හම්බුණේ නෑ');
+            episodes = episodes.map((e, i) => {
+                const num = Number(e.episode_number);
+                return Object.assign({}, e, { episode_number: Number.isFinite(num) && num > 0 ? num : i + 1 });
+            }).sort((a, b) => a.episode_number - b.episode_number);
+            const st = {
+                type: 'episodes',
+                title: info.title || picked.title,
+                info, episodes,
+                thumb: picked.thumbnail,
+                lastEp: null,
+                seriesLink: picked.link
+            };
+            const u = store.getUser(userId);
+            const wItem = u.list.find(x => x && x.title === st.title);
+            if (wItem && u.alerts) {
+                u.alerts.baseline[st.title] = episodes.length;
+                store.markDirty();
+            }
+            await showEpisodes(st, true, loading);
+            await react('✅');
+        } catch (e) {
+            cooldowns.delete(`search:${userId}`);
+            console.error('[HELATV] info error:', e.message);
+            await fail(loading, `❌ *${mono('FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
+            await react('❌');
+        }
+    };
+
     const handleEpisode = async (state, n, opts) => {
         opts = opts || {};
         const linkOnly = !!opts.linkOnly;
@@ -1096,19 +1073,24 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         const wantAudio = !!opts.audio;
         const wantSub = opts.sub || null;
         const wantThumb = !!opts.thumb;
-        const silent = !!opts.silent;
 
+        if (!state || !Array.isArray(state.episodes)) return { ok: false, n, error: 'no state' };
         const ep = state.episodes.find(e => e.episode_number === n);
         if (!ep) {
             const nums = state.episodes.map(e => e.episode_number);
-            return reply(`❌ Episode ${n} නෑ. (${nums[0]} - ${nums[nums.length - 1]} අතර දෙන්න)`);
+            reply(`❌ Episode ${n} නෑ. (${nums[0]} - ${nums[nums.length - 1]} අතර දෙන්න)`);
+            return { ok: false, n, error: 'not found' };
         }
         if (busyUsers.has(userId)) {
-            return reply(`⏳ ඔයාගේ කලින් request එක තාම process වෙනවා. පොඩ්ඩක් ඉන්න.`);
+            reply(`⏳ ඔයාගේ කලින් request එක තාම process වෙනවා. පොඩ්ඩක් ඉන්න.`);
+            return { ok: false, n, error: 'busy' };
         }
         const kind = linkOnly ? 'search' : 'dl';
         const left = coolLeft(kind, userId, linkOnly ? SEARCH_COOLDOWN_MS : DL_COOLDOWN_MS);
-        if (left && !silent) return reply(`⏱️ තව *${left}s* ඉන්න, ඊට පස්සේ try කරන්න.`);
+        if (left) {
+            reply(`⏱️ තව *${left}s* ඉන්න, ඊට පස්සේ try කරන්න.`);
+            return { ok: false, n, error: 'cooldown' };
+        }
 
         busyUsers.add(userId);
         coolSet(kind, userId);
@@ -1122,13 +1104,8 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         const sendAs = fmtFlag || (DEFAULT_SEND_AS === 'video' ? 'video' : 'document');
 
         try {
-            if (!silent) await react('⏳');
-            if (!silent) {
-                loading = await reply(
-                    `📡 *${mono('RESOLVING LINK...')}*\n${LINE}\n\n` +
-                    `📺 ${truncate(state.title, 50)}\n🎞️ ${epLabel}`
-                );
-            }
+            await react('⏳');
+            loading = await reply(`📡 *${mono('RESOLVING LINK...')}*\n${LINE}\n\n📺 ${truncate(state.title, 50)}\n🎞️ ${epLabel}`);
 
             const dl = await api('dl', ep.download_page_url);
             link = dl?.download_link;
@@ -1138,29 +1115,23 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             const quality = qualityWanted || dl.quality || ep.quality || '-';
             const sizeTxt = dl.size || ep.size || '-';
 
-            // ----- LINK ONLY -----
             if (linkOnly) {
-                if (!silent) {
-                    await finishWith(loading, {
-                        text: `🔗 *${mono('DOWNLOAD LINK')}*\n${LINE}\n\n` +
-                            `📺 ${truncate(niceTitle, 60)}\n` +
-                            `${mono('Quality')} : ${mono(quality)}\n` +
-                            `${mono('Size')} : ${mono(sizeTxt)}\n\n${link}`,
-                        buttons: [
-                            { type: 'url', text: '🌐 Open Link', url: link },
-                            { type: 'copy', text: '📋 Copy Link', code: link },
-                            { type: 'reply', text: '⬇️ Download Here', id: P(String(n)) }
-                        ]
-                    });
-                    await react('✅');
-                } else {
-                    await reply(`🔗 ${epLabel} → ${link}`);
-                }
+                await finishWith(loading, {
+                    text: `🔗 *${mono('DOWNLOAD LINK')}*\n${LINE}\n\n` +
+                        `📺 ${truncate(niceTitle, 60)}\n` +
+                        `${mono('Quality')} : ${mono(quality)}\n` +
+                        `${mono('Size')} : ${mono(sizeTxt)}\n\n${link}`,
+                    buttons: [
+                        { type: 'url', text: '🌐 Open Link', url: link },
+                        { type: 'copy', text: '📋 Copy Link', code: link },
+                        { type: 'reply', text: '⬇️ Download Here', id: P(String(n)) }
+                    ]
+                });
+                await react('✅');
                 updateWatchProgress(userId, state, n);
                 return { ok: true, n };
             }
 
-            // ----- QUEUE -----
             const qpos = queuePosition();
             if (qpos && loading) {
                 await edit(loading, `🚦 *${mono('IN QUEUE')}*\n${LINE}\n\n📺 ${truncate(niceTitle, 50)}\n${mono('Position')} : ${mono(String(qpos))}\n\nඔයාගේ වාරය එනකම් ඉන්න...`);
@@ -1169,7 +1140,6 @@ async (conn, mek, m, { from, reply, args, sender }) => {
 
             tmpPath = path.join(TMP_DIR, `helatv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.part`);
             const head = `📺 ${truncate(niceTitle, 50)}`;
-
             let lastEdit = 0, lastBytes = 0, lastTime = Date.now(), speed = 0;
             if (loading) await edit(loading, `📥 *${mono('DOWNLOADING...')}*\n${LINE}\n\n${head}\n${bar(0)} 0%`);
 
@@ -1184,22 +1154,22 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 lastEdit = now; lastTime = now; lastBytes = got;
                 const pct = total ? Math.floor((got / total) * 100) : 0;
                 const eta = total && speed > 0 ? fmtDur((total - got) / speed) : '-';
-                if (loading) edit(loading,
-                    `📥 *${mono('DOWNLOADING...')}*\n${LINE}\n\n${head}\n\n` +
-                    `${total ? bar(pct) + ' ' + pct + '%' : '▰▱▱▱▱▱▱▱▱▱'}\n` +
-                    `💾 ${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''}\n` +
-                    `⚡ ${speed > 0 ? fmtSize(speed) + '/s' : '-'}   ⏳ ${eta}` +
-                    (attempt > 0 ? `\n♻️ Resumed (try ${attempt + 1})` : '')
-                );
+                if (loading) {
+                    edit(loading,
+                        `📥 *${mono('DOWNLOADING...')}*\n${LINE}\n\n${head}\n\n` +
+                        `${total ? bar(pct) + ' ' + pct + '%' : '▰▱▱▱▱▱▱▱▱▱'}\n` +
+                        `💾 ${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''}\n` +
+                        `⚡ ${speed > 0 ? fmtSize(speed) + '/s' : '-'}   ⏳ ${eta}` +
+                        (attempt > 0 ? `\n♻️ Resumed (try ${attempt + 1})` : '')
+                    ).catch(() => {});
+                }
             });
 
-            // ===== OPTIONAL PROCESSING (all safe) =====
             let finalPath = tmpPath;
             let finalMime = MIME[ext] || 'video/mp4';
             let finalName = `${safeName(niceTitle)}.${ext}`;
             let usedThumb = false;
 
-            // AUDIO
             if (wantAudio) {
                 if (!hasFfmpeg()) {
                     if (loading) await edit(loading, `⚠️ ${mono('FFMPEG NOT AVAILABLE')}\n\nVideo එක document විදිහට යවනවා.`);
@@ -1207,17 +1177,11 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 } else {
                     mp3Path = tmpPath + '.mp3';
                     const out = await extractMp3(tmpPath, mp3Path);
-                    if (out) {
-                        finalPath = mp3Path;
-                        finalMime = 'audio/mpeg';
-                        finalName = `${safeName(niceTitle)}.mp3`;
-                    } else {
-                        rmQuiet(mp3Path); mp3Path = null;
-                    }
+                    if (out) { finalPath = mp3Path; finalMime = 'audio/mpeg'; finalName = `${safeName(niceTitle)}.mp3`; }
+                    else { rmQuiet(mp3Path); mp3Path = null; }
                 }
             }
 
-            // THUMB (BUG FIX #6 — keep original until success)
             if (wantThumb && !wantAudio && (ext === 'mp4' || ext === 'mkv')) {
                 const posterUrl = state.info?.thumbnail || state.thumb;
                 const posterBuf = posterUrl ? await downloadBuffer(posterUrl, 2 * 1024 * 1024) : null;
@@ -1229,19 +1193,14 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                         const out2 = tmpPath + '.thumbed.' + ext;
                         const ok2 = await attachThumbnail(tmpPath, thumbPath, out2);
                         if (ok2) {
-                            usedThumb = true;
-                            finalPath = out2;
-                            // mark original for cleanup, keep thumbPath for cleanup too
+                            usedThumb = true; finalPath = out2;
                             try { rmQuiet(tmpPath); } catch (_) {}
                             tmpPath = out2;
-                        } else {
-                            rmQuiet(out2);
-                        }
+                        } else rmQuiet(out2);
                     }
                 }
             }
 
-            // SUBTITLE (BUG FIX #7 — safe null)
             let subBuf = null;
             if (wantSub) {
                 const wantLang = typeof wantSub === 'string' ? wantSub : null;
@@ -1249,10 +1208,7 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 if (subUrl) {
                     const b = await downloadBuffer(subUrl, 2 * 1024 * 1024);
                     if (b) {
-                        subBuf = {
-                            buf: b, url: subUrl,
-                            name: `${safeName(niceTitle)}${wantLang ? '.' + wantLang : ''}.srt`
-                        };
+                        subBuf = { buf: b, url: subUrl, name: `${safeName(niceTitle)}${wantLang ? '.' + wantLang : ''}.srt` };
                     }
                 }
             }
@@ -1269,32 +1225,19 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 (usedThumb ? `\n🖼️ ${mono('Poster attached')}` : '') +
                 FOOT;
 
-            // SEND MAIN FILE
             if (sendAs === 'video' && finalMime.startsWith('video/') && finalPath.endsWith('.mp4')) {
-                await conn.sendMessage(from, {
-                    video: { url: finalPath },
-                    mimetype: finalMime, fileName: finalName, caption
-                }, { quoted: mek });
+                await conn.sendMessage(from, { video: { url: finalPath }, mimetype: finalMime, fileName: finalName, caption }, { quoted: mek });
             } else if (finalMime === 'audio/mpeg') {
-                await conn.sendMessage(from, {
-                    audio: { url: finalPath },
-                    mimetype: 'audio/mpeg', fileName: finalName, ptt: false
-                }, { quoted: mek });
+                await conn.sendMessage(from, { audio: { url: finalPath }, mimetype: 'audio/mpeg', fileName: finalName, ptt: false }, { quoted: mek });
                 await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
             } else {
-                await conn.sendMessage(from, {
-                    document: { url: finalPath },
-                    mimetype: finalMime, fileName: finalName, caption
-                }, { quoted: mek });
+                await conn.sendMessage(from, { document: { url: finalPath }, mimetype: finalMime, fileName: finalName, caption }, { quoted: mek });
             }
 
-            // SUBTITLE SEND
             if (subBuf) {
                 try {
                     await conn.sendMessage(from, {
-                        document: subBuf.buf,
-                        mimetype: 'application/x-subrip',
-                        fileName: subBuf.name,
+                        document: subBuf.buf, mimetype: 'application/x-subrip', fileName: subBuf.name,
                         caption: `📝 ${mono('Subtitle')}`
                     }, { quoted: mek });
                 } catch (e) { console.error('[HELATV] subtitle send (safe):', e.message); }
@@ -1303,126 +1246,219 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             if (loading) await del(loading);
             state.lastEp = n;
             setPending(key, state);
-            if (!silent) await react('✅');
+            await react('✅');
 
             updateWatchProgress(userId, state, n);
+            trackDownload(userId, {
+                title: niceTitle,
+                series: state.title,
+                ep: n,
+                bytes,
+                quality,
+                genres: state.info?.categories || []
+            });
 
-            // NEXT-STEP BUTTONS (skip in silent/batch)
-            if (!silent) {
-                const nextEp = state.episodes.find(e => e.episode_number > n);
-                const nav = [];
-                if (nextEp) nav.push({ type: 'reply', text: `⏭️ Next (Ep ${epNum(nextEp)})`, id: P(String(nextEp.episode_number)) });
-                nav.push({ type: 'reply', text: '📋 Episode List', id: P('list') });
-                nav.push({ type: 'reply', text: '⭐ Watchlist', id: P('watch') });
-                await sendUI(conn, from, mek, {
-                    text: `🎉 *${mono('DONE')}*\n${LINE}\n\n📺 ${truncate(state.title, 50)}\n🎞️ ${epLabel} ලැබුණා!\n\nඊළඟට මොකක්ද කරන්නේ? 👇`,
-                    buttons: nav
-                });
-            }
+            const nextEp = state.episodes.find(e => e.episode_number > n);
+            const nav = [];
+            if (nextEp) nav.push({ type: 'reply', text: `⏭️ Next (Ep ${epNum(nextEp)})`, id: P(String(nextEp.episode_number)) });
+            nav.push({ type: 'reply', text: '📋 Episode List', id: P('list') });
+            nav.push({ type: 'reply', text: '⭐ Watchlist', id: P('watch') });
+            await sendUI(conn, from, mek, {
+                text: `🎉 *${mono('DONE')}*\n${LINE}\n\n📺 ${truncate(state.title, 50)}\n🎞️ ${epLabel} ලැබුණා!\n\nඊළඟට මොකක්ද කරන්නේ? 👇`,
+                buttons: nav
+            });
 
             return { ok: true, n, bytes };
         } catch (e) {
             console.error('[HELATV] episode error:', e.message);
             cooldowns.delete(`${kind}:${userId}`);
-
             const tooBig = e.code === 'TOO_BIG';
             const queueFull = e.code === 'QUEUE_FULL';
             const text =
                 `❌ *${mono(tooBig ? 'FILE TOO LARGE' : queueFull ? 'QUEUE FULL' : 'DOWNLOAD FAILED')}*\n${LINE}\n\n` +
                 `${mono(truncate(e.message, 140))}` +
                 (link && isHttpUrl(link) ? `\n\n🔗 *${small('direct link')}:*\n${link}\n\nBrowser එකෙන් download කරගන්න පුළුවන්.` : '');
-
-            if (!silent) {
-                if (link && isHttpUrl(link)) {
-                    const btns = [];
-                    if (!tooBig && !queueFull) {
-                        btns.push({ type: 'reply', text: '🔄 Retry', id: P(String(n)) });
-                    }
-                    btns.push({ type: 'url', text: '🌐 Open Link', url: link });
-                    btns.push({ type: 'copy', text: '📋 Copy Link', code: link });
-                    await finishWith(loading, { text, buttons: btns });
-                } else {
-                    await fail(loading, text + FOOT);
-                }
-                await react('❌');
+            if (link && isHttpUrl(link)) {
+                const btns = [];
+                if (!tooBig && !queueFull) btns.push({ type: 'reply', text: '🔄 Retry', id: P(String(n)) });
+                btns.push({ type: 'url', text: '🌐 Open Link', url: link });
+                btns.push({ type: 'copy', text: '📋 Copy Link', code: link });
+                await finishWith(loading, { text, buttons: btns });
+            } else {
+                await fail(loading, text + FOOT);
             }
-
+            await react('❌');
             return { ok: false, n, error: e.message };
         } finally {
-            rmQuiet(tmpPath);
-            rmQuiet(mp3Path);
-            rmQuiet(thumbPath);
+            rmQuiet(tmpPath); rmQuiet(mp3Path); rmQuiet(thumbPath);
             if (release) release();
             busyUsers.delete(userId);
             if (typeof global.gc === 'function') { try { global.gc(); } catch (_) {} }
         }
     };
 
-    // ---------- BATCH RUNNER ----------
-    const runBatch = async (state, spec, opts) => {
-        if (!state || state.type !== 'episodes') return;
-        let nums = [];
-        try {
-            if (spec.kind === 'range') {
-                for (let i = spec.from; i <= spec.to; i++) nums.push(i);
-            } else if (spec.kind === 'list') {
-                nums = spec.nums.slice();
-            } else if (spec.kind === 'latest') {
-                const all = state.episodes.map(e => e.episode_number);
-                nums = all.slice(-spec.n).reverse();
-            } else if (spec.kind === 'all') {
-                nums = state.episodes.map(e => e.episode_number);
-            }
-        } catch (_) { return reply('❌ Batch spec වැරදියි'); }
-
+    const handleZipBundle = async (state, nums) => {
+        if (!state || !Array.isArray(state.episodes)) return;
+        if (!archiverLib) {
+            return reply(
+                `❌ *${mono('ZIP NOT AVAILABLE')}*\n${LINE}\n\n` +
+                `Server එකේ \`archiver\` package එක install කරලා නෑ.\n\n` +
+                `Install: \`npm i archiver\`\n\n` +
+                `එතකන් \`${P('5')}\` වගේ එකින් එක download කරන්න.`
+            );
+        }
+        if (!Array.isArray(nums) || nums.length < 2) {
+            return reply(`❌ ZIP bundle එකට අඩුම තරමේ episodes 2ක් ඕන.\nඋදා: *${P('zip 1-3')}*  ·  *${P('zip 1,2,3')}*`);
+        }
+        if (nums.length > ZIP_MAX_EPISODES) return reply(`⚠️ ZIP max ${ZIP_MAX_EPISODES} episodes.`);
         const valid = nums.filter(n => state.episodes.some(e => e.episode_number === n));
-        if (!valid.length) return reply(`❌ කිසිම valid episode එකක් නෑ.`);
-        if (valid.length > BATCH_MAX) return reply(`⚠️ Batch max ${BATCH_MAX} episodes.`);
-
+        if (valid.length < 2) {
+            return reply(`❌ Valid episodes අඩුයි. Series එකේ episodes: ${state.episodes[0].episode_number} - ${state.episodes[state.episodes.length - 1].episode_number}`);
+        }
+        if (busyUsers.has(userId)) return reply(`⏳ ඔයාගේ කලින් request එක තාම process වෙනවා.`);
         const left = coolLeft('dl', userId, DL_COOLDOWN_MS);
         if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
 
+        busyUsers.add(userId);
+        coolSet('dl', userId);
+        setPending(key, state);
+
         const loading = await reply(
-            `🎯 *${mono('BATCH STARTED')}*\n${LINE}\n\n` +
+            `📦 *${mono('ZIP BUNDLE STARTED')}*\n${LINE}\n\n` +
             `📺 ${truncate(state.title, 50)}\n` +
-            `${mono('Count')} : ${mono(String(valid.length))}\n` +
             `${mono('Episodes')} : ${mono(valid.map(n => String(n).padStart(2, '0')).join(', '))}\n\n` +
-            `⚠️ මේකට ටික වෙලාවක් ගන්නවා. Queue එකේ තියෙන අනිත් අයගේ requests ටිකක් පරක්කු වෙන්න පුළුවන්.`
+            `⏳ හැම episode එකක්ම download කරලා zip කරනවා...`
         );
-        await react('🎯');
+        await react('📦');
 
-        const results = [];
-        let done = 0, failed = 0;
-        for (const n of valid) {
-            try {
-                const r = await handleEpisode(state, n, Object.assign({}, opts, { silent: true }));
-                if (r && r.ok) done++; else failed++;
-                results.push({ n, ok: !!(r && r.ok) });
-            } catch (e) {
-                failed++;
-                results.push({ n, ok: false });
-                console.error(`[HELATV] batch ep ${n} (safe):`, e.message);
+        const workDir = path.join(TMP_DIR, `zip_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+        const zipPath = workDir + '.zip';
+        let release = null;
+        let totalBytes = 0;
+        const downloaded = [];
+
+        try {
+            fs.mkdirSync(workDir, { recursive: true });
+            release = await acquireSlot();
+
+            for (let i = 0; i < valid.length; i++) {
+                const n = valid[i];
+                const ep = state.episodes.find(e => e.episode_number === n);
+                const epLabel = `Ep ${String(n).padStart(2, '0')}`;
+                await edit(loading,
+                    `📦 *${mono('ZIP BUNDLE')}* — ${i + 1}/${valid.length}\n${LINE}\n\n` +
+                    `📺 ${truncate(state.title, 50)}\n🎞️ ${epLabel}\n` +
+                    `💾 ${mono('total so far')}: ${fmtSize(totalBytes)}`
+                );
+
+                const dl = await api('dl', ep.download_page_url);
+                const link = dl?.download_link;
+                if (!link || !isHttpUrl(link)) throw new Error(`${epLabel}: download link නෑ`);
+
+                const niceTitle = dl.title || `${state.title} ${epLabel}`;
+                const tmpFile = path.join(workDir, `${String(n).padStart(2, '0')}_${safeName(niceTitle)}.mp4`);
+
+                const { bytes, ext } = await downloadToFile(link, tmpFile, (got, total) => {
+                    if (Math.random() > 0.15) return;
+                    const pct = total ? Math.floor((got / total) * 100) : 0;
+                    if (loading) {
+                        edit(loading,
+                            `📦 *${mono('ZIP BUNDLE')}* — ${i + 1}/${valid.length}\n${LINE}\n\n` +
+                            `📺 ${truncate(state.title, 40)}\n🎞️ ${epLabel}\n\n` +
+                            `${total ? bar(pct) + ' ' + pct + '%' : '▰▱▱▱▱▱▱▱▱▱'}\n` +
+                            `💾 ${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''}`
+                        ).catch(() => {});
+                    }
+                }, ZIP_MAX_FILE_BYTES);
+
+                if (bytes > ZIP_MAX_FILE_BYTES) throw Object.assign(new Error(`${epLabel} too large`), { code: 'TOO_BIG' });
+                totalBytes += bytes;
+                if (totalBytes > ZIP_MAX_TOTAL_BYTES) {
+                    throw Object.assign(new Error(`Total size ${fmtSize(totalBytes)} exceeds ZIP limit (${fmtSize(ZIP_MAX_TOTAL_BYTES)})`), { code: 'TOO_BIG' });
+                }
+                let finalTmp = tmpFile;
+                if (ext && ext !== 'mp4') {
+                    finalTmp = tmpFile.replace(/\.mp4$/, '.' + ext);
+                    try { fs.renameSync(tmpFile, finalTmp); } catch (_) { finalTmp = tmpFile; }
+                }
+                downloaded.push({ file: finalTmp, bytes, ep: n, title: niceTitle });
             }
-            await sleep(600);
+
+            await edit(loading,
+                `🗜️ *${mono('CREATING ZIP...')}*\n${LINE}\n\n📺 ${truncate(state.title, 50)}\n` +
+                `📦 ${valid.length} episodes · ${fmtSize(totalBytes)}`
+            );
+
+            await new Promise((resolve, reject) => {
+                const output = fs.createWriteStream(zipPath);
+                const archive = archiverLib('zip', { zlib: { level: 0 } });
+                let settled = false;
+                const finish = (err) => { if (settled) return; settled = true; if (err) reject(err); else resolve(); };
+                output.on('close', () => finish(null));
+                output.on('error', (err) => finish(err));
+                archive.on('warning', (err) => { if (err.code !== 'ENOENT') console.error('[HELATV] archiver warn:', err.message); });
+                archive.on('error', (err) => finish(err));
+                archive.pipe(output);
+                for (const d of downloaded) {
+                    try { archive.file(d.file, { name: path.basename(d.file) }); } catch (_) {}
+                }
+                archive.finalize().catch(finish);
+                setTimeout(() => finish(new Error('ZIP creation timeout')), 8 * 60 * 1000).unref?.();
+            });
+
+            let zipSize = 0;
+            try { zipSize = fs.statSync(zipPath).size; } catch (_) {}
+            if (!zipSize) throw new Error('ZIP creation failed (empty)');
+
+            await edit(loading,
+                `📤 *${mono('UPLOADING ZIP...')}*\n${LINE}\n\n📺 ${truncate(state.title, 50)}\n` +
+                `📦 ${valid.length} eps · ${fmtSize(zipSize)}`
+            );
+
+            const zipName = `${safeName(state.title)}_Ep${valid[0]}-${valid[valid.length - 1]}.zip`;
+            const caption =
+                `📦 *${mono('ZIP BUNDLE READY')}*\n${LINE}\n\n` +
+                `📺 ${truncate(state.title, 60)}\n` +
+                `${mono('Episodes')} : ${mono(valid.map(n => String(n).padStart(2, '0')).join(', '))}\n` +
+                `${mono('Files')} : ${mono(String(downloaded.length))}\n` +
+                `${mono('Size')} : ${mono(fmtSize(zipSize))}` + FOOT;
+
+            await conn.sendMessage(from, {
+                document: { url: zipPath },
+                mimetype: 'application/zip',
+                fileName: zipName,
+                caption
+            }, { quoted: mek });
+
+            await del(loading);
+            await react('✅');
+
+            trackDownload(userId, {
+                title: `${state.title} ZIP (${valid.length} eps)`,
+                series: state.title,
+                ep: null,
+                bytes: totalBytes,
+                quality: 'zip',
+                genres: state.info?.categories || []
+            });
+            updateWatchProgress(userId, state, valid[valid.length - 1]);
+        } catch (e) {
+            console.error('[HELATV] zip error:', e.message);
+            cooldowns.delete(`dl:${userId}`);
+            const tooBig = e.code === 'TOO_BIG';
+            const text =
+                `❌ *${mono(tooBig ? 'ZIP TOO LARGE' : 'ZIP FAILED')}*\n${LINE}\n\n` +
+                `${mono(truncate(e.message, 160))}\n\n` +
+                `${small('tip')}: ${P('5')} වගේ එකින් එක download කරන්න.`;
+            await fail(loading, text);
+            await react('❌');
+        } finally {
+            rmDirQuiet(workDir);
+            rmQuiet(zipPath);
+            if (release) release();
+            busyUsers.delete(userId);
+            if (typeof global.gc === 'function') { try { global.gc(); } catch (_) {} }
         }
-
-        await del(loading);
-
-        const summary =
-            `🎯 *${mono('BATCH COMPLETE')}*\n${LINE}\n\n` +
-            `📺 ${truncate(state.title, 50)}\n\n` +
-            `✅ ${mono('Done')} : ${mono(String(done))}\n` +
-            `❌ ${mono('Failed')} : ${mono(String(failed))}\n\n` +
-            results.map(r => `${r.ok ? '✅' : '❌'} Ep ${String(r.n).padStart(2, '0')}`).join('\n');
-
-        await sendUI(conn, from, mek, {
-            text: summary,
-            buttons: [
-                { type: 'reply', text: '📋 Episode List', id: P('list') },
-                { type: 'reply', text: '⭐ Watchlist', id: P('watch') }
-            ]
-        });
-        await react(failed === 0 ? '✅' : '⚠️');
     };
 
     // =====================================================
@@ -1439,14 +1475,108 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             `මුලින්ම *${prefix}helatv <series name>* කියලා search කරන්න.`
         );
 
+        // ===== ALERTS =====
+        if (sub === 'alerts' || sub === 'alert') {
+            const u = store.getUser(userId);
+            const arg = (words[1] || '').toLowerCase();
+            if (arg === 'on' || arg === 'enable') {
+                if (!ALERTS_ENABLED) return reply('⚠️ Alerts admin විසින් disable කරලා තියෙනවා.');
+                if (!u.list.length) return reply(`📭 Watchlist එකේ series නෑ. මුලින්ම *${P('watch')}* කරන්න.`);
+                u.alerts.enabled = true;
+                let jid = null;
+                try {
+                    const rawSender = String(mek.key?.participant || sender || '');
+                    if (rawSender.includes('@')) jid = rawSender;
+                    else jid = `${userId}@s.whatsapp.net`;
+                } catch (_) { jid = `${userId}@s.whatsapp.net`; }
+                u.alerts.notifyJid = jid;
+                store.markDirty(); store.save().catch(() => {});
+                return reply(
+                    `🔔 *${mono('ALERTS ON')}*\n${LINE}\n\n` +
+                    `Watchlist එකේ series වලට අලුත් episodes එනකොට මට කියන්නම්.\n` +
+                    `Check interval: පැයකට සැරයක්\n\n` +
+                    `Off කරන්න: *${P('alerts off')}*`
+                );
+            }
+            if (arg === 'off' || arg === 'disable') {
+                u.alerts.enabled = false;
+                store.markDirty(); store.save().catch(() => {});
+                return reply(`🔕 *${mono('ALERTS OFF')}*`);
+            }
+            return reply(
+                `🔔 *${mono('ALERTS')}*\n${LINE}\n\n` +
+                `${mono('Status')} : ${u.alerts.enabled ? '🟢 On' : '🔴 Off'}\n` +
+                `${mono('Watchlist')} : ${u.list.length} series\n\n` +
+                `Toggle: *${P('alerts on')}* · *${P('alerts off')}*`
+            );
+        }
+
+        // ===== STATS =====
+        if (sub === 'stats' || sub === 'mystats') {
+            const u = store.getUser(userId);
+            if ((words[1] || '').toLowerCase() === 'reset') {
+                u.stats = { downloads: 0, bytes: 0, recent: [], genres: {}, series: {} };
+                store.markDirty(); store.save().catch(() => {});
+                return reply(`🗑️ *${mono('STATS RESET')}*\n\nඔයාගේ stats reset කරා.`);
+            }
+            return reply(statsText(u));
+        }
+
+        // ===== SHARE =====
+        if (sub === 'share') {
+            const argN = words[1];
+            if (argN && /^\d{1,3}$/.test(argN)) {
+                if (!state0 || state0.type !== 'episodes') return needSession();
+                const n = parseInt(argN, 10);
+                const ep = state0.episodes.find(e => e.episode_number === n);
+                if (!ep) return reply(`❌ Episode ${n} නෑ.`);
+                await react('📤');
+                const loading = await reply(`📡 *${mono('RESOLVING...')}*`);
+                try {
+                    const dl = await api('dl', ep.download_page_url);
+                    const link = dl?.download_link;
+                    if (!link || !isHttpUrl(link)) throw new Error('Link එක හම්බුණේ නෑ');
+                    const title = dl.title || `${state0.title} Ep ${epNum(ep)}`;
+                    const shareText =
+                        `📺 *${mono('HELAFLIX TV')}*\n${LINE}\n\n` +
+                        `🎬 *${truncate(title, 70)}*\n` +
+                        `${mono('Quality')} : ${mono(dl.quality || ep.quality || '-')}\n` +
+                        `${mono('Size')} : ${mono(dl.size || ep.size || '-')}\n` +
+                        (ep.runtime ? `${mono('Runtime')} : ${mono(ep.runtime)}\n` : '') +
+                        `\n🔗 *Link:*\n${link}\n\n` +
+                        `${small('shared via zeta-md')}`;
+                    await del(loading);
+                    await conn.sendMessage(from, { text: shareText }, { quoted: mek });
+                    await react('✅');
+                } catch (e) {
+                    await fail(loading, `❌ ${truncate(e.message, 120)}`);
+                    await react('❌');
+                }
+                return;
+            }
+            if (!state0 || state0.type !== 'episodes') return needSession();
+            const info = state0.info || {};
+            const shareText =
+                `📺 *${mono('HELAFLIX TV')}*\n${LINE}\n\n` +
+                `🎬 *${truncate(state0.title, 70)}*\n` +
+                (info.year ? `${mono('Year')} : ${mono(String(info.year))}\n` : '') +
+                (info.imdb_rating ? `${mono('IMDb')} : ⭐ ${mono(String(info.imdb_rating))}\n` : '') +
+                (info.quality ? `${mono('Quality')} : ${mono(String(info.quality))}\n` : '') +
+                (info.language ? `${mono('Language')} : ${mono(String(info.language))}\n` : '') +
+                `${mono('Episodes')} : ${mono(String(state0.episodes.length))}\n` +
+                (info.description ? `\n📝 ${truncate(info.description, 220)}\n` : '') +
+                `\n${small('search on zeta-md')}: \`${prefix}helatv ${truncate(state0.title, 30)}\`\n\n` +
+                `${small('shared via zeta-md')}`;
+            await conn.sendMessage(from, { text: shareText }, { quoted: mek });
+            await react('📤');
+            return;
+        }
+
         // ===== WATCHLIST =====
         if (sub === 'mylist' || sub === 'wl' || sub === 'watchlist') {
             const u = store.getUser(userId);
             if (!u.list.length) {
-                return reply(
-                    `⭐ *${mono('WATCHLIST')}*\n${LINE}\n\n` +
-                    `Empty — series එකක් search කරලා, ඊට පස්සේ *${P('watch')}* කියලා add කරන්න.`
-                );
+                return reply(`⭐ *${mono('WATCHLIST')}*\n${LINE}\n\nEmpty — series එකක් search කරලා, ඊට පස්සේ *${P('watch')}* කියලා add කරන්න.`);
             }
             let t = `⭐ *${mono('MY WATCHLIST')}*  (${u.list.length}/${WATCHLIST_MAX})\n${LINE}\n\n`;
             const rows = [];
@@ -1456,13 +1586,10 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 rows.push({ id: P(`continue ${i + 1}`), title: truncate(x.title, 55), description: `Continue from ${last}` });
             });
             const buttons = [];
-            if (rows.length) {
-                buttons.push({ type: 'list', title: '▶️ Continue Watching', sections: [{ title: 'Your List', rows }] });
-            }
+            if (rows.length) buttons.push({ type: 'list', title: '▶️ Continue Watching', sections: [{ title: 'Your List', rows }] });
             buttons.push({ type: 'reply', text: '🗑️ Remove', id: P('unwatch') });
             return finishWith(null, { text: t, buttons });
         }
-
         if (sub === 'watch' || sub === 'add') {
             if (!state0 || state0.type !== 'episodes') return needSession();
             const r = addToWatchlist(userId, state0);
@@ -1470,16 +1597,13 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                 ? `⭐ *${mono('ADDED')}*\n${LINE}\n\n${truncate(state0.title, 60)}\n\n${small('now you can use')}: *${P('continue')}*`
                 : `⚠️ ${r.msg}`);
         }
-
         if (sub === 'unwatch' || sub === 'remove' || sub === 'rm') {
             const name = words.slice(1).join(' ').trim();
             if (!name) {
                 const u = store.getUser(userId);
                 if (!u.list.length) return reply('📭 Watchlist empty.');
                 const rows = u.list.slice(0, 15).map((x, i) => ({
-                    id: P(`rm ${i + 1}`),
-                    title: truncate(x.title, 55),
-                    description: 'Tap to remove'
+                    id: P(`rm ${i + 1}`), title: truncate(x.title, 55), description: 'Tap to remove'
                 }));
                 return finishWith(null, {
                     text: `🗑️ *${mono('REMOVE FROM WATCHLIST')}*\n${LINE}\n\nRemove කරන්න ඕන එක තෝරන්න.`,
@@ -1497,7 +1621,6 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             const n = removeFromWatchlist(userId, name);
             return reply(n ? `🗑️ *${mono('REMOVED')}* — ${n} item(s)` : `❓ "${truncate(name, 40)}" watchlist එකේ නෑ`);
         }
-
         if (sub === 'continue' || sub === 'resume' || sub === 'cw') {
             let item = null;
             const arg = words.slice(1).join(' ').trim();
@@ -1506,45 +1629,36 @@ async (conn, mek, m, { from, reply, args, sender }) => {
                     const u = store.getUser(userId);
                     const i = parseInt(arg, 10) - 1;
                     item = (i >= 0 && i < u.list.length) ? u.list[i] : null;
-                } else {
-                    item = findWatchItem(userId, arg);
-                }
+                } else item = findWatchItem(userId, arg);
             }
             if (!item) {
                 const u = store.getUser(userId);
-                if (!u.list.length) {
-                    return reply(`📭 Watchlist empty. Series එකක් *${P('watch')}* කරන්න.`);
-                }
+                if (!u.list.length) return reply(`📭 Watchlist empty. Series එකක් *${P('watch')}* කරන්න.`);
                 item = u.list[0];
             }
-            if (!item.link) {
-                return reply('❌ මේ item එකට link එකක් නෑ (පරණ add එකක්). නැවත search කරලා add කරන්න.');
-            }
+            if (!item.link) return reply('❌ මේ item එකට link එකක් නෑ. නැවත search කරලා add කරන්න.');
             await react('⏳');
             const loading = await reply(`📡 *${mono('LOADING...')}*\n\n${truncate(item.title, 55)}`);
             try {
                 const info = await api('info', item.link);
                 let episodes = (Array.isArray(info?.episodes) ? info.episodes : []).filter(e => e && e.download_page_url);
                 if (!episodes.length) throw new Error('Episodes නෑ');
-                episodes = episodes.map((e, i) => Object.assign({}, e, {
-                    episode_number: e.episode_number != null && !isNaN(Number(e.episode_number))
-                        ? Number(e.episode_number) : i + 1
-                })).sort((a, b) => a.episode_number - b.episode_number);
-
+                episodes = episodes.map((e, i) => {
+                    const num = Number(e.episode_number);
+                    return Object.assign({}, e, { episode_number: Number.isFinite(num) && num > 0 ? num : i + 1 });
+                }).sort((a, b) => a.episode_number - b.episode_number);
                 const st = {
                     type: 'episodes',
                     title: info.title || item.title,
                     info, episodes,
                     thumb: item.thumb,
-                    page: 0, linkMode: false,
                     lastEp: item.lastEp,
                     seriesLink: item.link
                 };
-                const nextN = item.lastEp
-                    ? (episodes.find(e => e.episode_number > item.lastEp)?.episode_number || episodes[episodes.length - 1].episode_number)
-                    : episodes[0].episode_number;
+                const u = store.getUser(userId);
+                if (u.alerts) { u.alerts.baseline[st.title] = episodes.length; store.markDirty(); }
                 await del(loading);
-                await showEpisodes(st, Math.floor((nextN - 1) / EP_PAGE), true, null);
+                await showEpisodes(st, true, null);
                 await react('✅');
             } catch (e) {
                 await fail(loading, `❌ ${truncate(e.message, 120)}`);
@@ -1559,30 +1673,24 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             const loading = await reply(`🔥 *${mono('LOADING TRENDING...')}*`);
             const data = await apiSafe('trending', '');
             if (!Array.isArray(data) || !data.length) {
-                await fail(loading, `⚠️ *${mono('TRENDING UNAVAILABLE')}*\n${LINE}\n\nAPI එකේ trending endpoint එක නෑ. Search එකෙන් try කරන්න.` + FOOT);
-                await react('❌');
-                return;
+                await fail(loading, `⚠️ *${mono('TRENDING UNAVAILABLE')}*\n${LINE}\n\nAPI එකේ trending endpoint එක නෑ.` + FOOT);
+                await react('❌'); return;
             }
             const items = data.filter(x => x && x.link).slice(0, MAX_SEARCH_SHOW);
             setPending(key, { type: 'search', items, query: '🔥 trending' });
             await finishWith(loading, {
                 text: searchText('🔥 trending', items),
-                buttons: [{
-                    type: 'list', title: '📂 Select Series',
-                    sections: [{
-                        title: 'Trending Now',
-                        rows: items.map((it, i) => ({
-                            id: P(String(i + 1)),
-                            title: `${i + 1}. ${truncate(it.title || '?', 50)}`,
-                            description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
-                        }))
-                    }]
-                }]
+                buttons: [{ type: 'list', title: '📂 Select Series', sections: [{
+                    title: 'Trending Now',
+                    rows: items.map((it, i) => ({
+                        id: P(String(i + 1)),
+                        title: `${i + 1}. ${truncate(it.title || '?', 50)}`,
+                        description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
+                    }))
+                }] }]
             });
-            await react('✅');
-            return;
+            await react('✅'); return;
         }
-
         if (sub === 'genre' || sub === 'category' || sub === 'cat') {
             const g = words.slice(1).join(' ').trim();
             if (!g) return reply(`❌ Genre එක දෙන්න. උදා: *${P('genre action')}*`);
@@ -1590,120 +1698,78 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             const loading = await reply(`🎬 *${mono('LOADING GENRE...')}*\n\n${truncate(g, 40)}`);
             const data = await apiSafe('genre', g);
             if (!Array.isArray(data) || !data.length) {
-                await fail(loading, `⚠️ *${mono('GENRE UNAVAILABLE')}*\n${LINE}\n\n"${truncate(g, 30)}" සඳහා results නෑ (හෝ endpoint එක නෑ).` + FOOT);
-                await react('❌');
-                return;
+                await fail(loading, `⚠️ *${mono('GENRE UNAVAILABLE')}*\n${LINE}\n\n"${truncate(g, 30)}" සඳහා results නෑ.` + FOOT);
+                await react('❌'); return;
             }
             const items = data.filter(x => x && x.link).slice(0, MAX_SEARCH_SHOW);
             setPending(key, { type: 'search', items, query: `🎬 ${g}` });
             await finishWith(loading, {
                 text: searchText(`🎬 ${g}`, items),
-                buttons: [{
-                    type: 'list', title: '📂 Select Series',
-                    sections: [{
-                        title: `Genre · ${truncate(g, 20)}`,
-                        rows: items.map((it, i) => ({
-                            id: P(String(i + 1)),
-                            title: `${i + 1}. ${truncate(it.title || '?', 50)}`,
-                            description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
-                        }))
-                    }]
-                }]
+                buttons: [{ type: 'list', title: '📂 Select Series', sections: [{
+                    title: `Genre · ${truncate(g, 20)}`,
+                    rows: items.map((it, i) => ({
+                        id: P(String(i + 1)),
+                        title: `${i + 1}. ${truncate(it.title || '?', 50)}`,
+                        description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
+                    }))
+                }] }]
             });
-            await react('✅');
-            return;
+            await react('✅'); return;
         }
-
         if (sub === 'similar' || sub === 'related') {
             if (!state0 || state0.type !== 'episodes') return needSession();
             await react('🔍');
             const loading = await reply(`🔍 *${mono('FINDING SIMILAR...')}*`);
             const data = await apiSafe('similar', state0.seriesLink || state0.title);
             if (!Array.isArray(data) || !data.length) {
-                await fail(loading, `⚠️ *${mono('SIMILAR UNAVAILABLE')}*\n${LINE}\n\nSimilar endpoint එක නෑ. Trending එක try කරන්න.` + FOOT);
-                await react('❌');
-                return;
+                await fail(loading, `⚠️ *${mono('SIMILAR UNAVAILABLE')}*\n${LINE}\n\nSimilar endpoint එක නෑ.` + FOOT);
+                await react('❌'); return;
             }
             const items = data.filter(x => x && x.link).slice(0, MAX_SEARCH_SHOW);
             setPending(key, { type: 'search', items, query: `similar to ${state0.title}` });
             await finishWith(loading, {
                 text: `🔍 *${mono('SIMILAR SERIES')}*\n${LINE}\n\nBased on: ${truncate(state0.title, 50)}\n\n` + searchText('', items),
-                buttons: [{
-                    type: 'list', title: '📂 Select Series',
-                    sections: [{
-                        title: 'Similar',
-                        rows: items.map((it, i) => ({
-                            id: P(String(i + 1)),
-                            title: `${i + 1}. ${truncate(it.title || '?', 50)}`,
-                            description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
-                        }))
-                    }]
-                }]
+                buttons: [{ type: 'list', title: '📂 Select Series', sections: [{
+                    title: 'Similar',
+                    rows: items.map((it, i) => ({
+                        id: P(String(i + 1)),
+                        title: `${i + 1}. ${truncate(it.title || '?', 50)}`,
+                        description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
+                    }))
+                }] }]
             });
-            await react('✅');
-            return;
+            await react('✅'); return;
         }
 
-        // ===== BATCH =====
-        if (sub === 'batch' || sub === 'dl-all') {
+        // ===== ZIP =====
+        if (sub === 'zip') {
             if (!state0 || state0.type !== 'episodes') return needSession();
             const specStr = words.slice(1).join(' ');
-            const bSpec = parseBatchSpec(specStr);
-            if (!bSpec) {
-                return reply(`❌ Batch format: \`${P('batch 1-5')}\`  ·  \`${P('batch 1,3,7')}\`\nMax ${BATCH_MAX} episodes.`);
-            }
-            return await runBatch(state0, bSpec, {});
+            const nums = parseZipSpec(specStr);
+            if (!nums) return reply(`❌ ZIP format: \`${P('zip 1-3')}\` · \`${P('zip 1,2,3')}\`\nMax ${ZIP_MAX_EPISODES} episodes.`);
+            return await handleZipBundle(state0, nums);
         }
 
-        if (/^(all)$/i.test(sub)) {
-            if (!state0 || state0.type !== 'episodes') return needSession();
-            if (state0.episodes.length > BATCH_MAX) {
-                return reply(`⚠️ Series එකේ episodes ${state0.episodes.length}ක් තියෙනවා — batch limit ${BATCH_MAX}.\n\nUse \`${P('batch 1-' + BATCH_MAX)}\` වගේ.`);
+        // Inline zip: "1-3" or "1,2,3"
+        if (!/^\d{1,3}$/.test(first)) {
+            const inlineZip = parseZipSpec(first);
+            if (inlineZip) {
+                if (!state0) return needSession();
+                if (state0.type === 'episodes') return await handleZipBundle(state0, inlineZip);
+                return needSession();
             }
-            return await runBatch(state0, { kind: 'all' }, {});
-        }
-
-        // "latest N"
-        if (/^(latest|new)$/.test(sub) && flags[0] && /^\d{1,3}$/.test(flags[0])) {
-            if (!state0 || state0.type !== 'episodes') return needSession();
-            return await runBatch(state0, { kind: 'latest', n: Math.min(BATCH_MAX, parseInt(flags[0], 10)) }, {});
-        }
-
-        // Inline batch "1-5" / "1,3,7"
-        const inlineBatch = parseBatchSpec(first);
-        if (inlineBatch && !/^\d{1,3}$/.test(first)) {
-            if (!state0) return needSession();
-            if (state0.type === 'episodes') {
-                const opts = parseEpisodeFlags(flags);
-                return await runBatch(state0, inlineBatch, opts);
-            }
-            return needSession();
         }
 
         // ===== NAVIGATION =====
         if (/^(list|ls|eps|episodes)$/.test(sub)) {
             if (!state0 || state0.type !== 'episodes') return needSession();
-            return await showEpisodes(state0, state0.page || 0, false, null);
+            return await showEpisodes(state0, false, null);
         }
-
-        if (/^(pg|page|p)$/.test(sub)) {
-            if (!state0 || state0.type !== 'episodes') return needSession();
-            const pgN = parseInt(flags[0], 10);
-            if (!pgN) return reply(`❌ Page number එක දෙන්න. උදා: *${P('pg 2')}*`);
-            return await showEpisodes(state0, pgN - 1, false, null);
-        }
-
-        if (sub === 'mode') {
-            if (!state0 || state0.type !== 'episodes') return needSession();
-            state0.linkMode = !state0.linkMode;
-            return await showEpisodes(state0, state0.page || 0, false, null);
-        }
-
         if (/^(last|latest|new)$/.test(sub)) {
             if (!state0 || state0.type !== 'episodes') return needSession();
+            if (!state0.episodes.length) return reply('❌ Episodes නෑ.');
             const lastN = state0.episodes[state0.episodes.length - 1].episode_number;
             const opts = parseEpisodeFlags(flags);
-            if (state0.linkMode) opts.linkOnly = true;
             return await handleEpisode(state0, lastN, opts);
         }
 
@@ -1715,7 +1781,6 @@ async (conn, mek, m, { from, reply, args, sender }) => {
             if (state0.type === 'search') return await handleSeries(state0, n);
             if (state0.type === 'episodes') {
                 const opts = parseEpisodeFlags(flags);
-                if (state0.linkMode) opts.linkOnly = true;
                 return await handleEpisode(state0, n, opts);
             }
             return;
@@ -1724,54 +1789,121 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         // ===== TEXT SEARCH =====
         const query = words.join(' ').trim();
         if (query.length < 2) return reply(`❌ Series නම අකුරු 2කට වඩා දෙන්න.`);
-
         const left = coolLeft('search', userId, SEARCH_COOLDOWN_MS);
         if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
         coolSet('search', userId);
-
         await react('🔎');
         const loading = await reply(`🔎 *${mono('SEARCHING...')}*\n${LINE}\n\n${mono(truncate(query, 40))}`);
-
         try {
             const data = await api('search', query);
             const items = (Array.isArray(data) ? data : []).filter(x => x && x.link);
             if (!items.length) {
-                await fail(loading, `📭 *${mono('NO RESULTS')}*\n${LINE}\n\n"${truncate(query, 40)}" සඳහා කිසිවක් හම්බුණේ නෑ.\n\nවෙන keywords වලින් try කරන්න.` + FOOT);
-                await react('❌');
-                return;
+                await fail(loading, `📭 *${mono('NO RESULTS')}*\n${LINE}\n\n"${truncate(query, 40)}" සඳහා කිසිවක් හම්බුණේ නෑ.` + FOOT);
+                await react('❌'); return;
             }
             setPending(key, { type: 'search', items, query });
             const shown = items.slice(0, MAX_SEARCH_SHOW);
             await finishWith(loading, {
                 text: searchText(query, items),
-                buttons: [{
-                    type: 'list', title: '📂 Select Series',
-                    sections: [{
-                        title: 'Search Results',
-                        rows: shown.map((it, i) => ({
-                            id: P(String(i + 1)),
-                            title: `${i + 1}. ${truncate(it.title || 'Unknown', 50)}`,
-                            description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
-                        }))
-                    }]
-                }]
+                buttons: [{ type: 'list', title: '📂 Select Series', sections: [{
+                    title: 'Search Results',
+                    rows: shown.map((it, i) => ({
+                        id: P(String(i + 1)),
+                        title: `${i + 1}. ${truncate(it.title || 'Unknown', 50)}`,
+                        description: Array.isArray(it.categories) ? it.categories.join(' • ') : ''
+                    }))
+                }] }]
             });
             await react('✅');
         } catch (e) {
             cooldowns.delete(`search:${userId}`);
             console.error('[HELATV] search error:', e.message);
-            await fail(loading, `❌ *${mono('SEARCH FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}\n\nපස්සේ නැවත try කරන්න.` + FOOT);
+            await fail(loading, `❌ *${mono('SEARCH FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
             await react('❌');
         }
-
     } catch (error) {
         console.error('❌ HELAFLIX-TV Error (safe):', error.message);
         await reply(`❌ ${truncate(error.message, 120)}`).catch(() => {});
     }
 });
 
+// ============================================
+// ===== BACKGROUND ALERTS SCANNER (safe) =====
+// ============================================
+let globalConn = null;
+let scannerBusy = false;
+
+function registerConn(conn) {
+    if (!conn) return;
+    if (!globalConn) globalConn = conn;
+}
+
+async function runScanner() {
+    if (scannerBusy) return;
+    if (!globalConn) return;
+    if (!ALERTS_ENABLED) return;
+    scannerBusy = true;
+    try {
+        store.load();
+        const users = Object.entries(store.data.users || {});
+        let processed = 0;
+        for (const [uid, u] of users) {
+            if (processed >= ALERT_SCAN_MAX_USERS) break;
+            if (!u || !u.alerts || !u.alerts.enabled) continue;
+            if (!Array.isArray(u.list) || !u.list.length) continue;
+            if (!u.alerts.notifyJid) continue;
+            processed++;
+
+            let seriesChecked = 0;
+            for (const item of u.list) {
+                if (seriesChecked >= ALERT_SCAN_MAX_SERIES_PER_USER) break;
+                if (!item || !item.link || !item.title) continue;
+                seriesChecked++;
+                try {
+                    const info = await apiRaw('info', item.link);
+                    const episodes = (Array.isArray(info?.episodes) ? info.episodes : []).filter(e => e && e.download_page_url);
+                    const count = episodes.length;
+                    const baseline = u.alerts.baseline[item.title];
+                    if (typeof baseline === 'number' && count > baseline) {
+                        const newEps = episodes
+                            .map(e => Number(e.episode_number))
+                            .filter(n => Number.isFinite(n) && n > 0)
+                            .sort((a, b) => a - b)
+                            .slice(baseline);
+                        const text =
+                            `🔔 *${mono('NEW EPISODES')}*\n${LINE}\n\n` +
+                            `📺 *${truncate(item.title, 60)}*\n\n` +
+                            `🎞️ ${newEps.map(n => `Ep ${String(n).padStart(2, '0')}`).join(' · ')}\n\n` +
+                            `Download කරන්න: \`${(config && config.PREFIX) || '.'}helatv continue\`` + FOOT;
+                        try { await globalConn.sendMessage(u.alerts.notifyJid, { text }); }
+                        catch (e) { console.error('[HELATV] alert send (safe):', e.message); }
+                    }
+                    if (typeof baseline !== 'number' || count > baseline) {
+                        u.alerts.baseline[item.title] = count;
+                        store.markDirty();
+                    }
+                } catch (e) {
+                    console.error('[HELATV] alert check (safe):', item.title, e.message);
+                }
+                await sleep(ALERT_API_GAP_MS);
+            }
+        }
+        if (processed) await store.save().catch(() => {});
+    } catch (e) {
+        console.error('[HELATV] scanner (safe):', e.message);
+    } finally {
+        scannerBusy = false;
+    }
+}
+
+const startupTimer = setTimeout(() => { runScanner().catch(() => {}); }, 5 * 60 * 1000);
+if (startupTimer.unref) startupTimer.unref();
+const scanTimer = setInterval(() => { runScanner().catch(() => {}); }, ALERT_SCAN_INTERVAL_MS);
+if (scanTimer.unref) scanTimer.unref();
+
 module.exports = {
     parseConfirmUrl, safeName, bar, fmtSize, fmtDur, detectExt,
     downloadToFile, openStream, toNativeButtons,
-    parseBatchSpec, parseEpisodeFlags, findSubtitleUrl, hasFfmpeg
+    parseEpisodeFlags, parseZipSpec, findSubtitleUrl, hasFfmpeg,
+    runScanner
 };
