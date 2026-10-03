@@ -2503,6 +2503,18 @@ app.get('/api/user/channel-trial', requireUserToken, async (req, res) => {
 
 app.get('/mypanel', (req, res) => res.sendFile(path.join(__dirname, 'public', 'mypanel.html')));
 
+// ── IMAGINE PRO admin panel → https://<your-app>/imagine ──
+// Key = IMAGINE_ADMIN_KEY (env) → ADMIN_KEY (env) → config.ADMIN_KEY (same key as /dashboard).
+// getConn gives the panel a live WhatsApp socket (prefers the imagine bot number) for DMs / broadcasts.
+app.use('/imagine', require('./lib/imagine-admin')({
+    getConn: () => {
+        const socks = Object.values(activeSockets).filter(s => s && typeof s.sendMessage === 'function');
+        const botNum = require('./plugins2/IMAGINE.js').config.BOT_NUMBER;
+        const idOf = s => String((s.user && (s.user.id || s.user.jid)) || '').split('@')[0].split(':')[0];
+        return socks.find(s => idOf(s) === botNum) || socks[0] || null;
+    }
+}));
+
 app.get('/', (req, res) => res.send('Bots Server Running!'));
 app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
 app.get('/pluginuse', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pluginuse.html')));
