@@ -3,9 +3,12 @@
 // Fallback : local ffmpeg (fluent-ffmpeg + ffmpeg-static) — API fail උනොත් auto switch
 //
 // Usage:
-//   • Video / GIF එකකට reply කරලා  .v2s
-//   • Video එකක caption එකේ        .v2s
-//   • Direct video URL එකක්         .v2s https://site.com/video.mp4
+//   • Video / GIF / Image එකකට reply කරලා  .v2s
+//   • Video එකක caption එකේ                .v2s
+//   • Direct video URL එකක්                 .v2s https://site.com/video.mp4
+//   • Sticker එකකට reply කරලා               .v2s   (pack name re-stamp)
+//   • Custom pack / author                  .v2s My Pack | My Name
+//   • Square crop (no padding)              .v2s --crop
 //
 // Extra deps අවශ්‍ය නෑ (Node 20+ native fetch/FormData/Blob පාවිච්චි කරනවා).
 
@@ -36,7 +39,9 @@ const MAX_STICKER_BYTES = 1000 * 1024;      // WhatsApp animated sticker soft li
 const API_TIMEOUT = 90 * 1000;
 const UPLOAD_TIMEOUT = 45 * 1000;
 const COOLDOWN_MS = 8 * 1000;
-const PRUNE_AT = 300;                       // cooldown map size before pruning (memory safety)
+const PRUNE_AT = 300;
+const DEFAULT_PACK = 'zeta mini';           // sticker pack name (WhatsApp shows this)
+const MAX_META_LEN = 40;                    // pack / author max length                       // cooldown map size before pruning (memory safety)
 
 const TMP_DIR = path.join(os.tmpdir(), 'zeta-v2s');
 try { fs.mkdirSync(TMP_DIR, { recursive: true }); } catch (_) {}
@@ -123,6 +128,100 @@ function findUrlDeep(obj, depth = 0) {
 }
 
 // ============================================
+// ===== WEBP EXIF (sticker pack name / author) =====
+// ============================================
+function cleanMeta(t, fallback) {
+    const v = String(t == null ? '' : t)
+        .replace(/[\u0000-\u001f\u007f]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, MAX_META_LEN);
+    return v || fallback;
+}
+
+function buildExif(pack, author) {
+    const json = Buffer.from(JSON.stringify({
+        'sticker-pack-id': 'zeta-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        'sticker-pack-name': pack,
+        'sticker-pack-publisher': author,
+        'emojis': ['🎞️']
+    }), 'utf8');
+    const head = Buffer.from([
+        0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57,
+        0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00
+    ]);
+    head.writeUInt32LE(json.length, 14);
+    return Buffer.concat([head, json]);
+}
+
+function makeChunk(fourcc, data) {
+    const h = Buffer.alloc(8);
+    h.write(fourcc, 0, 4, 'ascii');
+    h.writeUInt32LE(data.length, 4);
+    return Buffer.concat([h, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+}
+
+// Inserts EXIF chunk (+ VP8X when missing). Never throws → returns original buffer on any problem.
+function addExif(webp, pack, author) {
+    try {
+        if (!isWebp(webp)) return webp;
+        const exif = buildExif(pack, author);
+
+        // parse chunks
+        const chunks = [];
+        let off = 12;
+        while (off + 8 <= webp.length) {
+            const id = webp.toString('ascii', off, off + 4);
+            const size = webp.readUInt32LE(off + 4);
+            const end = off + 8 + size;
+            if (end > webp.length) break;
+            chunks.push({ id, data: webp.subarray(off + 8, end) });
+            off = end + (size % 2);
+        }
+        if (!chunks.length) return webp;
+
+        const body = chunks.filter(c => c.id !== 'EXIF');
+        let vp8x = body.find(c => c.id === 'VP8X');
+        let rest;
+
+        if (vp8x) {
+            const d = Buffer.from(vp8x.data);
+            d[0] |= 0x08;                                   // EXIF flag
+            rest = body.map(c => (c === vp8x ? { id: 'VP8X', data: d } : c));
+        } else {
+            const img = body.find(c => c.id === 'VP8 ' || c.id === 'VP8L');
+            if (!img) return webp;
+            let w, h, alpha = body.some(c => c.id === 'ALPH');
+            if (img.id === 'VP8L') {
+                const bits = img.data.readUInt32LE(1);
+                w = (bits & 0x3fff) + 1;
+                h = ((bits >>> 14) & 0x3fff) + 1;
+                if ((bits >>> 28) & 1) alpha = true;
+            } else {
+                w = img.data.readUInt16LE(6) & 0x3fff;
+                h = img.data.readUInt16LE(8) & 0x3fff;
+            }
+            if (!w || !h) return webp;
+            const d = Buffer.alloc(10);
+            d[0] = 0x08 | (alpha ? 0x10 : 0);
+            d.writeUIntLE(w - 1, 4, 3);
+            d.writeUIntLE(h - 1, 7, 3);
+            rest = [{ id: 'VP8X', data: d }, ...body];
+        }
+
+        const out = [...rest, { id: 'EXIF', data: exif }].map(c => makeChunk(c.id, c.data));
+        const payload = Buffer.concat([Buffer.from('WEBP', 'ascii'), ...out]);
+        const riff = Buffer.alloc(8);
+        riff.write('RIFF', 0, 4, 'ascii');
+        riff.writeUInt32LE(payload.length, 4);
+        return Buffer.concat([riff, payload]);
+    } catch (e) {
+        console.error('[V2S] exif failed:', e.message);
+        return webp;
+    }
+}
+
+// ============================================
 // ===== SOURCE DETECTION (own msg / quoted msg) =====
 // ============================================
 function unwrap(message) {
@@ -146,6 +245,7 @@ function pickMedia(message) {
     if (!node) return null;
     if (type === 'videoMessage') return { kind: 'video', node, dl: 'video', seconds: node.seconds || 0 };
     if (type === 'imageMessage') return { kind: 'image', node, dl: 'image' };
+    if (type === 'stickerMessage') return { kind: 'sticker', node, dl: 'sticker' };
     if (type === 'documentMessage' && /^(video|image)\//.test(node.mimetype || '')) {
         return { kind: node.mimetype.startsWith('video/') ? 'video' : 'image', node, dl: 'document' };
     }
@@ -272,14 +372,20 @@ async function apiConvert(videoUrl) {
 // ============================================
 // ===== LOCAL FFMPEG FALLBACK =====
 // ============================================
-function runFfmpeg(input, output, { video, quality, fps, seconds }) {
+function runFfmpeg(input, output, { video, quality, fps, seconds, crop }) {
     return new Promise((resolve, reject) => {
         if (!ffmpeg) return reject(new Error('ffmpeg not available'));
-        const filters = [
-            'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos',
-            'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
-            'format=yuva420p'
-        ];
+        const filters = crop
+            ? [
+                'scale=512:512:force_original_aspect_ratio=increase:flags=lanczos',
+                'crop=512:512',
+                'format=yuva420p'
+            ]
+            : [
+                'scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos',
+                'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
+                'format=yuva420p'
+            ];
         if (video) filters.unshift(`fps=${fps}`);
         const cmdl = ffmpeg(input);
         if (video) cmdl.inputOptions(['-t', String(seconds)]);
@@ -303,7 +409,7 @@ function runFfmpeg(input, output, { video, quality, fps, seconds }) {
     });
 }
 
-async function localConvert(buf, kind) {
+async function localConvert(buf, kind, crop = false) {
     const inFile = tmpFile(kind === 'image' ? 'img' : 'mp4');
     const outFile = tmpFile('webp');
     try {
@@ -321,7 +427,7 @@ async function localConvert(buf, kind) {
         let last = null;
         for (const a of attempts) {
             rmQuiet(outFile);
-            await runFfmpeg(inFile, outFile, { video, ...a });
+            await runFfmpeg(inFile, outFile, { video, crop, ...a });
             const out = fs.readFileSync(outFile);
             last = out;
             if (isWebp(out) && out.length <= MAX_STICKER_BYTES) return out;
@@ -340,9 +446,16 @@ function helpText(prefix) {
     return (
         `🎞️ *${mono('VIDEO TO STICKER')}*\n${LINE}\n\n` +
         `*${small('usage')}:*\n` +
-        `• Video / GIF එකකට reply කරලා *${prefix}v2s*\n` +
+        `• Video / GIF / Image එකකට reply කරලා *${prefix}v2s*\n` +
         `• Video එකක caption එකේ *${prefix}v2s*\n` +
-        `• ${prefix}v2s <video url>\n\n` +
+        `• ${prefix}v2s <video url>\n` +
+        `• Sticker එකකට reply කරලා *${prefix}v2s* (pack name එක re-stamp)\n\n` +
+        `*${small('options')}:*\n` +
+        `• ${prefix}v2s My Pack | My Name   (custom pack / author)\n` +
+        `• ${prefix}v2s --crop   (square crop, padding නෑ)\n\n` +
+        `*${small('defaults')}:*\n` +
+        `• Pack   : ${DEFAULT_PACK}\n` +
+        `• Author : ඔයාගේ WhatsApp name එක\n\n` +
         `*${small('limits')}:*\n` +
         `• Max duration : ${MAX_SECONDS}s (sticker එක ~${TRIM_SECONDS}s වලට trim වෙනවා)\n` +
         `• Max size     : ${fmtSize(MAX_INPUT_BYTES)}\n` +
@@ -356,8 +469,8 @@ function helpText(prefix) {
 // ============================================
 cmd({
     pattern: 'v2s',
-    desc: '🎞️ Video / GIF → animated sticker',
-    category: 'convert',
+    desc: '🎞️ Video / GIF / Image → sticker (pack: zeta mini)',
+    category: 'tools',
     react: '🎞️',
     filename: __filename
 },
@@ -378,8 +491,24 @@ async (conn, mek, m, { from, reply, q, sender }) => {
     try {
         if (/^(help|h|\?)$/i.test(arg)) return reply(helpText(prefix));
 
+        // ----- parse args: [--crop] [url] [pack | author] -----
+        let crop = false;
+        let urlArg = null;
+        const textParts = [];
+        for (const w of arg.split(/\s+/).filter(Boolean)) {
+            const lw = w.toLowerCase();
+            if (lw === '--crop' || lw === '-c') crop = true;
+            else if (!urlArg && isHttpUrl(w)) urlArg = w;
+            else textParts.push(w);
+        }
+        const metaText = textParts.join(' ');
+        const sepAt = metaText.indexOf('|');
+        const packRaw = sepAt === -1 ? metaText : metaText.slice(0, sepAt);
+        const authorRaw = sepAt === -1 ? '' : metaText.slice(sepAt + 1);
+        const pack = cleanMeta(packRaw, DEFAULT_PACK);
+        const author = cleanMeta(authorRaw, cleanMeta(mek.pushName, DEFAULT_PACK));
+
         // ----- find input -----
-        const urlArg = isHttpUrl(arg.split(/\s+/)[0]) ? arg.split(/\s+/)[0] : null;
         const src = urlArg ? null : findSource(mek);
 
         if (!urlArg && !src) return reply(helpText(prefix));
@@ -424,7 +553,11 @@ async (conn, mek, m, { from, reply, q, sender }) => {
         let sticker = null;
         const errors = [];
 
-        if (kind === 'video') {
+        if (kind === 'sticker') {
+            // existing sticker → just re-stamp pack / author
+            if (!isWebp(buffer)) throw new Error('That sticker is not a valid WebP');
+            sticker = buffer;
+        } else if (kind === 'video' && !crop) {   // --crop is local-only (API has no such option)
             // ----- STEP 2: API -----
             try {
                 if (!publicUrl) {
@@ -439,12 +572,12 @@ async (conn, mek, m, { from, reply, q, sender }) => {
             }
         }
 
-        // ----- STEP 3: local fallback -----
+        // ----- STEP 3: local converter (fallback / crop / images) -----
         if (!sticker) {
             try {
                 await setStatus(`🎞️ *${mono('PROCESSING')}*\n${LINE}\n\n⚙️ ${mono('Backup converter running...')}`);
                 if (!buffer) buffer = await downloadUrl(publicUrl);
-                sticker = await localConvert(buffer, kind);
+                sticker = await localConvert(buffer, kind, crop);
             } catch (e) {
                 errors.push(e.message);
                 console.error('[V2S] fallback failed:', e.message);
@@ -455,14 +588,18 @@ async (conn, mek, m, { from, reply, q, sender }) => {
             throw new Error(errors.length ? errors.join(' → ') : 'Conversion failed');
         }
 
-        // ----- STEP 4: send -----
+        // ----- STEP 4: stamp pack name + send -----
+        sticker = addExif(sticker, pack, author);
         await conn.sendMessage(from, { sticker }, { quoted: mek });
 
         const secs = ((Date.now() - t0) / 1000).toFixed(1);
         await conn.sendMessage(from, {
             text:
                 `✅ *${mono('STICKER READY')}*\n${LINE}\n\n` +
+                `${mono('Pack')} : ${mono(pack)}\n` +
+                `${mono('Author')} : ${mono(author)}\n` +
                 `${mono('Size')} : ${mono(fmtSize(sticker.length))}\n` +
+                (crop ? `${mono('Mode')} : ${mono('Square crop')}\n` : '') +
                 `${mono('Time')} : ${mono(secs + 's')}` + FOOT
         }, { quoted: mek }).catch(() => {});
 
@@ -494,4 +631,4 @@ async (conn, mek, m, { from, reply, q, sender }) => {
 });
 
 // exported for tests only
-module.exports = { isWebp, findUrlDeep, mono, small, localConvert };
+module.exports = { isWebp, findUrlDeep, mono, small, localConvert, addExif };
