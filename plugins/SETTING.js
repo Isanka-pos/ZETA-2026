@@ -452,26 +452,8 @@ async (sock, mek, m, { from, args, sender, senderNumber, reply, isOwner, botNumb
 });
 
 // ── 7️⃣ WORK MODE MIDDLEWARE ──
-commands.push({
-    on: "body",
-    function: async (sock, mek, m, { isOwner, sender, senderNumber, botNumber2 } = {}) => {
-        try {
-            const rawBotJid = sock.user?.id || botNumber2 || '';
-            if (!rawBotJid) return;
-            const jid = normalizeJid(rawBotJid);
-            let settings = await UserSettings.findOne({ jid });
-            if (!settings) return;
-
-            const mainAdmins = [cleanNum(config.OWNER_NUMBER || ''), cleanNum(config.OWNER_LID || '')].filter(Boolean); // ⚠️ security fix: wena kenekuge backdoor number/LID ain kala, dan oyage OWNER_NUMBER/OWNER_LID witharai
-            const configOwner = config.OWNER_NUMBER ? cleanNum(config.OWNER_NUMBER) : '';
-            const cleanedSenders = [sender, senderNumber, m?.sender, mek?.key?.participant].filter(Boolean).map(s => cleanNum(s));
-            const isAuthorized = isOwner || cleanedSenders.some(id => mainAdmins.includes(id)) || (configOwner && cleanedSenders.includes(configOwner)) || cleanedSenders.includes(cleanNum(rawBotJid));
-
-            if (settings.WORK_MODE === 'public' && !isAuthorized) return;
-            if (settings.WORK_MODE === 'public' && !mek?.key?.remoteJid?.endsWith('@g.us')) return;
-        } catch (e) {}
-    }
-});
+// (removed) — meka kisima dewalak block karanne na, return ekak function eka athule witharai.
+// WORK_MODE enforcement dan pair.js eke thiyenawa (main handler + plugin listener guard).
 
 // ── 8️⃣ AUTO REPLY MANAGER (no-prefix keyword triggers) ──
 cmd({
