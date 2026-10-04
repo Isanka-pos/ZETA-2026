@@ -1,24 +1,22 @@
 // plugins2/JILKATHA.js — 📖 JILKATHA STORY READER
 // API : api.kcey.online (/api/jilkatha/{search|story|txt|pdf})
-//
-// Simple: search → pick story → pick action (read txt / download pdf / link)
+// No aliases. Buttons work via direct listener.
 
 const { cmd } = require('../command');
 const axios = require('axios');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const config = require('../config') || {};
+
+let config = {};
+try { config = require('../config') || {}; } catch (_) {}
 
 // ============================================
-// ===== 👇 SETTINGS (මෙතනින් වෙනස් කරන්න) 👇 =====
+// ===== SETTINGS =====
 // ============================================
 const HARDCODED_API_KEY = 'kcey_b1996245b13ef54fd0dc172be6b2177d1ab3';
-const HARDCODED_BUTTON_MODE = 'auto';   // 'auto' | 'menu' | 'native' | 'legacy' | 'text'
+const HARDCODED_BUTTON_MODE = 'auto';
 
-// ============================================
-// ===== Priority: ENV → config.js → hardcoded =====
-// ============================================
 const API_BASE = 'https://api.kcey.online/api/jilkatha';
 
 const API_KEY = String(
@@ -32,6 +30,9 @@ const BUTTON_MODE = String(
     HARDCODED_BUTTON_MODE
 ).toLowerCase();
 
+const CMD_NAME = 'jilkatha';
+const DEFAULT_PREFIX = (config && config.PREFIX) || '.';
+
 // ============================================
 // ===== LIMITS =====
 // ============================================
@@ -44,6 +45,7 @@ const PROGRESS_EVERY_MS = 8 * 1000;
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const PENDING_MAX = 200;
 const SEARCH_COOLDOWN_MS = 4 * 1000;
+const SELECT_COOLDOWN_MS = 2 * 1000;
 const DL_COOLDOWN_MS = 15 * 1000;
 const MAX_SEARCH_SHOW = 15;
 const TXT_CHUNK_SIZE = 3500;
@@ -133,6 +135,34 @@ function decodeHtml(s) {
         .replace(/&nbsp;/g, ' ').trim();
 }
 function rmQuiet(f) { try { if (f) fs.unlinkSync(f); } catch (_) {} }
+function ensureDirSync(dir) { try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {} }
+function safeJsonParse(s) { try { return JSON.parse(s); } catch (_) { return null; } }
+function extractStoryText(data) {
+    if (data == null) return '';
+    if (Buffer.isBuffer(data)) return data.toString('utf8');
+    if (typeof data === 'string') {
+        const trimmed = data.trim();
+        if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+            (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+            const j = safeJsonParse(trimmed);
+            if (j) {
+                if (Array.isArray(j)) return j.join('\n');
+                const v = j.text || j.content || j.story || j.data?.text || j.data?.content || j.data?.story || j.data;
+                if (typeof v === 'string') return v;
+                if (v && typeof v === 'object') {
+                    const n = v.text || v.content || v.story;
+                    if (typeof n === 'string') return n;
+                }
+            }
+        }
+        return data;
+    }
+    if (typeof data === 'object') {
+        const v = data.text || data.content || data.story || data.data?.text || data.data?.content || data.data?.story || data.data;
+        if (typeof v === 'string') return v;
+    }
+    return '';
+}
 
 // ============================================
 // ===== STATE =====
@@ -141,6 +171,7 @@ const pending = new Map();
 const cooldowns = new Map();
 const busyUsers = new Set();
 const cache = new Map();
+const seenButtonMsgs = new Map();
 
 function setPending(key, state) {
     const old = pending.get(key);
@@ -179,7 +210,6 @@ function makeRelease() {
         else activeDownloads = Math.max(0, activeDownloads - 1);
     };
 }
-function queuePosition() { return activeDownloads >= MAX_CONCURRENT ? waiters.length + 1 : 0; }
 function acquireSlot() {
     if (activeDownloads < MAX_CONCURRENT) { activeDownloads++; return Promise.resolve(makeRelease()); }
     if (waiters.length >= MAX_QUEUE) {
@@ -232,7 +262,7 @@ async function api(endpoint, q, cacheKey) {
 // ===== DOWNLOAD =====
 // ============================================
 async function downloadToFile(url, dest, onProgress) {
-    await fs.ensureDir(path.dirname(dest));
+    ensureDirSync(path.dirname(dest));
     rmQuiet(dest);
     let got = 0, total = 0, lastErr = null;
     for (let attempt = 0; attempt <= DL_RETRIES; attempt++) {
@@ -258,12 +288,7 @@ async function downloadToFile(url, dest, onProgress) {
             }
             const ct = String(res.headers['content-type'] || '').toLowerCase();
             if (ct.includes('text/html')) {
-                const chunks = []; let n = 0;
-                for await (const c of res.data) {
-                    chunks.push(c);
-                    n += c.length;
-                    if (n > 200000) { res.data.destroy(); break; }
-                }
+                res.data.destroy();
                 throw Object.assign(new Error('Server returned HTML instead of file'), { fatal: true });
             }
             let append = got > 0;
@@ -290,12 +315,13 @@ async function downloadToFile(url, dest, onProgress) {
             });
             const writer = fs.createWriteStream(dest, { flags: append ? 'a' : 'w' });
             await new Promise((resolve, reject) => {
+                const onErr = (e) => { try { writer.destroy(); } catch (_) {} reject(e); };
                 writer.on('finish', resolve);
-                writer.on('error', reject);
-                res.data.on('error', reject);
+                writer.on('error', onErr);
+                res.data.on('error', onErr);
                 res.data.pipe(writer);
             });
-            clearInterval(watchdog);
+            clearInterval(watchdog); watchdog = null;
             if (total && got < total) throw new Error('Incomplete download');
             if (got < 100) throw Object.assign(new Error('Downloaded file empty'), { fatal: true });
             return { bytes: got };
@@ -329,10 +355,10 @@ function toNativeButtons(buttons) {
             out.push({ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: truncate(b.text, 25), id: b.id }) });
         } else if (b.type === 'list') {
             out.push({ name: 'single_select', buttonParamsJson: JSON.stringify({
-                title: truncate(b.title, 25),
-                sections: b.sections.map(s => ({
-                    title: truncate(s.title, 24),
-                    rows: s.rows.map(r => ({
+                title: truncate(b.title || 'Select', 25),
+                sections: (b.sections || []).map(s => ({
+                    title: truncate(s.title || 'Results', 24),
+                    rows: (s.rows || []).map(r => ({
                         header: '',
                         title: truncate(r.title, 60),
                         description: truncate(r.description || '', 72),
@@ -348,6 +374,8 @@ async function sendNative(conn, from, mek, spec, withImage) {
     const B = getBaileys();
     if (!B || typeof conn.relayMessage !== 'function') throw new Error('native unavailable');
     const { generateWAMessageFromContent, proto, prepareWAMessageMedia } = B;
+    if (!generateWAMessageFromContent || !proto?.Message?.InteractiveMessage) throw new Error('proto unavailable');
+
     let header = { title: '', subtitle: '', hasMediaAttachment: false };
     if (withImage && spec.image && isHttpUrl(spec.image)) {
         const media = await prepareWAMessageMedia({ image: { url: spec.image } }, { upload: conn.waUploadToServer });
@@ -406,22 +434,34 @@ async function sendMenuButtons(conn, from, mek, spec) {
         return { text: spec.text, footer: spec.footer || FOOTER, buttons, headerType: 1 };
     };
     let lastErr = null;
-    const limits = [btns.length, 5, 3].filter((v, i, a) => v > 0 && a.indexOf(v) === i);
+    const seen = new Set();
+    const limits = [btns.length, 5, 3].filter(v => {
+        if (v <= 0 || seen.has(v)) return false;
+        seen.add(v);
+        return v <= btns.length;
+    });
     for (const lim of limits) {
         try { return await conn.sendMessage(from, buildPayload(btns.slice(0, lim)), { quoted: mek }); }
         catch (e) { lastErr = e; }
     }
     throw lastErr || new Error('menu-style buttons failed');
 }
-async function sendPlain(conn, from, mek, spec) {
+async function sendPlain(conn, from, mek, spec, prefix) {
     let text = spec.text;
+    const pfx = prefix || DEFAULT_PREFIX;
     const cmds = spec.buttons.filter(b => b.type === 'reply');
-    if (cmds.length) text += `\n\n⌨️ *${small('quick commands')}:*\n` + cmds.map(b => `• ${b.text} → ${b.id}`).join('\n');
+    if (cmds.length) {
+        text += `\n\n⌨️ *${small('quick commands')}:*\n` +
+            cmds.map(b => `• ${b.text} → ${pfx}${CMD_NAME} ${b.cmd || b.action || ''}`.trim()).join('\n');
+    }
     const lists = spec.buttons.filter(b => b.type === 'list');
     for (const L of lists) {
         const rows = [];
         for (const s of L.sections) for (const r of s.rows) rows.push(r);
-        if (rows.length) text += `\n\n📋 *${small('or type')}:*\n` + rows.map(r => `• ${r.title} → ${r.id}`).join('\n');
+        if (rows.length) {
+            text += `\n\n📋 *${small('or type')}:*\n` +
+                rows.map((r, i) => `• ${truncate(r.title, 40)} → ${pfx}${CMD_NAME} ${r.action || (i + 1)}`).join('\n');
+        }
     }
     text += `\n\n${spec.footer || FOOTER}`;
     if (spec.image && isHttpUrl(spec.image)) {
@@ -429,7 +469,7 @@ async function sendPlain(conn, from, mek, spec) {
     }
     return conn.sendMessage(from, { text }, { quoted: mek });
 }
-async function sendUI(conn, from, mek, spec) {
+async function sendUI(conn, from, mek, spec, prefix) {
     const hasList = spec.buttons.some(b => b.type === 'list');
     const hasImage = spec.image && isHttpUrl(spec.image);
     let chain;
@@ -457,7 +497,7 @@ async function sendUI(conn, from, mek, spec) {
                     throw e;
                 }
             }
-            return await sendPlain(conn, from, mek, spec);
+            return await sendPlain(conn, from, mek, spec, prefix);
         } catch (e) {
             console.error(`[JILKATHA] ${mode} send failed:`, e.message);
         }
@@ -472,15 +512,14 @@ function helpText(prefix) {
     return (
         `📖 *${mono('JILKATHA STORY READER')}*\n${LINE}\n\n` +
         `*${small('usage')}:*\n` +
-        `• ${prefix}jk <keyword>    → search\n` +
-        `• ${prefix}jk <n>          → select story\n\n` +
-        `*${small('actions')}:*\n` +
-        `• 📖 Read Story (TXT)\n` +
-        `• 📄 Download PDF\n` +
-        `• 🔗 Open in Browser\n\n` +
+        `• ${prefix}${CMD_NAME} <keyword>    → search\n` +
+        `• ${prefix}${CMD_NAME} <n>          → select story\n` +
+        `• ${prefix}${CMD_NAME} read         → read story\n` +
+        `• ${prefix}${CMD_NAME} pdf          → download PDF\n` +
+        `• ${prefix}${CMD_NAME} link         → source link\n\n` +
         `*${small('example')}:*\n` +
-        `• ${prefix}jk mage\n` +
-        `• ${prefix}jk 1\n\n` +
+        `• ${prefix}${CMD_NAME} mage\n` +
+        `• ${prefix}${CMD_NAME} 1\n\n` +
         `⚠️ *18+ content* — වැඩිහිටියන්ට පමණයි\n\n` +
         `• Session ${PENDING_TTL_MS / 60000}m · Cooldown ${DL_COOLDOWN_MS / 1000}s\n` +
         `• ${fmtSize(MAX_FILE_BYTES)} ට වැඩි files → link only` +
@@ -503,7 +542,6 @@ function storyText(state) {
     let t = `📖 *${mono('STORY INFO')}*\n${LINE}\n\n`;
     t += `📝 *${truncate(info.title || state.title || 'Unknown', 70)}*\n\n`;
     if (info.slug) t += `${mono('Slug')} : ${mono(truncate(info.slug, 50))}\n`;
-    if (info.url) t += `${mono('Source')} : ${small('kcey api')}\n`;
     t += `\n👇 *Select Action* බටන් එකෙන් තෝරන්න`;
     return t;
 }
@@ -513,13 +551,394 @@ function txtHeader(title, story) {
         `📊 *${mono('Chars')}* : ${mono(String(story.length))}\n` +
         `📄 *${mono('Parts')}* : ${mono(String(parts))}`;
 }
+function noSessionMsg(prefix) {
+    return `⌛ Active session එකක් නෑ (expire වෙලා).\n\nමුලින්ම *${prefix}${CMD_NAME} <keyword>* කියලා search කරන්න.`;
+}
 
 // ============================================
-// ===== MAIN CMD =====
+// ===== BUTTON TOKENS =====
+// ============================================
+// Unique tokens the main command handler won't recognize (no prefix)
+// Format: JK_<ACTION> or JK_SEL_<n>
+const BTN = {
+    READ: 'JK_READ',
+    PDF:  'JK_PDF',
+    LINK: 'JK_LINK',
+    HELP: 'JK_HELP',
+    SEL:  (n) => `JK_SEL_${n}`
+};
+function parseButtonToken(id) {
+    if (!id || typeof id !== 'string') return null;
+    const s = id.trim();
+    if (!s.startsWith('JK_')) return null;
+    const rest = s.slice(3);
+    if (/^SEL_(\d{1,3})$/.test(rest)) return { action: 'select', n: parseInt(rest.slice(4), 10) };
+    if (/^(READ|TXT|STORY)$/.test(rest)) return { action: 'read' };
+    if (/^(PDF|DL|DOWNLOAD)$/.test(rest)) return { action: 'pdf' };
+    if (/^(LINK|URL|OPEN)$/.test(rest)) return { action: 'link' };
+    if (/^(HELP|NEW|SEARCH)$/.test(rest)) return { action: 'help' };
+    return null;
+}
+
+// ============================================
+// ===== CONTEXT FACTORY =====
+// ============================================
+function makeCtx(conn, mek, from, senderId, prefix) {
+    const userId = String(senderId || mek.key?.participant || from || '').split('@')[0].split(':')[0];
+    const key = `${from}:${userId}`;
+    const pfx = prefix || DEFAULT_PREFIX;
+    return {
+        conn, mek, from, userId, key, prefix: pfx,
+        react: (e) => conn.sendMessage(from, { react: { text: e, key: mek.key } }).catch(() => {}),
+        edit: async (msg, text) => {
+            try { if (msg?.key) await conn.sendMessage(from, { text, edit: msg.key }); } catch (_) {}
+        },
+        del: async (msg) => {
+            if (msg?.key) await conn.sendMessage(from, { delete: msg.key }).catch(() => {});
+        },
+        reply: (text) => conn.sendMessage(from, { text }, { quoted: mek }).catch(() => {})
+    };
+}
+
+// ============================================
+// ===== ACTION HANDLERS (module-level) =====
+// ============================================
+async function failSend(ctx, loading, text) {
+    if (loading?.key) {
+        try { await ctx.conn.sendMessage(ctx.from, { text, edit: loading.key }); return; } catch (_) {}
+    }
+    await ctx.reply(text);
+}
+async function finishWith(ctx, loading, spec) {
+    const sent = await sendUI(ctx.conn, ctx.from, ctx.mek, spec, ctx.prefix);
+    if (sent) await ctx.del(loading);
+    else if (loading) await failSend(ctx, loading, spec.text + FOOT);
+    else await ctx.reply(spec.text + FOOT);
+    return sent;
+}
+
+async function showActions(ctx, session, loading) {
+    setPending(ctx.key, session);
+    const btns = [
+        { type: 'reply', text: '📖 Read Story (TXT)', id: BTN.READ, cmd: 'read' },
+        { type: 'reply', text: '📄 Download PDF', id: BTN.PDF, cmd: 'pdf' },
+        { type: 'reply', text: '🔗 Open in Browser', id: BTN.LINK, cmd: 'link' },
+        { type: 'reply', text: '🔄 New Search', id: BTN.HELP, cmd: 'help' }
+    ];
+    return finishWith(ctx, loading, {
+        text: storyText(session),
+        footer: FOOTER,
+        buttons: btns,
+        image: session.item?.cover || session.info?.cover || null
+    });
+}
+
+async function doRead(ctx, session, loading) {
+    if (!session) return failSend(ctx, loading, `❌ Session expire වෙලා. නැවත search කරන්න.`);
+    const left = coolLeft('dl', ctx.userId, DL_COOLDOWN_MS);
+    if (left) return failSend(ctx, loading, `⏱️ තව *${left}s* ඉන්න.`);
+    if (busyUsers.has(ctx.userId)) return failSend(ctx, loading, `⏳ කලින් request එක තාම process වෙනවා.`);
+    busyUsers.add(ctx.userId);
+    coolSet('dl', ctx.userId);
+    try {
+        await ctx.react('⏳');
+        const slug = session.info?.slug || session.item?.slug;
+        if (!slug) throw new Error('Slug එක නෑ');
+        if (loading) await ctx.edit(loading, `📖 *${mono('FETCHING STORY...')}*\n${LINE}\n\n${truncate(session.info?.title || session.title, 50)}`);
+
+        const res = await axios.get(`${API_BASE}/txt`, {
+            params: { slug, key: API_KEY },
+            timeout: 60000,
+            responseType: 'text',
+            transformResponse: [(d) => d],
+            validateStatus: () => true,
+            headers: { 'User-Agent': UA, 'Accept': 'text/plain,*/*' }
+        });
+        if (res.status >= 400) throw new Error(`API HTTP ${res.status}`);
+
+        let story = extractStoryText(res.data);
+        if (!story || story.length < 50) throw new Error('Story content එක empty');
+        story = decodeHtml(story)
+            .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
+            .replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+
+        await ctx.edit(loading, txtHeader(session.info?.title || session.title, story));
+        const chunks = [];
+        for (let i = 0; i < story.length; i += TXT_CHUNK_SIZE) {
+            chunks.push(story.substring(i, i + TXT_CHUNK_SIZE));
+        }
+        for (let i = 0; i < chunks.length; i++) {
+            const header = `📖 *Part ${i + 1}/${chunks.length}*\n\n`;
+            try {
+                await ctx.conn.sendMessage(ctx.from, { text: header + chunks[i] }, { quoted: i === 0 ? ctx.mek : undefined });
+            } catch (err) {
+                console.error(`[JILKATHA] part ${i + 1} failed:`, err.message);
+            }
+            if (i < chunks.length - 1) await sleep(1200);
+        }
+        await ctx.del(loading);
+        await sendUI(ctx.conn, ctx.from, ctx.mek, {
+            text: `✅ *${mono('STORY END')}*\n${LINE}\n\n📝 ${truncate(session.info?.title || session.title, 50)}\n📄 ${chunks.length} parts`,
+            buttons: [
+                { type: 'reply', text: '📄 Download PDF', id: BTN.PDF, cmd: 'pdf' },
+                { type: 'reply', text: '🔗 Open Source', id: BTN.LINK, cmd: 'link' }
+            ]
+        }, ctx.prefix);
+        await ctx.react('✅');
+    } catch (e) {
+        console.error('[JILKATHA] read error:', e.message);
+        await failSend(ctx, loading, `❌ *${mono('READ FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
+        await ctx.react('❌');
+    } finally {
+        busyUsers.delete(ctx.userId);
+    }
+}
+
+async function doPdf(ctx, session, loading) {
+    if (!session) return failSend(ctx, loading, `❌ Session expire වෙලා. නැවත search කරන්න.`);
+    const left = coolLeft('dl', ctx.userId, DL_COOLDOWN_MS);
+    if (left) return failSend(ctx, loading, `⏱️ තව *${left}s* ඉන්න.`);
+    if (busyUsers.has(ctx.userId)) return failSend(ctx, loading, `⏳ කලින් request එක තාම process වෙනවා.`);
+    busyUsers.add(ctx.userId);
+    coolSet('dl', ctx.userId);
+
+    let release = null;
+    let tmpPath = null;
+    try {
+        await ctx.react('⏳');
+        const slug = session.info?.slug || session.item?.slug;
+        if (!slug) throw new Error('Slug එක නෑ');
+        if (loading) await ctx.edit(loading, `📄 *${mono('DOWNLOADING PDF...')}*\n${LINE}\n\n${truncate(session.info?.title || session.title, 50)}`);
+
+        release = await acquireSlot();
+        const safe = safeName(session.info?.title || session.title || 'story');
+        tmpPath = path.join(TMP_DIR, `${safe}_${Date.now()}.pdf`);
+        const pdfUrl = `${API_BASE}/pdf?slug=${encodeURIComponent(slug)}&key=${API_KEY}`;
+
+        let lastEdit = 0, lastBytes = 0, lastTime = Date.now(), speed = 0;
+        const { bytes } = await downloadToFile(pdfUrl, tmpPath, (got, total, attempt) => {
+            const now = Date.now();
+            if (now - lastEdit < PROGRESS_EVERY_MS) return;
+            const dt = (now - lastTime) / 1000;
+            if (dt > 0) speed = speed ? speed * 0.6 + ((got - lastBytes) / dt) * 0.4 : (got - lastBytes) / dt;
+            lastEdit = now; lastTime = now; lastBytes = got;
+            const pct = total ? Math.floor((got / total) * 100) : 0;
+            if (loading) ctx.edit(loading,
+                `📥 *${mono('DOWNLOADING PDF...')}*\n${LINE}\n\n📝 ${truncate(session.info?.title || session.title, 50)}\n\n` +
+                `${total ? bar(pct) + ' ' + pct + '%' : '▰▱▱▱▱▱▱▱▱▱'}\n` +
+                `💾 ${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''}\n` +
+                `⚡ ${speed > 0 ? fmtSize(speed) + '/s' : '-'}` +
+                (attempt > 0 ? `\n♻️ Resumed` : '')
+            ).catch(() => {});
+        });
+
+        const fd = await fs.promises.open(tmpPath, 'r');
+        try {
+            const magic = Buffer.alloc(5);
+            await fd.read(magic, 0, 5, 0);
+            if (magic.toString('utf8') !== '%PDF-') {
+                throw new Error('File eka PDF ekak nemei (error page)');
+            }
+        } finally {
+            await fd.close().catch(() => {});
+        }
+
+        if (loading) await ctx.edit(loading, `📤 *${mono('UPLOADING...')}*\n${LINE}\n\n📝 ${truncate(session.info?.title || session.title, 50)}\n💾 ${fmtSize(bytes)}`);
+
+        await ctx.conn.sendMessage(ctx.from, {
+            document: fs.readFileSync(tmpPath),
+            mimetype: 'application/pdf',
+            fileName: `${safe}.pdf`,
+            caption:
+                `✅ *${mono('PDF READY')}*\n${LINE}\n\n` +
+                `📝 ${truncate(session.info?.title || session.title, 60)}\n` +
+                `${mono('Size')} : ${mono(fmtSize(bytes))}` +
+                FOOT
+        }, { quoted: ctx.mek });
+
+        await ctx.del(loading);
+        await ctx.react('✅');
+    } catch (e) {
+        console.error('[JILKATHA] pdf error:', e.message);
+        await failSend(ctx, loading, `❌ *${mono('PDF FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
+        await ctx.react('❌');
+    } finally {
+        rmQuiet(tmpPath);
+        if (release) release();
+        busyUsers.delete(ctx.userId);
+    }
+}
+
+async function doLink(ctx, session, loading) {
+    if (!session) return failSend(ctx, loading, `❌ Session expire වෙලා.`);
+    const storyUrl = session.info?.url || session.item?.url;
+    if (!storyUrl) return failSend(ctx, loading, `❌ URL එක නෑ.`);
+    await finishWith(ctx, loading, {
+        text: `🔗 *${mono('SOURCE LINK')}*\n${LINE}\n\n📝 ${truncate(session.info?.title || session.title, 50)}\n\n${storyUrl}`,
+        buttons: [
+            { type: 'reply', text: '📖 Read TXT', id: BTN.READ, cmd: 'read' },
+            { type: 'reply', text: '📄 PDF', id: BTN.PDF, cmd: 'pdf' }
+        ]
+    });
+}
+
+async function handleStory(ctx, session, n) {
+    const maxN = Math.min(session.items.length, MAX_SEARCH_SHOW);
+    if (n < 1 || n > maxN) return ctx.reply(`❌ වැරදි number එකක්. 1 - ${maxN} අතර දෙන්න.`);
+    const left = coolLeft('select', ctx.userId, SELECT_COOLDOWN_MS);
+    if (left) return ctx.reply(`⏱️ තව *${left}s* ඉන්න.`);
+    coolSet('select', ctx.userId);
+
+    const picked = session.items[n - 1];
+    if (!picked || !picked.slug) return ctx.reply(`❌ Result එකේ slug එකක් නෑ.`);
+    await ctx.react('⏳');
+    const loading = await ctx.reply(`📡 *${mono('LOADING STORY...')}*\n${LINE}\n\n${truncate(picked.title, 50)}`);
+    try {
+        const data = await api('story', { slug: picked.slug }, picked.slug);
+        const info = data.data || data;
+        const st = {
+            type: 'story',
+            title: info.title || picked.title,
+            info: { ...info, slug: picked.slug, url: picked.url || info.url },
+            item: picked
+        };
+        await showActions(ctx, st, loading);
+        await ctx.react('✅');
+    } catch (e) {
+        cooldowns.delete(`select:${ctx.userId}`);
+        console.error('[JILKATHA] story error:', e.message);
+        await failSend(ctx, loading, `❌ *${mono('FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
+        await ctx.react('❌');
+    }
+}
+
+async function handleSearch(ctx, query) {
+    if (query.length < 2) return ctx.reply(`❌ Keyword එක අකුරු 2කට වඩා දෙන්න.`);
+    const left = coolLeft('search', ctx.userId, SEARCH_COOLDOWN_MS);
+    if (left) return ctx.reply(`⏱️ තව *${left}s* ඉන්න.`);
+    coolSet('search', ctx.userId);
+    await ctx.react('🔎');
+    const loading = await ctx.reply(`🔎 *${mono('SEARCHING...')}*\n${LINE}\n\n${mono(truncate(query, 40))}`);
+    try {
+        const data = await api('search', { q: query }, query);
+        const items = (Array.isArray(data) ? data : (data.items || data.results || [])).filter(x => x && x.slug);
+        if (!items.length) {
+            await failSend(ctx, loading, `📭 *${mono('NO RESULTS')}*\n${LINE}\n\n"${truncate(query, 40)}" සඳහා කිසිවක් හම්බුණේ නෑ.\n\nවෙන keywords වලින් try කරන්න.` + FOOT);
+            await ctx.react('❌'); return;
+        }
+        setPending(ctx.key, { type: 'search', items, query });
+        const shown = items.slice(0, MAX_SEARCH_SHOW);
+        await finishWith(ctx, loading, {
+            text: searchText(query, items),
+            buttons: [{ type: 'list', title: '📂 Select Story', sections: [{
+                title: 'Search Results',
+                rows: shown.map((it, i) => ({
+                    id: BTN.SEL(i + 1),
+                    action: String(i + 1),
+                    title: `${i + 1}. ${truncate(decodeHtml(it.title || 'Unknown'), 50)}`,
+                    description: ''
+                }))
+            }] }]
+        });
+        await ctx.react('✅');
+    } catch (e) {
+        cooldowns.delete(`search:${ctx.userId}`);
+        console.error('[JILKATHA] search error:', e.message);
+        await failSend(ctx, loading, `❌ *${mono('SEARCH FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}\n\nපස්සේ නැවත try කරන්න.` + FOOT);
+        await ctx.react('❌');
+    }
+}
+
+// ============================================
+// ===== BUTTON LISTENER =====
+// ============================================
+const BTN_INSTALLED = Symbol.for('jilkatha.btnInstalled');
+
+function extractButtonId(msg) {
+    const m = msg.message || {};
+    if (m.buttonsResponseMessage?.selectedButtonId) return m.buttonsResponseMessage.selectedButtonId;
+    if (m.templateButtonReplyMessage?.selectedId) return m.templateButtonReplyMessage.selectedId;
+    if (m.listResponseMessage?.singleSelectReply?.selectedRowId) return m.listResponseMessage.singleSelectReply.selectedRowId;
+    const native = m.interactiveResponseMessage?.nativeFlowResponseMessage;
+    if (native?.paramsJson) {
+        const j = safeJsonParse(native.paramsJson);
+        if (j?.id) return j.id;
+    }
+    return null;
+}
+
+async function routeButtonAction(ctx, parsed) {
+    const session = pending.get(ctx.key);
+    if (parsed.action === 'help') {
+        return ctx.reply(helpText(ctx.prefix));
+    }
+    if (parsed.action === 'read') {
+        if (!session || session.type !== 'story') return ctx.reply(noSessionMsg(ctx.prefix));
+        return doRead(ctx, session, null);
+    }
+    if (parsed.action === 'pdf') {
+        if (!session || session.type !== 'story') return ctx.reply(noSessionMsg(ctx.prefix));
+        return doPdf(ctx, session, null);
+    }
+    if (parsed.action === 'link') {
+        if (!session || session.type !== 'story') return ctx.reply(noSessionMsg(ctx.prefix));
+        return doLink(ctx, session, null);
+    }
+    if (parsed.action === 'select') {
+        if (!session || session.type !== 'search') return ctx.reply(noSessionMsg(ctx.prefix));
+        return handleStory(ctx, session, parsed.n);
+    }
+}
+
+function installButtonListener(conn) {
+    if (!conn || !conn.ev) return;
+    if (conn[BTN_INSTALLED]) return;
+    conn[BTN_INSTALLED] = true;
+
+    conn.ev.on('messages.upsert', async (evt) => {
+        try {
+            if (evt.type !== 'notify') return;
+            for (const msg of evt.messages || []) {
+                if (!msg.message || msg.key?.fromMe) continue;
+
+                const buttonId = extractButtonId(msg);
+                if (!buttonId) continue;
+
+                const parsed = parseButtonToken(buttonId);
+                if (!parsed) continue;
+
+                // Dedup
+                const mid = msg.key.id;
+                if (mid) {
+                    if (seenButtonMsgs.has(mid)) continue;
+                    seenButtonMsgs.set(mid, Date.now());
+                    if (seenButtonMsgs.size > 500) {
+                        const now = Date.now();
+                        for (const [k, t] of seenButtonMsgs) {
+                            if (now - t > 60000) seenButtonMsgs.delete(k);
+                        }
+                    }
+                }
+
+                const from = msg.key.remoteJid;
+                const sender = msg.key.participant || msg.key.remoteJid;
+                const ctx = makeCtx(conn, msg, from, sender, DEFAULT_PREFIX);
+
+                console.log(`[JILKATHA] Button: ${buttonId} → ${parsed.action}${parsed.n ? ' #' + parsed.n : ''} | ${ctx.userId}`);
+                await routeButtonAction(ctx, parsed);
+            }
+        } catch (e) {
+            console.error('[JILKATHA] button listener error:', e.message);
+        }
+    });
+    console.log('[JILKATHA] ✅ Button listener installed');
+}
+
+// ============================================
+// ===== MAIN CMD (no aliases) =====
 // ============================================
 cmd({
-    pattern: 'jilkatha',
-    alias: ['', ''],
+    pattern: CMD_NAME,
     desc: '📖 Jilkatha Sinhala wal katha search & read (18+)',
     category: 'download',
     react: '📖',
@@ -527,320 +946,71 @@ cmd({
     filename: __filename
 },
 async (conn, mek, m, { from, reply, args, sender, prefix: PX }) => {
-    const prefix = PX || (config && config.PREFIX) || '.';
-    const P = (sub) => `${prefix}jk ${sub}`;
-    const userId = String(sender || mek.key?.participant || from || '').split('@')[0].split(':')[0];
-    const key = `${from}:${userId}`;
+    // Install button listener once per connection
+    installButtonListener(conn);
+
+    const prefix = PX || DEFAULT_PREFIX;
+    const ctx = makeCtx(conn, mek, from, sender, prefix);
     const words = (args || []).map(String).filter(Boolean);
     const first = words[0] || '';
     const sub = first.toLowerCase();
 
-    const react = (e) => conn.sendMessage(from, { react: { text: e, key: mek.key } }).catch(() => {});
-    const edit = async (msg, text) => {
-        try { if (msg?.key) await conn.sendMessage(from, { text, edit: msg.key }); } catch (_) {}
-    };
-    const del = async (msg) => { if (msg?.key) await conn.sendMessage(from, { delete: msg.key }).catch(() => {}); };
-    const fail = async (loading, text) => {
-        if (loading?.key) {
-            try { await conn.sendMessage(from, { text, edit: loading.key }); return; } catch (_) {}
-        }
-        await reply(text).catch(() => {});
-    };
-    const finishWith = async (loading, spec) => {
-        const sent = await sendUI(conn, from, mek, spec);
-        if (sent) await del(loading);
-        else if (loading) await fail(loading, spec.text + FOOT);
-        else await reply(spec.text + FOOT).catch(() => {});
-        return sent;
-    };
-
-    // ---------- SHOW STORY ACTIONS ----------
-    const showActions = async (state, loading) => {
-        setPending(key, state);
-        const title = state.info?.title || state.title || 'Story';
-        const storyUrl = state.info?.url || state.item?.url || '#';
-        const btns = [
-            { type: 'reply', text: '📖 Read Story (TXT)', id: P('read') },
-            { type: 'reply', text: '📄 Download PDF', id: P('pdf') },
-            { type: 'reply', text: '🔗 Open in Browser', id: P('link') },
-            { type: 'reply', text: '🔄 New Search', id: P('help') }
-        ];
-        const spec = {
-            text: storyText(state),
-            footer: FOOTER,
-            buttons: btns,
-            image: state.item?.cover || state.info?.cover || null
-        };
-        return finishWith(loading, spec);
-    };
-
-    // ---------- READ TXT ----------
-    const doRead = async (state, loading) => {
-        if (!state) return fail(loading, `❌ Session expire වෙලා. නැවත search කරන්න.`);
-        const left = coolLeft('dl', userId, DL_COOLDOWN_MS);
-        if (left) return fail(loading, `⏱️ තව *${left}s* ඉන්න.`);
-        if (busyUsers.has(userId)) return fail(loading, `⏳ කලින් request එක තාම process වෙනවා.`);
-        busyUsers.add(userId);
-        coolSet('dl', userId);
-        try {
-            await react('⏳');
-            const slug = state.info?.slug || state.item?.slug;
-            if (!slug) throw new Error('Slug එක නෑ');
-            if (loading) await edit(loading, `📖 *${mono('FETCHING STORY...')}*\n${LINE}\n\n${truncate(state.info?.title || state.title, 50)}`);
-            const res = await axios.get(`${API_BASE}/txt`, {
-                params: { slug, key: API_KEY },
-                timeout: 60000,
-                responseType: 'text',
-                validateStatus: () => true,
-                headers: { 'User-Agent': UA, 'Accept': 'text/plain,*/*' }
-            });
-            if (res.status >= 400) throw new Error(`API HTTP ${res.status}`);
-            let story = typeof res.data === 'string' ? res.data : String(res.data || '');
-            if (!story || story.length < 50) throw new Error('Story content එක empty');
-            // Clean HTML
-            story = decodeHtml(story)
-                .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
-                .replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim();
-            await edit(loading, txtHeader(state.info?.title || state.title, story));
-            const chunks = [];
-            for (let i = 0; i < story.length; i += TXT_CHUNK_SIZE) {
-                chunks.push(story.substring(i, i + TXT_CHUNK_SIZE));
-            }
-            for (let i = 0; i < chunks.length; i++) {
-                const header = `📖 *Part ${i + 1}/${chunks.length}*\n\n`;
-                await conn.sendMessage(from, { text: header + chunks[i] }, { quoted: i === 0 ? mek : undefined });
-                if (i < chunks.length - 1) await sleep(1200);
-            }
-            await del(loading);
-            await sendUI(conn, from, mek, {
-                text: `✅ *${mono('STORY END')}*\n${LINE}\n\n📝 ${truncate(state.info?.title || state.title, 50)}\n📄 ${chunks.length} parts`,
-                buttons: [
-                    { type: 'reply', text: '📄 Download PDF', id: P('pdf') },
-                    { type: 'reply', text: '🔗 Open Source', id: P('link') }
-                ]
-            });
-            await react('✅');
-        } catch (e) {
-            console.error('[JILKATHA] read error:', e.message);
-            await fail(loading, `❌ *${mono('READ FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
-            await react('❌');
-        } finally {
-            busyUsers.delete(userId);
-        }
-    };
-
-    // ---------- DOWNLOAD PDF ----------
-    const doPdf = async (state, loading) => {
-        if (!state) return fail(loading, `❌ Session expire වෙලා. නැවත search කරන්න.`);
-        const left = coolLeft('dl', userId, DL_COOLDOWN_MS);
-        if (left) return fail(loading, `⏱️ තව *${left}s* ඉන්න.`);
-        if (busyUsers.has(userId)) return fail(loading, `⏳ කලින් request එක තාම process වෙනවා.`);
-        busyUsers.add(userId);
-        coolSet('dl', userId);
-
-        let release = null;
-        let tmpPath = null;
-        try {
-            await react('⏳');
-            const slug = state.info?.slug || state.item?.slug;
-            if (!slug) throw new Error('Slug එක නෑ');
-
-            if (loading) await edit(loading, `📄 *${mono('DOWNLOADING PDF...')}*\n${LINE}\n\n${truncate(state.info?.title || state.title, 50)}`);
-
-            release = await acquireSlot();
-            const safe = safeName(state.info?.title || state.title || 'story');
-            tmpPath = path.join(TMP_DIR, `${safe}_${Date.now()}.pdf`);
-            const pdfUrl = `${API_BASE}/pdf?slug=${encodeURIComponent(slug)}&key=${API_KEY}`;
-
-            let lastEdit = 0, lastBytes = 0, lastTime = Date.now(), speed = 0;
-            const { bytes } = await downloadToFile(pdfUrl, tmpPath, (got, total, attempt) => {
-                const now = Date.now();
-                if (now - lastEdit < PROGRESS_EVERY_MS) return;
-                const dt = (now - lastTime) / 1000;
-                if (dt > 0) speed = speed ? speed * 0.6 + ((got - lastBytes) / dt) * 0.4 : (got - lastBytes) / dt;
-                lastEdit = now; lastTime = now; lastBytes = got;
-                const pct = total ? Math.floor((got / total) * 100) : 0;
-                if (loading) edit(loading,
-                    `📥 *${mono('DOWNLOADING PDF...')}*\n${LINE}\n\n📝 ${truncate(state.info?.title || state.title, 50)}\n\n` +
-                    `${total ? bar(pct) + ' ' + pct + '%' : '▰▱▱▱▱▱▱▱▱▱'}\n` +
-                    `💾 ${fmtSize(got)}${total ? ' / ' + fmtSize(total) : ''}\n` +
-                    `⚡ ${speed > 0 ? fmtSize(speed) + '/s' : '-'}` +
-                    (attempt > 0 ? `\n♻️ Resumed` : '')
-                ).catch(() => {});
-            });
-
-            // Verify it's a PDF
-            const fd = await fs.open(tmpPath, 'r');
-            const magic = Buffer.alloc(5);
-            await fd.read(magic, 0, 5, 0);
-            await fd.close();
-            if (magic.toString('utf8') !== '%PDF-') {
-                throw new Error('File eka PDF ekak nemei (error page)');
-            }
-
-            if (loading) await edit(loading, `📤 *${mono('UPLOADING...')}*\n${LINE}\n\n📝 ${truncate(state.info?.title || state.title, 50)}\n💾 ${fmtSize(bytes)}`);
-
-            await conn.sendMessage(from, {
-                document: { url: tmpPath },
-                mimetype: 'application/pdf',
-                fileName: `${safe}.pdf`,
-                caption:
-                    `✅ *${mono('PDF READY')}*\n${LINE}\n\n` +
-                    `📝 ${truncate(state.info?.title || state.title, 60)}\n` +
-                    `${mono('Size')} : ${mono(fmtSize(bytes))}` +
-                    FOOT
-            }, { quoted: mek });
-
-            await del(loading);
-            await react('✅');
-        } catch (e) {
-            console.error('[JILKATHA] pdf error:', e.message);
-            await fail(loading, `❌ *${mono('PDF FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
-            await react('❌');
-        } finally {
-            rmQuiet(tmpPath);
-            if (release) release();
-            busyUsers.delete(userId);
-        }
-    };
-
-    // ---------- SHOW LINK ----------
-    const doLink = async (state, loading) => {
-        if (!state) return fail(loading, `❌ Session expire වෙලා.`);
-        const storyUrl = state.info?.url || state.item?.url;
-        if (!storyUrl) return fail(loading, `❌ URL එක නෑ.`);
-        await finishWith(loading, {
-            text: `🔗 *${mono('SOURCE LINK')}*\n${LINE}\n\n📝 ${truncate(state.info?.title || state.title, 50)}\n\n${storyUrl}`,
-            buttons: [
-                { type: 'reply', text: '📖 Read TXT', id: P('read') },
-                { type: 'reply', text: '📄 PDF', id: P('pdf') }
-            ]
-        });
-    };
-
-    // ---------- HANDLE STORY ----------
-    const handleStory = async (state, n) => {
-        const maxN = Math.min(state.items.length, MAX_SEARCH_SHOW);
-        if (n < 1 || n > maxN) return reply(`❌ වැරදි number එකක්. 1 - ${maxN} අතර දෙන්න.`);
-        const left = coolLeft('search', userId, SEARCH_COOLDOWN_MS);
-        if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
-        coolSet('search', userId);
-        const picked = state.items[n - 1];
-        if (!picked || !picked.slug) return reply(`❌ Result එකේ slug එකක් නෑ.`);
-        await react('⏳');
-        const loading = await reply(`📡 *${mono('LOADING STORY...')}*\n${LINE}\n\n${truncate(picked.title, 50)}`);
-        try {
-            const data = await api('story', { slug: picked.slug }, picked.slug);
-            const info = data.data || data;
-            const st = {
-                type: 'story',
-                title: info.title || picked.title,
-                info: { ...info, slug: picked.slug, url: picked.url || info.url },
-                item: picked,
-                lastAction: null
-            };
-            await showActions(st, loading);
-            await react('✅');
-        } catch (e) {
-            cooldowns.delete(`search:${userId}`);
-            console.error('[JILKATHA] story error:', e.message);
-            await fail(loading, `❌ *${mono('FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}` + FOOT);
-            await react('❌');
-        }
-    };
-
-    // =====================================================
-    // ===== ROUTER =====
-    // =====================================================
     try {
+        // No args → help
         if (!words.length || /^(help|h|\?)$/i.test(sub)) {
             return reply(helpText(prefix));
         }
 
-        const state0 = pending.get(key);
-        const needSession = () => reply(
-            `⌛ Active session එකක් නෑ (expire වෙලා).\n\n` +
-            `මුලින්ම *${prefix}jk <keyword>* කියලා search කරන්න.`
-        );
+        const session = pending.get(ctx.key);
+        const needSession = () => reply(noSessionMsg(prefix));
 
         // ===== ACTIONS =====
         if (/^(read|txt|story)$/.test(sub)) {
-            if (!state0 || state0.type !== 'story') return needSession();
-            return await doRead(state0, null);
+            if (!session || session.type !== 'story') return needSession();
+            return await doRead(ctx, session, null);
         }
         if (/^(pdf|dl|download)$/.test(sub)) {
-            if (!state0 || state0.type !== 'story') return needSession();
-            return await doPdf(state0, null);
+            if (!session || session.type !== 'story') return needSession();
+            return await doPdf(ctx, session, null);
         }
         if (/^(link|url|open)$/.test(sub)) {
-            if (!state0 || state0.type !== 'story') return needSession();
-            return await doLink(state0, null);
+            if (!session || session.type !== 'story') return needSession();
+            return await doLink(ctx, session, null);
         }
         if (/^(list|ls)$/.test(sub)) {
-            if (!state0 || state0.type !== 'search') return needSession();
+            if (!session || session.type !== 'search') return needSession();
             return await sendUI(conn, from, mek, {
-                text: searchText(state0.query, state0.items),
+                text: searchText(session.query, session.items),
                 buttons: [{ type: 'list', title: '📂 Select Story', sections: [{
                     title: 'Search Results',
-                    rows: state0.items.slice(0, MAX_SEARCH_SHOW).map((it, i) => ({
-                        id: P(String(i + 1)),
+                    rows: session.items.slice(0, MAX_SEARCH_SHOW).map((it, i) => ({
+                        id: BTN.SEL(i + 1),
+                        action: String(i + 1),
                         title: `${i + 1}. ${truncate(decodeHtml(it.title || 'Unknown'), 50)}`,
                         description: ''
                     }))
                 }] }]
-            });
+            }, prefix);
         }
 
         // ===== NUMBER =====
-        const isNumber = /^\d{1,3}$/.test(first);
-        if (isNumber) {
-            if (!state0) return needSession();
+        if (/^\d{1,3}$/.test(first)) {
+            if (!session) return needSession();
             const n = parseInt(first, 10);
-            if (state0.type === 'search') return await handleStory(state0, n);
+            if (session.type === 'search') return await handleStory(ctx, session, n);
             return;
         }
 
         // ===== TEXT SEARCH =====
         const query = words.join(' ').trim();
-        if (query.length < 2) return reply(`❌ Keyword එක අකුරු 2කට වඩා දෙන්න.`);
-        const left = coolLeft('search', userId, SEARCH_COOLDOWN_MS);
-        if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
-        coolSet('search', userId);
-        await react('🔎');
-        const loading = await reply(`🔎 *${mono('SEARCHING...')}*\n${LINE}\n\n${mono(truncate(query, 40))}`);
-        try {
-            const data = await api('search', { q: query }, query);
-            const items = (Array.isArray(data) ? data : (data.items || data.results || [])).filter(x => x && x.slug);
-            if (!items.length) {
-                await fail(loading, `📭 *${mono('NO RESULTS')}*\n${LINE}\n\n"${truncate(query, 40)}" සඳහා කිසිවක් හම්බුණේ නෑ.\n\nවෙන keywords වලින් try කරන්න.` + FOOT);
-                await react('❌'); return;
-            }
-            setPending(key, { type: 'search', items, query });
-            const shown = items.slice(0, MAX_SEARCH_SHOW);
-            await finishWith(loading, {
-                text: searchText(query, items),
-                buttons: [{ type: 'list', title: '📂 Select Story', sections: [{
-                    title: 'Search Results',
-                    rows: shown.map((it, i) => ({
-                        id: P(String(i + 1)),
-                        title: `${i + 1}. ${truncate(decodeHtml(it.title || 'Unknown'), 50)}`,
-                        description: ''
-                    }))
-                }] }]
-            });
-            await react('✅');
-        } catch (e) {
-            cooldowns.delete(`search:${userId}`);
-            console.error('[JILKATHA] search error:', e.message);
-            await fail(loading, `❌ *${mono('SEARCH FAILED')}*\n${LINE}\n\n${mono(truncate(e.message, 120))}\n\nපස්සේ නැවත try කරන්න.` + FOOT);
-            await react('❌');
-        }
+        return await handleSearch(ctx, query);
     } catch (error) {
-        console.error('❌ JILKATHA Error (safe):', error.message);
+        console.error('❌ JILKATHA Error:', error.message);
         await reply(`❌ ${truncate(error.message, 120)}`).catch(() => {});
     }
 });
 
 module.exports = {
-    safeName, bar, fmtSize, fmtDur, downloadToFile, toNativeButtons
+    safeName, bar, fmtSize, fmtDur, downloadToFile, toNativeButtons,
+    parseButtonToken, extractButtonId
 };
