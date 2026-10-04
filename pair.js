@@ -1442,6 +1442,7 @@ async function Pair(number, res = null) {
                 const botName    = currentSettings.BOT_NAME || 'DCT-MD-MINI-V6';
                 const autoReact  = currentSettings.AUTO_REACT;
                 const workMode   = currentSettings.WORK_MODE || 'public';
+                (global.__workModes = global.__workModes || {})[botNumber2] = workMode; // plugin listener guard ekata (sync read)
                 const autoTyping = currentSettings.AUTO_TYPING;
 
                 const ctypeNow = getContentType(mek.message);
@@ -1518,7 +1519,7 @@ async function Pair(number, res = null) {
                 const senderNumber = sender.split('@')[0];
                 const botNumber    = sock.user.id.split(':')[0];
                 const pushname     = mek.pushName || 'User';
-                const isMe         = botNumber.includes(senderNumber);
+                const isMe         = !!senderNumber && (botNumber === senderNumber || !!mek.key.fromMe);
                 const configOwner  = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
                 const configOwnerLid = (config.OWNER_LID || '').replace(/[^0-9]/g, '');
 
@@ -1766,6 +1767,59 @@ async function Pair(number, res = null) {
                 console.error('[MESSAGE ERROR]', String(e));
             }
         });
+
+        // 🔒 PRIVATE / GROUPS MODE GUARD for plugin listeners
+        // Plugins (reply-menus, auto-reply etc.) register their own
+        // sock.ev.on('messages.upsert') listeners, which skipped the WORK_MODE
+        // check in the main handler above. From here on, every listener a plugin
+        // adds is wrapped so non-owners are ignored in private mode
+        // (and DMs are ignored in groups-only mode).
+        (() => {
+            const evOn  = sock.ev.on.bind(sock.ev);
+            const evOff = sock.ev.off ? sock.ev.off.bind(sock.ev) : null;
+            const wrappedMap = new WeakMap();
+            const cfgNum = (v) => (v || '').replace(/[^0-9]/g, '');
+            const botNum = sock.user?.id ? sock.user.id.split(':')[0].split('@')[0] : xnumber;
+            const settingsKey = botNum + '@s.whatsapp.net';
+
+            const isAllowed = (m) => {
+                try {
+                    const st = settingsCache.get(settingsKey);
+                    const mode = (st && st.WORK_MODE) || (global.__workModes && global.__workModes[settingsKey]) || 'public';
+                    if (mode === 'public') return true;
+                    const jid = m?.key?.remoteJid || '';
+                    const isGrp = jid.endsWith('@g.us');
+                    if (mode === 'groups') return isGrp || !!m?.key?.fromMe;
+                    // private
+                    if (m?.key?.fromMe) return true;
+                    const snd = ((m?.key?.participant || jid).split('@')[0].split(':')[0]);
+                    const ownerNum = cfgNum(config.OWNER_NUMBER);
+                    const ownerLid = cfgNum(config.OWNER_LID);
+                    return snd === botNum || snd === xnumber ||
+                           (ownerNum && snd === ownerNum) || (ownerLid && snd === ownerLid);
+                } catch (e) { return true; }
+            };
+
+            sock.ev.on = (event, handler, ...rest) => {
+                if (event !== 'messages.upsert' || typeof handler !== 'function') {
+                    return evOn(event, handler, ...rest);
+                }
+                const wrapped = (payload, ...a) => {
+                    if (payload && Array.isArray(payload.messages)) {
+                        const allowed = payload.messages.filter(isAllowed);
+                        if (!allowed.length) return;
+                        if (allowed.length !== payload.messages.length) payload = { ...payload, messages: allowed };
+                    }
+                    return handler(payload, ...a);
+                };
+                wrappedMap.set(handler, wrapped);
+                return evOn(event, wrapped, ...rest);
+            };
+            if (evOff) {
+                sock.ev.off = (event, handler, ...rest) =>
+                    evOff(event, (event === 'messages.upsert' && wrappedMap.get(handler)) || handler, ...rest);
+            }
+        })();
 
     } catch (err) {
         console.error('Pair Error:', err);
