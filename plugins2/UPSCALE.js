@@ -1,502 +1,218 @@
-// plugins/UPSCALE.js — 🎬 IMAGE UPSCALER (KCeY API)
-// Reply to a photo → upscale to 2x / 4x
-// API: api.kcey.online (/api/upscale?url=...&scale=4&key=...)
+// plugins2/UPSCALE.js
+// Image Upscaler — API: api.kcey.online (/api/upscale) by @KCeY
+// Usage: reply to an image with  .upscale  /  .upscale 2  /  .upscale 4
+//        or  .upscale <image_url> [scale]
 
 const { cmd } = require('../command');
 const axios = require('axios');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const FormData = require('form-data');
+const { downloadMediaMessage } = require('@whiskeysockets/baileys');
 
 let config = {};
-try { config = require('../config') || {}; } catch (_) {}
+try { config = require('../config'); } catch (e) {}
 
 // ============================================
-// ===== SETTINGS =====
+// ===== CONFIGURATION =====
 // ============================================
-const HARDCODED_API_KEY = 'kcey_b1996245b13ef54fd0dc172be6b2177d1ab3';
-const DEFAULT_SCALE = 4; // 2 or 4
-
 const API_BASE = 'https://api.kcey.online/api/upscale';
-const API_KEY = String(
+const API_KEY =
     process.env.KCEY_API_KEY ||
-    (config && config.KCEY_API_KEY) ||
-    HARDCODED_API_KEY
-);
+    config.KCEY_API_KEY ||
+    'kcey_b1996245b13ef54fd0dc172be6b2177d1ab3';
 
-// ============================================
-// ===== LIMITS =====
-// ============================================
-const MAX_FILE_BYTES = 20 * 1024 * 1024;      // 20MB
-const COOLDOWN_MS = 20 * 1000;                 // 20s per user
-const MAX_CONCURRENT = 2;
-const MAX_QUEUE = 5;
-const TMP_DIR = path.join(os.tmpdir(), 'zeta-upscale');
+const ALLOWED_SCALES = [2, 3, 4, 6, 8];
+const DEFAULT_SCALE = 4;
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
-try { fs.mkdirSync(TMP_DIR, { recursive: true }); } catch (_) {}
-try {
-    const now = Date.now();
-    for (const f of fs.readdirSync(TMP_DIR)) {
-        const fp = path.join(TMP_DIR, f);
-        try { if (now - fs.statSync(fp).mtimeMs > 30 * 60 * 1000) fs.unlinkSync(fp); } catch (_) {}
-    }
-} catch (_) {}
-
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36';
-const LINE = '━━━━━━━━━━━━━━━━━━';
-const FOOTER = '⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ';
-
-// ============================================
-// ===== FONTS =====
-// ============================================
-const SMALL = {
-    a: 'ᴀ', b: 'ʙ', c: 'ᴄ', d: 'ᴅ', e: 'ᴇ', f: 'ꜰ', g: 'ɢ', h: 'ʜ', i: 'ɪ', j: 'ᴊ', k: 'ᴋ', l: 'ʟ', m: 'ᴍ',
-    n: 'ɴ', o: 'ᴏ', p: 'ᴘ', q: 'ǫ', r: 'ʀ', s: 'ꜱ', t: 'ᴛ', u: 'ᴜ', v: 'ᴠ', w: 'ᴡ', x: 'x', y: 'ʏ', z: 'ᴢ'
-};
-const small = (t) => Array.from(String(t)).map(ch => SMALL[ch.toLowerCase()] || ch).join('');
-const mono = (text) => {
-    const U = Array.from('𝙰𝙱𝙲𝙳𝙴𝙵𝙶𝙷𝙸𝙹𝙺𝙻𝙼𝙽𝙾𝙿𝚀𝚁𝚂𝚃𝚄𝚅𝚆𝚇𝚈𝚉');
-    const L = Array.from('𝚊𝚋𝚌𝚍𝚎𝚏𝚐𝚑𝚒𝚓𝚔𝚕𝚖𝚗𝚘𝚙𝚚𝚛𝚜𝚝𝚞𝚟𝚠𝚡𝚢𝚣');
-    const D = Array.from('𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿');
-    return Array.from(String(text)).map(ch => {
-        const c = ch.charCodeAt(0);
-        if (c >= 65 && c <= 90) return U[c - 65];
-        if (c >= 97 && c <= 122) return L[c - 97];
-        if (c >= 48 && c <= 57) return D[c - 48];
-        return ch;
-    }).join('');
-};
+const LINE = '━━━━━━━━━━━━━━━';
+const FOOT = '\n\n⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ';
 
 // ============================================
 // ===== HELPERS =====
 // ============================================
-const truncate = (s, n) => {
-    s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
-    return s.length > n ? s.slice(0, n - 1) + '…' : s;
-};
-function fmtSize(bytes) {
-    if (!bytes || bytes < 0) return 'Unknown';
-    if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(2) + ' MB';
-    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
-}
-function rmQuiet(f) { try { if (f) fs.unlinkSync(f); } catch (_) {} }
-function ensureDirSync(dir) { try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {} }
+async function uploadToCatbox(buffer) {
+    const form = new FormData();
+    form.append('reqtype', 'fileupload');
+    form.append('fileToUpload', buffer, 'image.jpg');
 
-// ============================================
-// ===== STATE =====
-// ============================================
-const cooldowns = new Map();
-const busyUsers = new Set();
-
-function coolLeft(user, ms) {
-    const left = (cooldowns.get(user) || 0) + ms - Date.now();
-    return left > 0 ? Math.ceil(left / 1000) : 0;
-}
-function coolSet(user) {
-    if (cooldowns.size > 400) {
-        const now = Date.now();
-        for (const [k, t] of cooldowns) if (now - t > 120000) cooldowns.delete(k);
-    }
-    cooldowns.set(user, Date.now());
-}
-
-let activeJobs = 0;
-const waiters = [];
-function makeRelease() {
-    let done = false;
-    return () => {
-        if (done) return;
-        done = true;
-        const next = waiters.shift();
-        if (next) next(makeRelease());
-        else activeJobs = Math.max(0, activeJobs - 1);
-    };
-}
-function acquireSlot() {
-    if (activeJobs < MAX_CONCURRENT) { activeJobs++; return Promise.resolve(makeRelease()); }
-    if (waiters.length >= MAX_QUEUE) {
-        return Promise.reject(new Error('Queue පිරිලා. ටිකකින් නැවත try කරන්න.'));
-    }
-    return new Promise(resolve => waiters.push(resolve));
-}
-
-// ============================================
-// ===== MEDIA DOWNLOAD =====
-// ============================================
-async function downloadMedia(conn, mediaMsg, kind) {
-    ensureDirSync(TMP_DIR);
-    const ext = kind === 'image' ? 'jpg' : 'mp4';
-    const dest = path.join(TMP_DIR, `in_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`);
-    rmQuiet(dest);
-
-    try {
-        const stream = await conn.downloadMediaMessage(
-            { message: { [kind === 'image' ? 'imageMessage' : 'videoMessage']: mediaMsg } },
-            'buffer',
-            {},
-            {}
-        );
-
-        if (Buffer.isBuffer(stream)) {
-            fs.writeFileSync(dest, stream);
-        } else if (stream && typeof stream.pipe === 'function') {
-            await new Promise((resolve, reject) => {
-                const ws = fs.createWriteStream(dest);
-                stream.pipe(ws);
-                ws.on('finish', resolve);
-                ws.on('error', reject);
-                stream.on('error', reject);
-            });
-        } else {
-            throw new Error('Media download failed');
-        }
-
-        const size = fs.statSync(dest).size;
-        if (size < 100) throw new Error('Downloaded file empty');
-        return { path: dest, bytes: size };
-    } catch (e) {
-        rmQuiet(dest);
-        throw e;
-    }
-}
-
-// ============================================
-// ===== UPLOAD TO TEMP HOST =====
-// ============================================
-// KCeY API needs a URL. We use tmpfiles.org or 0x0.st as free temp host.
-async function uploadToTempHost(filePath) {
-    const fileBuf = fs.readFileSync(filePath);
-
-    // Try 0x0.st first (reliable, no auth)
-    try {
-        const FormData = require('form-data');
-        const form = new FormData();
-        form.append('file', fileBuf, { filename: path.basename(filePath) });
-
-        const res = await axios.post('https://0x0.st', form, {
-            headers: { ...form.getHeaders(), 'User-Agent': UA },
-            timeout: 60000,
-            maxContentLength: Infinity,
-            maxBodyLength: Infinity,
-            validateStatus: () => true
-        });
-
-        if (res.status < 400 && typeof res.data === 'string' && res.data.trim().startsWith('http')) {
-            return res.data.trim();
-        }
-    } catch (_) {}
-
-    // Fallback: tmpfiles.org
-    try {
-        const FormData = require('form-data');
-        const form = new FormData();
-        form.append('file', fileBuf, { filename: path.basename(filePath) });
-
-        const res = await axios.post('https://tmpfiles.org/api/v1/upload', form, {
-            headers: { ...form.getHeaders(), 'User-Agent': UA },
-            timeout: 60000,
-            maxContentLength: Infinity,
-            maxBodyLength: Infinity,
-            validateStatus: () => true
-        });
-
-        if (res.status < 400 && res.data?.data?.url) {
-            // convert to direct link
-            return String(res.data.data.url).replace('tmpfiles.org/', 'tmpfiles.org/dl/');
-        }
-    } catch (_) {}
-
-    // Fallback: catbox.moe
-    try {
-        const FormData = require('form-data');
-        const form = new FormData();
-        form.append('reqtype', 'fileupload');
-        form.append('fileToUpload', fileBuf, { filename: path.basename(filePath) });
-
-        const res = await axios.post('https://catbox.moe/user/api.php', form, {
-            headers: { ...form.getHeaders(), 'User-Agent': UA },
-            timeout: 60000,
-            maxContentLength: Infinity,
-            maxBodyLength: Infinity,
-            validateStatus: () => true
-        });
-
-        if (res.status < 400 && typeof res.data === 'string' && res.data.trim().startsWith('http')) {
-            return res.data.trim();
-        }
-    } catch (_) {}
-
-    throw new Error('Temp upload failed. Host එකට connect වෙන්න බෑ.');
-}
-
-// ============================================
-// ===== KCEY API =====
-// ============================================
-async function callUpscale(imageUrl, scale) {
-    const res = await axios.get(API_BASE, {
-        params: { url: imageUrl, scale: String(scale), key: API_KEY },
-        timeout: 120000,
-        maxRedirects: 10,
-        responseType: 'arraybuffer',
-        validateStatus: () => true,
-        headers: {
-            'User-Agent': UA,
-            'Accept': 'image/*,application/json,*/*'
-        }
+    const res = await axios.post('https://catbox.moe/user/api.php', form, {
+        headers: form.getHeaders(),
+        timeout: 30000
     });
 
-    const ct = String(res.headers['content-type'] || '').toLowerCase();
-    const isJson = ct.includes('application/json') || ct.includes('text/');
-
-    if (res.status >= 400) {
-        let msg = `HTTP ${res.status}`;
-        if (isJson) {
-            try {
-                const j = JSON.parse(Buffer.from(res.data).toString('utf8'));
-                msg = j.message || j.error || msg;
-            } catch (_) {}
-        }
-        const err = new Error('API: ' + truncate(typeof msg === 'string' ? msg : JSON.stringify(msg), 140));
-        err.status = res.status;
-        throw err;
+    if (!res.data || typeof res.data !== 'string' || !res.data.startsWith('http')) {
+        throw new Error('Image upload failed');
     }
-
-    // JSON response → contains URL
-    if (isJson) {
-        const txt = Buffer.from(res.data).toString('utf8');
-        let j = null;
-        try { j = JSON.parse(txt); } catch (_) {}
-        if (j) {
-            if (j.success === false) throw new Error('API: ' + (j.message || j.error || 'failed'));
-            const url = j.url || j.result || j.output || j.image || j.data?.url || j.data?.result || j.data?.output;
-            if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
-                return { type: 'url', value: url };
-            }
-            if (typeof j.data === 'string' && /^https?:\/\//i.test(j.data)) {
-                return { type: 'url', value: j.data };
-            }
-        }
-        throw new Error('API response invalid: ' + truncate(txt, 100));
-    }
-
-    // Binary image response
-    if (ct.startsWith('image/') || Buffer.isBuffer(res.data) && res.data.length > 1000) {
-        const buf = Buffer.from(res.data);
-        // check image magic bytes
-        const isJpg = buf[0] === 0xFF && buf[1] === 0xD8;
-        const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47;
-        const isWebp = buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP';
-        if (isJpg || isPng || isWebp) {
-            return { type: 'buffer', value: buf, mime: ct || 'image/jpeg' };
-        }
-    }
-
-    throw new Error('API එකෙන් image එකක් ලැබුණේ නෑ');
+    return res.data.trim();
 }
 
-async function fetchResultAsBuffer(result) {
-    if (result.type === 'buffer') return { buffer: result.value, mime: result.mime };
-    if (result.type === 'url') {
-        const res = await axios.get(result.value, {
-            responseType: 'arraybuffer',
-            timeout: 120000,
-            maxRedirects: 10,
-            validateStatus: () => true,
-            headers: { 'User-Agent': UA, 'Accept': 'image/*' }
-        });
-        if (res.status >= 400) throw new Error(`Result download failed (HTTP ${res.status})`);
-        const buf = Buffer.from(res.data);
-        const ct = String(res.headers['content-type'] || 'image/jpeg').split(';')[0];
-        if (!ct.startsWith('image/')) throw new Error('Result එක image එකක් නෙවෙයි');
-        return { buffer: buf, mime: ct };
+// API eken image buffer ekak hari JSON ({url / result ...}) ekak hari enna puluwan — dekama handle karanawa
+async function callUpscale(imageUrl, scale) {
+    const apiUrl =
+        `${API_BASE}?url=${encodeURIComponent(imageUrl)}&scale=${scale}&key=${API_KEY}`;
+
+    const res = await axios.get(apiUrl, {
+        headers: { 'User-Agent': UA, 'Accept': 'image/*,application/json' },
+        responseType: 'arraybuffer',
+        timeout: 120000,
+        validateStatus: () => true
+    });
+
+    const ctype = String(res.headers['content-type'] || '').toLowerCase();
+    const buf = Buffer.from(res.data);
+
+    // Direct image response
+    if (ctype.startsWith('image/') && res.status === 200) return buf;
+
+    // JSON response
+    let json = null;
+    try { json = JSON.parse(buf.toString('utf8')); } catch (e) {}
+
+    if (!json) throw new Error(`API error (HTTP ${res.status})`);
+
+    const outUrl =
+        json.url || json.result || json.image || json.output ||
+        (json.data && (json.data.url || json.data.result || json.data.image || json.data.output));
+
+    if (!outUrl || typeof outUrl !== 'string') {
+        throw new Error(json.message || json.error || `API error (HTTP ${res.status})`);
     }
-    throw new Error('Unknown result type');
+
+    const img = await axios.get(outUrl, {
+        headers: { 'User-Agent': UA },
+        responseType: 'arraybuffer',
+        timeout: 120000
+    });
+    return Buffer.from(img.data);
+}
+
+function parseArgs(args) {
+    let scale = DEFAULT_SCALE;
+    let url = null;
+
+    for (const a of args) {
+        if (/^https?:\/\/\S+$/i.test(a)) {
+            url = a;
+        } else {
+            const n = parseInt(String(a).replace(/x$/i, ''), 10);
+            if (!isNaN(n)) scale = n;
+        }
+    }
+    return { scale, url };
 }
 
 // ============================================
-// ===== HELP =====
-// ============================================
-function helpText(prefix) {
-    return (
-        `🎬 *${mono('IMAGE UPSCALER')}*\n${LINE}\n\n` +
-        `*${small('how to use')}:*\n` +
-        `1️⃣ photo එකකට *reply* කරන්න\n` +
-        `2️⃣ ${prefix}upscale type කරන්න\n\n` +
-        `*${small('scales')}:*\n` +
-        `• ${prefix}upscale       → 4x (default)\n` +
-        `• ${prefix}upscale 2     → 2x\n` +
-        `• ${prefix}upscale 4     → 4x\n\n` +
-        `*${small('limits')}:*\n` +
-        `• Max size : ${mono(fmtSize(MAX_FILE_BYTES))}\n` +
-        `• Cooldown : ${mono(COOLDOWN_MS / 1000 + 's')}\n\n` +
-        `*${small('aliases')}:* ${prefix}hd · ${prefix}4k · ${prefix}enhance` +
-        `\n\n${FOOTER}`
-    );
-}
-
-// ============================================
-// ===== MAIN CMD =====
+// ===== MAIN COMMAND: .upscale =====
 // ============================================
 cmd({
     pattern: 'upscale',
-    alias: ['hd', '4k', 'enhance', 'remini'],
-    desc: '🎬 Upscale replied photo using KCeY API',
+    desc: 'Upscale image quality (2x / 4x)',
     category: 'tools',
-    react: '🎬',
+    react: '🔍',
     filename: __filename
 },
-async (conn, mek, m, { from, reply, args, sender, prefix: PX }) => {
-    const prefix = PX || (config && config.PREFIX) || '.';
-    const userId = String(sender || mek.key?.participant || from || '').split('@')[0].split(':')[0];
-
-    const react = (e) => conn.sendMessage(from, { react: { text: e, key: mek.key } }).catch(() => {});
-    const edit = async (msg, text) => {
-        try { if (msg?.key) await conn.sendMessage(from, { text, edit: msg.key }); } catch (_) {}
-    };
-    const del = async (msg) => {
-        if (msg?.key) await conn.sendMessage(from, { delete: msg.key }).catch(() => {});
-    };
-
+async (conn, mek, m, { from, reply, args }) => {
     try {
-        const words = (args || []).map(String).filter(Boolean);
-        const first = (words[0] || '').toLowerCase();
+        const prefix = config.PREFIX || '.';
+        const { scale, url } = parseArgs(args || []);
 
-        // ===== Help =====
-        if (/^(help|h|\?)$/.test(first)) {
-            return reply(helpText(prefix));
-        }
-
-        // ===== Parse scale =====
-        let scale = DEFAULT_SCALE;
-        if (words[0] && /^[24]$/.test(words[0])) {
-            scale = parseInt(words[0], 10);
-        }
-
-        // ===== Get quoted media =====
-        const ctxInfo = m.msg?.contextInfo || m.message?.extendedTextMessage?.contextInfo;
-        if (!ctxInfo?.quotedMessage) {
+        if (!ALLOWED_SCALES.includes(scale)) {
             return reply(
-                `❌ *${mono('NO MEDIA')}*\n${LINE}\n\n` +
-                `Photo එකකට *reply* කරලා ${prefix}upscale කරන්න.\n\n` +
-                `උදා: photo එකට reply → ${prefix}upscale 4` +
-                `\n\n${FOOTER}`
+                `❌ *ɪɴᴠᴀʟɪᴅ ꜱᴄᴀʟᴇ*\n${LINE}\n\n` +
+                `ʏᴏᴜ ɢᴀᴠᴇ: *${scale}*\n` +
+                `ᴀʟʟᴏᴡᴇᴅ: ${ALLOWED_SCALES.map(s => s + 'x').join(' • ')}\n\n` +
+                `*ᴇxᴀᴍᴘʟᴇ:*\n${prefix}upscale 4` +
+                FOOT
             );
         }
 
-        const qMsg = ctxInfo.quotedMessage;
-        const imageMsg = qMsg.imageMessage;
+        // ===== Find image source (quoted > own message) =====
+        const quoted = (m.quoted && Object.keys(m.quoted).length > 0) ? m.quoted : null;
+        const src = quoted || m;
 
-        if (!imageMsg) {
+        const hasImage = !!(src && (
+            src.imageMessage ||
+            (src.documentMessage && src.documentMessage.mimetype?.startsWith('image/'))
+        ));
+
+        if (!hasImage && !url) {
             return reply(
-                `❌ *${mono('NOT AN IMAGE')}*\n${LINE}\n\n` +
-                `Reply කරපු එකේ photo එකක් නෑ.\n` +
-                `(video, sticker, text වැඩ කරන්නේ නෑ)` +
-                `\n\n${FOOTER}`
+                `🔍 *ɪᴍᴀɢᴇ ᴜᴘꜱᴄᴀʟᴇʀ*\n${LINE}\n\n` +
+                `*ᴜꜱᴀɢᴇ:*\n` +
+                `${prefix}upscale  _(image ekakata reply)_\n` +
+                `${prefix}upscale 2\n` +
+                `${prefix}upscale 4\n` +
+                `${prefix}upscale <image_url> 4\n\n` +
+                `*ꜱᴄᴀʟᴇꜱ:*\n` +
+                `${ALLOWED_SCALES.map(s => s + 'x').join(' • ')}\n\n` +
+                `*ᴅᴇꜰᴀᴜʟᴛ:*\n${DEFAULT_SCALE}x` +
+                FOOT
             );
         }
 
-        // ===== Cooldown =====
-        const left = coolLeft(userId, COOLDOWN_MS);
-        if (left) return reply(`⏱️ තව *${left}s* ඉන්න.`);
-        if (busyUsers.has(userId)) return reply(`⏳ කලින් request එක තාම process වෙනවා.`);
-
-        // ===== File size =====
-        const fileSize = imageMsg.fileLength
-            ? (typeof imageMsg.fileLength === 'number' ? imageMsg.fileLength : parseInt(imageMsg.fileLength, 10))
-            : 0;
-        if (fileSize > MAX_FILE_BYTES) {
-            return reply(
-                `❌ *${mono('FILE TOO BIG')}*\n${LINE}\n\n` +
-                `Size : ${mono(fmtSize(fileSize))}\n` +
-                `Max  : ${mono(fmtSize(MAX_FILE_BYTES))}` +
-                `\n\n${FOOTER}`
-            );
-        }
-
-        busyUsers.add(userId);
-        coolSet(userId);
-
-        await react('⏳');
+        await conn.sendMessage(from, { react: { text: '⏳', key: mek.key } }).catch(() => {});
         const loading = await reply(
-            `🎬 *${mono('UPSCALING...')}*\n${LINE}\n\n` +
-            `📊 Scale : ${mono(scale + 'x')}\n` +
-            `⏳ Photo එක download කරනවා...`
+            `🔄 *ᴜᴘꜱᴄᴀʟɪɴɢ...*\n${LINE}\n\n` +
+            `📈 ꜱᴄᴀʟᴇ: *${scale}x*\n` +
+            `⏳ ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ, ᴍᴀʏ ᴛᴀᴋᴇ ᴀ ᴡʜɪʟᴇ`
         );
 
-        let release = null;
-        let localPath = null;
-
         try {
-            release = await acquireSlot();
+            let imageUrl = url;
 
-            // ===== Download from WhatsApp =====
-            const dl = await downloadMedia(conn, imageMsg, 'image');
-            localPath = dl.path;
+            // ===== Download + upload to get a public URL =====
+            if (!imageUrl) {
+                const media = await downloadMediaMessage(src, 'buffer', {});
+                if (!media || media.length < 100) {
+                    throw new Error('Failed to download image');
+                }
+                imageUrl = await uploadToCatbox(Buffer.from(media));
+            }
 
-            await edit(loading,
-                `🎬 *${mono('UPSCALING...')}*\n${LINE}\n\n` +
-                `📊 Scale : ${mono(scale + 'x')}\n` +
-                `📦 Size : ${mono(fmtSize(dl.bytes))}\n` +
-                `☁️ Upload කරනවා...`
-            );
+            // ===== Upscale =====
+            const outBuffer = await callUpscale(imageUrl, scale);
 
-            // ===== Upload to temp host =====
-            await react('📤');
-            const imageUrl = await uploadToTempHost(localPath);
+            if (!outBuffer || outBuffer.length < 100) {
+                throw new Error('Empty result from API');
+            }
 
-            await edit(loading,
-                `🎬 *${mono('UPSCALING...')}*\n${LINE}\n\n` +
-                `📊 Scale : ${mono(scale + 'x')}\n` +
-                `📦 Size : ${mono(fmtSize(dl.bytes))}\n` +
-                `🎨 AI එකෙන් upscale කරනවා...`
-            );
-
-            // ===== Call KCeY API =====
-            await react('🎨');
-            const result = await callUpscale(imageUrl, scale);
-            const final = await fetchResultAsBuffer(result);
-
-            // ===== Send back =====
+            const sizeMB = (outBuffer.length / (1024 * 1024)).toFixed(2);
             const caption =
-                `✅ *${mono('UPSCALE DONE')}*\n${LINE}\n\n` +
-                `📊 Scale : ${mono(scale + 'x')}\n` +
-                `📦 Size : ${mono(fmtSize(final.buffer.length))}\n\n` +
-                `${FOOTER}`;
+                `✅ *ɪᴍᴀɢᴇ ᴜᴘꜱᴄᴀʟᴇᴅ!*\n${LINE}\n\n` +
+                `📈 ꜱᴄᴀʟᴇ: *${scale}x*\n` +
+                `📦 ꜱɪᴢᴇ: *${sizeMB} MB*` +
+                FOOT;
 
+            // Preview (WhatsApp compress karanawa) + original quality document ekak
+            await conn.sendMessage(from, { image: outBuffer, caption }, { quoted: mek });
             await conn.sendMessage(from, {
-                image: final.buffer,
-                mimetype: final.mime || 'image/jpeg',
-                caption
-            }, { quoted: mek });
+                document: outBuffer,
+                mimetype: 'image/png',
+                fileName: `upscaled_${scale}x_${Date.now()}.png`
+            }, { quoted: mek }).catch(() => {});
 
-            await del(loading);
-            await react('✅');
+            await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
+            if (loading && loading.key) {
+                await conn.sendMessage(from, { delete: loading.key }).catch(() => {});
+            }
 
-        } catch (e) {
-            console.error('[UPSCALE] error:', e.message);
-            let msg = e.message || 'Unknown error';
-            if (e.status === 401 || e.status === 403) msg = 'API key එක වැරදි හෝ expire';
-            else if (e.status === 429) msg = 'Rate limit — ටිකකින් නැවත try කරන්න';
-            else if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED/.test(msg)) msg = 'Network error — internet check කරන්න';
-
-            await edit(loading,
-                `❌ *${mono('FAILED')}*\n${LINE}\n\n${mono(truncate(msg, 150))}\n\n${FOOTER}`
-            ).catch(() => {});
-            await react('❌');
-        } finally {
-            rmQuiet(localPath);
-            if (release) release();
-            busyUsers.delete(userId);
+        } catch (error) {
+            console.error('❌ UPSCALE ERROR:', error);
+            await conn.sendMessage(from, { react: { text: '❌', key: mek.key } }).catch(() => {});
+            await reply(
+                `❌ *ᴜᴘꜱᴄᴀʟᴇ ꜰᴀɪʟᴇᴅ*\n${LINE}\n\n` +
+                `\`${error.message}\`\n\n` +
+                `*ᴛɪᴘꜱ:*\n` +
+                `• Valid image ekak denna\n` +
+                `• Podi image ekak / kuda scale ekak try karanna\n` +
+                `• API eka busy wenna puluwan, poddak inna` +
+                FOOT
+            );
         }
 
     } catch (error) {
-        console.error('❌ UPSCALE outer error:', error.message);
-        await reply(`❌ ${truncate(error.message, 120)}`).catch(() => {});
+        console.error('❌ UPSCALE ERROR:', error);
+        return reply(`❌ *ᴇʀʀᴏʀ*\n${LINE}\n\n\`${error.message}\`` + FOOT);
     }
 });
 
-module.exports = {
-    helpText,
-    callUpscale,
-    uploadToTempHost
-};
