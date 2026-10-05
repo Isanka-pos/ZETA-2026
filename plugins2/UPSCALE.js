@@ -291,15 +291,9 @@ async (conn, mek, m, { from, reply, args }) => {
                 `📦 ꜱɪᴢᴇ: *${sizeMB} MB*` +
                 FOOT;
 
-            // Preview (WhatsApp compress karanawa) + original quality document ekak
+            // Upscaled image eka yawanawa
             clearInterval(ticker);
-            // Preview eka issellama yawala, document eka passe (parallel nathuwa — preview eka kalin enna)
             await conn.sendMessage(from, { image: outBuffer, caption: caption + `\n⏱️ ᴛɪᴍᴇ: *${elapsed()}s*` }, { quoted: mek });
-            conn.sendMessage(from, {
-                document: outBuffer,
-                mimetype: 'image/png',
-                fileName: `upscaled_${scale}x_${Date.now()}.png`
-            }, { quoted: mek }).catch(() => {});
 
             await conn.sendMessage(from, { react: { text: '✅', key: mek.key } }).catch(() => {});
             if (loading && loading.key) {
