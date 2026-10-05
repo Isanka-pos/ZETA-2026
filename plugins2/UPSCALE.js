@@ -1,5 +1,5 @@
 // plugins2/UPSCALE.js
-// Image Upscaler — API: api.kcey.online (/api/upscale) by @KCeY
+// Image Upscaler — API: whiteshadow-x-api.onrender.com (/api/ai/imgupscale)
 // Usage: reply to an image with  .upscale  /  .upscale 2  /  .upscale 4
 //        or  .upscale <image_url> [scale]
 
@@ -14,14 +14,14 @@ try { config = require('../config'); } catch (e) {}
 // ============================================
 // ===== CONFIGURATION =====
 // ============================================
-const API_BASE = 'https://api.kcey.online/api/upscale';
-const API_KEY =
-    process.env.KCEY_API_KEY ||
-    config.KCEY_API_KEY ||
-    'kcey_b1996245b13ef54fd0dc172be6b2177d1ab3';
+const API_BASE = 'https://whiteshadow-x-api.onrender.com/api/ai/imgupscale';
+const API_TOKEN =
+    process.env.UPSCALE_API_TOKEN ||
+    config.UPSCALE_API_TOKEN ||
+    'aWK0z4';
 
-const ALLOWED_SCALES = [2, 3, 4, 6, 8];
-const DEFAULT_SCALE = 4;
+const ALLOWED_SCALES = [2, 3, 4];
+const DEFAULT_SCALE = 2;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
 const LINE = '━━━━━━━━━━━━━━━';
@@ -49,12 +49,12 @@ async function uploadToCatbox(buffer) {
 // API eken image buffer ekak hari JSON ({url / result ...}) ekak hari enna puluwan — dekama handle karanawa
 async function callUpscale(imageUrl, scale) {
     const apiUrl =
-        `${API_BASE}?url=${encodeURIComponent(imageUrl)}&scale=${scale}&key=${API_KEY}`;
+        `${API_BASE}?url=${encodeURIComponent(imageUrl)}&scale=${scale}&apitoken=${API_TOKEN}`;
 
     const res = await axios.get(apiUrl, {
         headers: { 'User-Agent': UA, 'Accept': 'image/*,application/json' },
         responseType: 'arraybuffer',
-        timeout: 120000,
+        timeout: 180000,
         validateStatus: () => true
     });
 
@@ -70,9 +70,9 @@ async function callUpscale(imageUrl, scale) {
 
     if (!json) throw new Error(`API error (HTTP ${res.status})`);
 
-    const outUrl =
-        json.url || json.result || json.image || json.output ||
-        (json.data && (json.data.url || json.data.result || json.data.image || json.data.output));
+    const pick = (o) => o && (o.url || o.result || o.image || o.output || o.upscaled || o.upscaled_url || o.imageUrl || o.image_url);
+    let outUrl = pick(json) || pick(json.data) || pick(json.result);
+    if (outUrl && typeof outUrl === 'object') outUrl = pick(outUrl);
 
     if (!outUrl || typeof outUrl !== 'string') {
         throw new Error(json.message || json.error || `API error (HTTP ${res.status})`);
@@ -215,4 +215,3 @@ async (conn, mek, m, { from, reply, args }) => {
         return reply(`❌ *ᴇʀʀᴏʀ*\n${LINE}\n\n\`${error.message}\`` + FOOT);
     }
 });
-
