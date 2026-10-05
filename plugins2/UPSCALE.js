@@ -6,7 +6,7 @@
 const { cmd } = require('../command');
 const axios = require('axios');
 const FormData = require('form-data');
-const { downloadMediaMessage } = require('@whiskeysockets/baileys');
+const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
 let config = {};
 try { config = require('../config'); } catch (e) {}
@@ -24,12 +24,46 @@ const ALLOWED_SCALES = [2, 3, 4];
 const DEFAULT_SCALE = 2;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 
+// Render free tier eka idle unama sleep wenawa (cold start = 30-60s). Boot eke + minute 10n 10ta ping karala awake rakinawa.
+const KEEP_WARM = true;
+const WARM_URL = 'https://whiteshadow-x-api.onrender.com/';
+const WARM_EVERY_MS = 10 * 60 * 1000;
+
 const LINE = '━━━━━━━━━━━━━━━';
 const FOOT = '\n\n⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ ᴢᴇᴛᴀ-ᴍᴅ';
 
 // ============================================
 // ===== HELPERS =====
 // ============================================
+async function warmUp() {
+    try { await axios.get(WARM_URL, { timeout: 60000, validateStatus: () => true }); } catch (e) {}
+}
+if (KEEP_WARM) {
+    warmUp();
+    setInterval(warmUp, WARM_EVERY_MS).unref();
+}
+
+
+// Message eke (quoted / own) image eka thiyenawada kiyala balala, {msg, kind} return karanawa
+function getImageSource(src) {
+    if (!src || !src.msg) return null;
+    const type = src.type === 'viewOnceMessage' ? src.msg.type : src.type;
+
+    if (type === 'imageMessage') return { msg: src.msg, kind: 'image' };
+    if (type === 'documentMessage' && String(src.msg.mimetype || '').startsWith('image/')) {
+        return { msg: src.msg, kind: 'document' };
+    }
+    return null;
+}
+
+// Direct stream eken download — temp file nathuwa (lib/msg.js eke download() eka "undefined.jpg" ekata liyanawa)
+async function downloadImage(source) {
+    const stream = await downloadContentFromMessage(source.msg, source.kind);
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    return Buffer.concat(chunks);
+}
+
 async function uploadToCatbox(buffer) {
     const form = new FormData();
     form.append('reqtype', 'fileupload');
@@ -51,12 +85,19 @@ async function callUpscale(imageUrl, scale) {
     const apiUrl =
         `${API_BASE}?url=${encodeURIComponent(imageUrl)}&scale=${scale}&apitoken=${API_TOKEN}`;
 
-    const res = await axios.get(apiUrl, {
+    const doReq = () => axios.get(apiUrl, {
         headers: { 'User-Agent': UA, 'Accept': 'image/*,application/json' },
         responseType: 'arraybuffer',
         timeout: 180000,
         validateStatus: () => true
     });
+
+    let res = await doReq();
+    // Server sleep nam 502/503/504 enawa — ekapaara aye try
+    if ([502, 503, 504].includes(res.status)) {
+        await new Promise(r => setTimeout(r, 4000));
+        res = await doReq();
+    }
 
     const ctype = String(res.headers['content-type'] || '').toLowerCase();
     const buf = Buffer.from(res.data);
@@ -128,12 +169,8 @@ async (conn, mek, m, { from, reply, args }) => {
 
         // ===== Find image source (quoted > own message) =====
         const quoted = (m.quoted && Object.keys(m.quoted).length > 0) ? m.quoted : null;
-        const src = quoted || m;
-
-        const hasImage = !!(src && (
-            src.imageMessage ||
-            (src.documentMessage && src.documentMessage.mimetype?.startsWith('image/'))
-        ));
+        const imgSource = getImageSource(quoted) || getImageSource(m);
+        const hasImage = !!imgSource;
 
         if (!hasImage && !url) {
             return reply(
@@ -157,20 +194,36 @@ async (conn, mek, m, { from, reply, args }) => {
             `⏳ ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ, ᴍᴀʏ ᴛᴀᴋᴇ ᴀ ᴡʜɪʟᴇ`
         );
 
+        const t0 = Date.now();
+        const elapsed = () => Math.round((Date.now() - t0) / 1000);
+        const ticker = setInterval(() => {
+            if (!loading || !loading.key) return;
+            conn.sendMessage(from, {
+                text:
+                    `🔄 *ᴜᴘꜱᴄᴀʟɪɴɢ...*\n${LINE}\n\n` +
+                    `📈 ꜱᴄᴀʟᴇ: *${scale}x*\n` +
+                    `⏱️ ᴇʟᴀᴘꜱᴇᴅ: *${elapsed()}s*\n` +
+                    `⏳ ꜱᴇʀᴠᴇʀ ᴇᴋᴀ ꜱʟᴏᴡ ᴡᴇɴᴀ ꜱᴜʟᴜ ᴘᴏᴅᴅᴀᴋ ɪɴɴᴀ`,
+                edit: loading.key
+            }).catch(() => {});
+        }, 10000);
+
         try {
             let imageUrl = url;
 
             // ===== Download + upload to get a public URL =====
             if (!imageUrl) {
-                const media = await downloadMediaMessage(src, 'buffer', {});
+                const media = await downloadImage(imgSource);
                 if (!media || media.length < 100) {
                     throw new Error('Failed to download image');
                 }
-                imageUrl = await uploadToCatbox(Buffer.from(media));
+                imageUrl = await uploadToCatbox(media);
             }
+            const tUpload = elapsed();
 
             // ===== Upscale =====
             const outBuffer = await callUpscale(imageUrl, scale);
+            console.log(`⏱️ UPSCALE timing: upload ${tUpload}s, api ${elapsed() - tUpload}s, total ${elapsed()}s`);
 
             if (!outBuffer || outBuffer.length < 100) {
                 throw new Error('Empty result from API');
@@ -184,8 +237,10 @@ async (conn, mek, m, { from, reply, args }) => {
                 FOOT;
 
             // Preview (WhatsApp compress karanawa) + original quality document ekak
-            await conn.sendMessage(from, { image: outBuffer, caption }, { quoted: mek });
-            await conn.sendMessage(from, {
+            clearInterval(ticker);
+            // Preview eka issellama yawala, document eka passe (parallel nathuwa — preview eka kalin enna)
+            await conn.sendMessage(from, { image: outBuffer, caption: caption + `\n⏱️ ᴛɪᴍᴇ: *${elapsed()}s*` }, { quoted: mek });
+            conn.sendMessage(from, {
                 document: outBuffer,
                 mimetype: 'image/png',
                 fileName: `upscaled_${scale}x_${Date.now()}.png`
@@ -197,6 +252,7 @@ async (conn, mek, m, { from, reply, args }) => {
             }
 
         } catch (error) {
+            clearInterval(ticker);
             console.error('❌ UPSCALE ERROR:', error);
             await conn.sendMessage(from, { react: { text: '❌', key: mek.key } }).catch(() => {});
             await reply(
