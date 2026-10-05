@@ -64,20 +64,73 @@ async function downloadImage(source) {
     return Buffer.concat(chunks);
 }
 
-async function uploadToCatbox(buffer) {
-    const form = new FormData();
-    form.append('reqtype', 'fileupload');
-    form.append('fileToUpload', buffer, 'image.jpg');
-
-    const res = await axios.post('https://catbox.moe/user/api.php', form, {
-        headers: form.getHeaders(),
-        timeout: 30000
-    });
-
-    if (!res.data || typeof res.data !== 'string' || !res.data.startsWith('http')) {
-        throw new Error('Image upload failed');
+// Upload hosts — ekak fail unoth (e.g. catbox eka Heroku IP block karala 412 denawa) next ekata yanawa
+const UPLOAD_HOSTS = [
+    {
+        name: 'litterbox',
+        run: async (buffer) => {
+            const form = new FormData();
+            form.append('reqtype', 'fileupload');
+            form.append('time', '1h');
+            form.append('fileToUpload', buffer, 'image.jpg');
+            const res = await axios.post('https://litterbox.catbox.moe/resources/internals/api.php', form, {
+                headers: { ...form.getHeaders(), 'User-Agent': UA }, timeout: 45000
+            });
+            return typeof res.data === 'string' ? res.data.trim() : '';
+        }
+    },
+    {
+        name: 'catbox',
+        run: async (buffer) => {
+            const form = new FormData();
+            form.append('reqtype', 'fileupload');
+            form.append('fileToUpload', buffer, 'image.jpg');
+            const res = await axios.post('https://catbox.moe/user/api.php', form, {
+                headers: { ...form.getHeaders(), 'User-Agent': UA }, timeout: 45000
+            });
+            return typeof res.data === 'string' ? res.data.trim() : '';
+        }
+    },
+    {
+        name: 'uguu',
+        run: async (buffer) => {
+            const form = new FormData();
+            form.append('files[]', buffer, { filename: 'image.jpg', contentType: 'image/jpeg' });
+            const res = await axios.post('https://uguu.se/upload', form, {
+                headers: { ...form.getHeaders(), 'User-Agent': UA }, timeout: 45000
+            });
+            const d = res.data;
+            return d && d.files && d.files[0] ? d.files[0].url : '';
+        }
+    },
+    {
+        name: 'tmpfiles',
+        run: async (buffer) => {
+            const form = new FormData();
+            form.append('file', buffer, { filename: 'image.jpg', contentType: 'image/jpeg' });
+            const res = await axios.post('https://tmpfiles.org/api/v1/upload', form, {
+                headers: { ...form.getHeaders(), 'User-Agent': UA }, timeout: 45000
+            });
+            const u = res.data && res.data.data && res.data.data.url;
+            return u ? u.replace('tmpfiles.org/', 'tmpfiles.org/dl/') : '';
+        }
     }
-    return res.data.trim();
+];
+
+async function uploadImage(buffer) {
+    const errors = [];
+    for (const host of UPLOAD_HOSTS) {
+        try {
+            const link = await host.run(buffer);
+            if (link && /^https?:\/\//i.test(link)) return link;
+            errors.push(`${host.name}: bad response`);
+        } catch (e) {
+            const st = e.response && e.response.status;
+            errors.push(`${host.name}: ${st ? 'HTTP ' + st : e.message}`);
+        }
+        console.log('⚠️ UPSCALE upload fallback ->', errors[errors.length - 1]);
+    }
+    throw new Error('Upload failed (' + errors.join(' | ') + ')');
 }
 
 // API eken image buffer ekak hari JSON ({url / result ...}) ekak hari enna puluwan — dekama handle karanawa
@@ -122,8 +175,10 @@ async function callUpscale(imageUrl, scale) {
     const img = await axios.get(outUrl, {
         headers: { 'User-Agent': UA },
         responseType: 'arraybuffer',
-        timeout: 120000
+        timeout: 120000,
+        validateStatus: () => true
     });
+    if (img.status !== 200) throw new Error(`Result download failed (HTTP ${img.status})`);
     return Buffer.from(img.data);
 }
 
@@ -217,7 +272,7 @@ async (conn, mek, m, { from, reply, args }) => {
                 if (!media || media.length < 100) {
                     throw new Error('Failed to download image');
                 }
-                imageUrl = await uploadToCatbox(media);
+                imageUrl = await uploadImage(media);
             }
             const tUpload = elapsed();
 
