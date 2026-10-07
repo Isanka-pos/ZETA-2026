@@ -5,6 +5,7 @@
 //   .ytpp https://www.youtube.com/@darkshadow_zap
 //   .ytpp @darkshadow_zap
 //   .ytpp darkshadow_zap banner      -> banner ekath ekka yawanawa (API eken denawa nam)
+//   .ytpp @channel debug             -> API eken ena raw response eka pennanawa
 
 const { cmd } = require('../command');
 const axios = require('axios');
@@ -149,28 +150,50 @@ function collectImages(pairs, keyPriority) {
     return [...new Set(found)];
 }
 
-const PROFILE_KEYS = ['avatar', 'avatarurl', 'avatar_url', 'profile', 'profilepic', 'profile_pic', 'profileimage', 'profile_image',
+const PROFILE_KEYS = ['ultrahd', 'ultra_hd', 'highres', 'high_res', 'hd', 'avatar', 'avatarurl', 'avatar_url', 'profile', 'profilepic', 'profile_pic', 'profileimage', 'profile_image',
     'profilepicture', 'profile_picture', 'pfp', 'picture', 'pic', 'thumbnail', 'thumbnails', 'thumb', 'image', 'img', 'icon', 'logo', 'photo', 'url', 'download', 'link'];
 const BANNER_KEYS = ['banner', 'bannerurl', 'banner_url', 'cover', 'coverimage', 'cover_image', 'header', 'headerimage'];
 
-async function downloadImage(src) {
+// ggpht / googleusercontent avatar walata size param (=s88-c-k...) -> =s800 (HD)
+function hdVariant(u) {
+    if (!isHttpUrl(u)) return null;
+    if (!/(ggpht|googleusercontent)\.com/i.test(u)) return null;
+    const m = u.match(/=s(\d+)[^/?#]*$/i);
+    if (!m || Number(m[1]) >= 800) return null;
+    return u.replace(/=s\d+[^/?#]*$/i, '=s800');
+}
+
+async function downloadOne(src) {
     if (isDataImage(src)) {
         const buf = Buffer.from(src.replace(/^data:image\/[a-z+.-]+;base64,/i, ''), 'base64');
         return isImage(buf) ? buf : null;
     }
     try {
         const res = await axios.get(src, {
-            headers: { 'User-Agent': UA, 'Accept': 'image/*,*/*' },
+            headers: { 'User-Agent': UA, 'Accept': 'image/*,*/*', 'Referer': 'https://www.youtube.com/' },
             responseType: 'arraybuffer',
             timeout: 30000,
             maxContentLength: MAX_IMAGE_BYTES,
+            maxRedirects: 5,
             validateStatus: () => true
         });
         const buf = Buffer.from(res.data);
-        return res.status === 200 && isImage(buf) ? buf : null;
+        if (res.status === 200 && isImage(buf)) return buf;
+        console.log(`⚠️ YTPP image candidate rejected: ${src.slice(0, 120)} (HTTP ${res.status}, ${res.headers['content-type'] || 'no ctype'}, ${buf.length}b)`);
+        return null;
     } catch (e) {
+        console.log(`⚠️ YTPP image candidate error: ${src.slice(0, 120)} (${e.message})`);
         return null;
     }
+}
+
+async function downloadImage(src) {
+    const hd = hdVariant(src);
+    if (hd) {
+        const b = await downloadOne(hd);
+        if (b) return b;
+    }
+    return downloadOne(src);
 }
 
 async function firstWorkingImage(candidates) {
@@ -208,7 +231,7 @@ async function requestProfile(channelUrl) {
 
             // API eken kelinma image ekak awoth
             if (res.status === 200 && isImage(buf)) {
-                return { direct: buf, info: {}, profileCandidates: [], bannerCandidates: [] };
+                return { direct: buf, info: {}, profileCandidates: [], bannerCandidates: [], raw: { note: 'binary image response', bytes: buf.length } };
             }
 
             let json = null;
@@ -228,9 +251,20 @@ async function requestProfile(channelUrl) {
             const root = json.result != null ? json.result : (json.data != null ? json.data : json);
             const pairs = walk(root);
 
-            const profileCandidates = collectImages(pairs, PROFILE_KEYS);
-            const bannerCandidates = collectImages(pairs, BANNER_KEYS)
-                .filter(u => !profileCandidates.includes(u) || BANNER_KEYS.length);
+            const bannerCandidates = collectImages(pairs, BANNER_KEYS);
+            const priorityProfile = collectImages(pairs, PROFILE_KEYS);
+
+            // Key nama ganan nogalapuna URL walata fallback: response eke thiyena anith http URL / data-image okkoma
+            const anyUrls = [];
+            for (const [, v] of pairs) {
+                if (typeof v !== 'string') continue;
+                if (!(isHttpUrl(v) || isDataImage(v))) continue;
+                if (v === channelUrl || /^https?:\/\/(www\.|m\.)?youtube\.com\/(@|channel|c|user)/i.test(v)) continue;
+                if (bannerCandidates.includes(v) || priorityProfile.includes(v)) continue;
+                anyUrls.push(v);
+            }
+            const imgLike = (u) => /(ggpht|googleusercontent|ytimg|yt3)\.|\.(jpe?g|png|webp|gif)(\?|$)|^data:image/i.test(u);
+            const profileCandidates = [...new Set([...priorityProfile, ...anyUrls.filter(imgLike), ...anyUrls.filter(u => !imgLike(u))])];
 
             const info = {
                 title: pickField(pairs, ['title', 'name', 'channelname', 'channel_name', 'channeltitle']),
@@ -249,7 +283,7 @@ async function requestProfile(channelUrl) {
                 throw new Error('API returned no profile data');
             }
 
-            return { direct: null, info, profileCandidates, bannerCandidates };
+            return { direct: null, info, profileCandidates, bannerCandidates, raw: json };
 
         } catch (e) {
             lastErr = e;
@@ -270,6 +304,10 @@ async function getProfile(channelUrl) {
             const r = await requestProfile(channelUrl);
             const image = r.direct || await firstWorkingImage(r.profileCandidates);
             const banner = r.direct ? null : await firstWorkingImage(r.bannerCandidates.filter(u => !r.profileCandidates.slice(0, 1).includes(u)));
+            if (!image) {
+                console.log('⚠️ YTPP no profile image. candidates:', JSON.stringify(r.profileCandidates).slice(0, 300),
+                    '| raw:', JSON.stringify(r.raw).slice(0, 500));
+            }
             if (!image && !Object.values(r.info).some(Boolean)) {
                 throw new Error('Could not get profile image from API');
             }
@@ -326,7 +364,8 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         const raw = Array.isArray(args) ? args : [];
 
         const wantBanner = raw.some(a => /^banner$/i.test(a));
-        let input = raw.filter(a => !/^banner$/i.test(a)).join(' ').trim();
+        const wantDebug = raw.some(a => /^debug$/i.test(a));
+        let input = raw.filter(a => !/^(banner|debug)$/i.test(a)).join(' ').trim();
 
         // reply karapu message eke link ekath use karanna puluwan
         if (!input && m && m.quoted) {
@@ -374,8 +413,21 @@ async (conn, mek, m, { from, reply, args, sender }) => {
         await conn.sendMessage(from, { react: { text: '⏳', key: mek.key } }).catch(() => {});
 
         try {
+            // debug mode: API eken ena raw response eka chat ekata yawanawa (format eka balanna)
+            if (wantDebug) {
+                const r = await requestProfile(channelUrl);
+                const txt = JSON.stringify(r.raw, null, 1).replace(API_KEY, '***');
+                await conn.sendMessage(from, { react: { text: '🛠️', key: mek.key } }).catch(() => {});
+                return reply(
+                    `🛠️ *ʀᴀᴡ ᴀᴘɪ ʀᴇꜱᴘᴏɴꜱᴇ*\n${LINE}\n\n` +
+                    '```' + txt.slice(0, 1800) + (txt.length > 1800 ? '\n...(truncated)' : '') + '```\n\n' +
+                    `*ᴄᴀɴᴅɪᴅᴀᴛᴇꜱ:* ${r.profileCandidates.length}` + FOOT
+                );
+            }
+
             const data = await getProfile(channelUrl);
-            const caption = buildCaption(data.info, channelUrl);
+            let caption = buildCaption(data.info, channelUrl);
+            if (!data.image) caption = caption.replace(FOOT, `\n\n⚠️ _Profile image eka download karaganna ba. \`${prefix}ytpp ${input} debug\` danna._${FOOT}`);
 
             if (data.image) {
                 await conn.sendMessage(from, { image: data.image, caption, mimetype: mimeOf(data.image) }, { quoted: mek });
