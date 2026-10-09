@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zeta GF · Usage</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#020204; --purple:#7B2CBF; --cyan:#00F5FF; --pink:#FF3D9A; }
+  * { font-family:'Plus Jakarta Sans',sans-serif; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  html, body { background:var(--bg); color:#fff; min-height:100vh; min-height:100dvh; }
+  body { position:relative; overflow-x:hidden; padding: env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0); }
+
+  .grid-overlay {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background-image: linear-gradient(rgba(255,255,255,0.022) 1px, transparent 1px),
+                         linear-gradient(90deg, rgba(255,255,255,0.022) 1px, transparent 1px);
+      background-size: 38px 38px;
+      -webkit-mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 25%, transparent 88%);
+      mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 25%, transparent 88%);
+  }
+  .grain-overlay {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.03;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .glow { position: fixed; z-index:0; pointer-events:none; border-radius:9999px; filter:blur(110px); animation: float 12s ease-in-out infinite; }
+  @keyframes float { 0%,100% { transform: translate(0,0); } 50% { transform: translate(20px,25px); } }
+
+  .card { position:relative; z-index:1; background:rgba(255,255,255,0.022); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); border:1px solid rgba(255,255,255,0.075); border-radius:18px; box-shadow: 0 25px 60px -25px rgba(0,0,0,0.9), inset 0 1px 1px rgba(255,255,255,0.035); transition: border-color .25s, transform .25s; }
+  .card:hover { border-color:rgba(0,245,255,0.22); }
+  .card-lift:hover { transform: translateY(-2px); }
+
+  .stat-card { position:relative; z-index:1; overflow:hidden; }
+  .stat-card::after { content:""; position:absolute; right:-20px; top:-20px; width:90px; height:90px; border-radius:9999px; filter:blur(30px); opacity:.5; }
+  .stat-card.c1::after { background:var(--cyan); }
+  .stat-card.c2::after { background:var(--purple); }
+  .stat-card.c3::after { background:#00FF87; }
+  .stat-card.c4::after { background:var(--pink); }
+
+  .icon-badge { width:30px; height:30px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:14px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); }
+  .avatar-ring { width:100px; height:100px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 30%, rgba(255,61,154,0.16), transparent 70%); border:2px solid rgba(255,61,154,0.4); box-shadow:0 0 0 6px rgba(255,61,154,0.05), 0 0 40px -6px rgba(255,61,154,0.35); overflow:hidden; }
+
+  .btn { border-radius:11px; padding:9px 15px; font-weight:700; font-size:12px; transition:.15s; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; border:none; }
+  .btn:active { transform: scale(0.96); }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
+  .btn-cyan { background:linear-gradient(90deg,var(--pink),#c2247f); color:#1a0011; box-shadow:0 8px 20px rgba(255,61,154,0.14); }
+  .btn-cyan:hover { filter:brightness(1.1); box-shadow:0 8px 24px rgba(255,61,154,0.22); }
+  .btn-outline { border:1px solid rgba(255,255,255,0.15); color:#ddd; background:rgba(255,255,255,0.02); }
+  .btn-outline:hover { border-color:var(--pink); color:var(--pink); }
+  .btn-outline.active { border-color:var(--pink); color:var(--pink); background:rgba(255,61,154,0.08); }
+
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .dot-on { background:#00FF87; box-shadow:0 0 10px #00FF87; animation: pulse 2s ease-in-out infinite; }
+  .dot-off { background:#ff4d4d; box-shadow:0 0 10px #ff4d4d; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
+
+  input, textarea, select { background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.1); color:#fff; border-radius:10px; padding:9px 12px; font-size:12px; transition: border-color .15s, box-shadow .15s; }
+  input:focus, textarea:focus, select:focus { outline:none; border-color:var(--pink); box-shadow:0 0 0 3px rgba(255,61,154,0.08); }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.15); border-radius:4px; }
+
+  .row { position:relative; z-index:1; }
+  .avatar-badge { width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:800; background:linear-gradient(135deg, rgba(255,61,154,.35), rgba(0,245,255,.25)); border:1px solid rgba(255,255,255,0.12); flex-shrink:0; }
+
+  .rank-badge { width:22px; height:22px; border-radius:7px; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:800; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.08); flex-shrink:0; }
+  .rank-badge.top1 { background:linear-gradient(135deg,#FFD700,#FFA500); color:#1a1200; border-color:transparent; }
+  .rank-badge.top2 { background:linear-gradient(135deg,#E0E0E0,#A8A8A8); color:#1a1a1a; border-color:transparent; }
+  .rank-badge.top3 { background:linear-gradient(135deg,#CD7F32,#A05A2C); color:#1a0f00; border-color:transparent; }
+
+  .section-label { font-size:10px; letter-spacing:.18em; text-transform:uppercase; color:rgba(255,255,255,0.35); font-weight:700; }
+
+  table.logs { border-collapse:collapse; width:100%; }
+  table.logs th { text-align:left; font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:rgba(255,255,255,0.35); font-weight:700; padding:8px 10px; border-bottom:1px solid rgba(255,255,255,0.08); white-space:nowrap; }
+  table.logs td { padding:9px 10px; font-size:12px; border-bottom:1px solid rgba(255,255,255,0.04); white-space:nowrap; }
+  table.logs tbody tr:hover { background:rgba(255,255,255,0.02); }
+  .pill { display:inline-flex; align-items:center; font-size:10px; font-weight:700; padding:2px 8px; border-radius:999px; background:rgba(255,61,154,0.08); color:var(--pink); border:1px solid rgba(255,61,154,0.18); }
+
+  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%) translateY(20px); opacity:0; z-index:50; background:rgba(20,20,24,0.95); border:1px solid rgba(255,255,255,0.12); color:#fff; font-size:12px; padding:10px 18px; border-radius:999px; box-shadow:0 10px 30px rgba(0,0,0,0.5); transition:.25s; pointer-events:none; }
+  .toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  .toast.err { border-color:rgba(255,77,77,0.4); color:#ffb3b3; }
+
+  .skel { background:linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.09) 37%, rgba(255,255,255,0.04) 63%); background-size:400% 100%; animation: shimmer 1.4s ease infinite; border-radius:8px; }
+  @keyframes shimmer { 0% { background-position:100% 0; } 100% { background-position:0 0; } }
+</style>
+</head>
+<body class="p-4 md:p-8">
+
+<div class="grid-overlay"></div>
+<div class="grain-overlay"></div>
+<div class="glow w-[340px] h-[340px] bg-pink-600/12 top-[-70px] left-[-70px]"></div>
+<div class="glow w-[340px] h-[340px] bg-cyan-500/12 top-[-70px] right-[-70px]" style="animation-delay:-5s"></div>
+
+<div class="max-w-6xl mx-auto relative z-10">
+  <div class="flex items-center justify-between mb-6 flex-wrap gap-3">
+    <div class="flex items-center gap-3">
+      <div class="icon-badge text-base" style="width:42px;height:42px;border-radius:12px;">💗</div>
+      <div>
+        <h1 class="text-xl md:text-2xl font-extrabold mono leading-none">.zetagf <span style="color:var(--pink)">USAGE</span></h1>
+        <p class="text-[11px] text-white/40 mt-1">How often people are chatting with Zeta GF</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="/pluginuse" class="btn btn-outline text-[10px]">All Plugins</a>
+      <a href="/dashboard" class="btn btn-outline text-[10px]">Dashboard</a>
+      <div id="pingBadge" class="mono text-[10px] text-white/40 border border-white/10 rounded-full px-3 py-1.5 bg-white/[0.02] flex items-center gap-1.5"><span id="pingDot" class="dot"></span><span id="pingText">—</span></div>
+    </div>
+  </div>
+
+  <!-- Admin key gate -->
+  <div id="gate" class="card p-7 max-w-sm mx-auto mt-16 text-center">
+    <div class="avatar-ring mx-auto mb-5">
+      <span style="font-size:36px;">💗</span>
+    </div>
+    <p class="text-sm font-bold mb-1">Admin Access</p>
+    <p class="text-[11px] text-white/40 mb-4">Enter your ADMIN_KEY to view .zetagf usage</p>
+    <input id="adminKeyInput" type="password" placeholder="Enter ADMIN_KEY" class="w-full mb-3 text-center rounded-full" style="height:46px;" onkeydown="if(event.key==='Enter') unlock()" autocomplete="off">
+    <button id="unlockBtn" onclick="unlock()" class="btn btn-cyan w-full justify-center rounded-full" style="height:48px;">Unlock</button>
+    <p id="gateError" class="text-[11px] text-red-400 mt-3 hidden"></p>
+  </div>
+
+  <!-- Main dashboard (hidden until unlocked) -->
+  <div id="app" class="hidden">
+
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+      <div class="card stat-card c4 card-lift p-4">
+        <p class="section-label mb-1">.zetagf Uses <span id="statRangeLabel1" class="normal-case">(30d)</span></p>
+        <p id="statTotal" class="text-2xl font-extrabold mono skel" style="color:var(--pink); height:28px; width:70px;">&nbsp;</p>
+      </div>
+      <div class="card stat-card c1 card-lift p-4">
+        <p class="section-label mb-1">Unique Users</p>
+        <p id="statUsers" class="text-2xl font-extrabold mono skel" style="height:28px; width:60px;">&nbsp;</p>
+      </div>
+      <div class="card stat-card c3 card-lift p-4">
+        <p class="section-label mb-1">Last 24h</p>
+        <p id="statToday" class="text-2xl font-extrabold mono skel" style="height:28px; width:50px;">&nbsp;</p>
+      </div>
+      <div class="card stat-card c2 card-lift p-4">
+        <p class="section-label mb-1">Avg / Day</p>
+        <p id="statAvg" class="text-2xl font-extrabold mono skel" style="height:28px; width:50px;">&nbsp;</p>
+      </div>
+    </div>
+
+    <p id="statAllTime" class="text-[11px] text-white/35 mono mb-6 -mt-3">All-time .zetagf uses: <span class="text-white/60">—</span></p>
+
+    <div class="card p-4 mb-6 flex flex-col md:flex-row gap-2 items-stretch md:items-center justify-between">
+      <div class="flex gap-2 flex-wrap">
+        <button class="btn btn-outline range-btn" data-days="1">24h</button>
+        <button class="btn btn-outline range-btn" data-days="7">7 days</button>
+        <button class="btn btn-outline range-btn active" data-days="30">30 days</button>
+        <button class="btn btn-outline range-btn" data-days="90">90 days</button>
+        <button class="btn btn-outline range-btn" data-days="3650">All time</button>
+      </div>
+      <div class="flex gap-2 flex-wrap">
+        <input id="searchNumber" placeholder="Filter by number…" class="w-40" inputmode="numeric">
+        <button id="refreshBtn" onclick="refreshAll()" class="btn btn-outline">↻ Refresh</button>
+      </div>
+    </div>
+
+    <div class="card p-4 mb-6">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-1">
+        <p class="text-sm font-bold flex items-center gap-2"><span class="icon-badge">📈</span> Daily Trend</p>
+        <p class="text-[11px] text-white/40 mono" id="trendRangeLabel">30 days</p>
+      </div>
+      <div id="trendWrap" style="height:150px;">
+        <svg id="trendChart" viewBox="0 0 600 150" preserveAspectRatio="none" style="width:100%; height:100%; display:block;"></svg>
+      </div>
+      <p id="trendEmpty" class="text-center text-white/30 text-xs py-6 hidden">No .zetagf usage recorded in this range.</p>
+    </div>
+
+    <div class="card p-4 mb-6">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-1">
+        <p class="text-sm font-bold flex items-center gap-2"><span class="icon-badge">👥</span> Top Zeta GF Users</p>
+        <p class="text-[11px] text-white/40 mono" id="userRangeLabel">30 days</p>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="logs">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Number</th>
+              <th>Name</th>
+              <th>Uses</th>
+              <th>Last Used</th>
+            </tr>
+          </thead>
+          <tbody id="usersTableBody"></tbody>
+        </table>
+      </div>
+      <p id="usersEmpty" class="text-center text-white/30 text-xs py-6 hidden">No usage recorded yet.</p>
+    </div>
+
+    <div class="card p-4">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-1">
+        <p class="text-sm font-bold flex items-center gap-2"><span class="icon-badge">🕒</span> Recent .zetagf Activity</p>
+        <p class="text-[11px] text-white/40 mono">Latest 100</p>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="logs">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Number</th>
+              <th>Name</th>
+              <th>Source</th>
+            </tr>
+          </thead>
+          <tbody id="logsTableBody"></tbody>
+        </table>
+      </div>
+      <p id="logsEmpty" class="text-center text-white/30 text-xs py-6 hidden">No activity yet.</p>
+    </div>
+
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const COMMAND = 'zetagf';
+let adminKey = '';
+let currentDays = 30;
+let refreshTimer = null;
+let pingTimer = null;
+let inFlight = false;
+
+function showToast(msg, isErr) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { t.classList.remove('show'); }, 3200);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+function fmtShortDate(iso) {
+  const d = new Date(iso + 'T00:00:00');
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(undefined, { month:'short', day:'numeric' });
+}
+function rangeLabel(days) {
+  if (days === 1) return '24h';
+  if (days >= 3650) return 'all time';
+  return days + ' days';
+}
+
+async function api(path) {
+  const r = await fetch(path, { headers: { 'x-admin-key': adminKey } });
+  let data;
+  try { data = await r.json(); }
+  catch { throw new Error('Bad response from server (HTTP ' + r.status + ')'); }
+  if (r.status === 401) throw new Error('unauthorized');
+  if (data.success === false) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+async function unlock() {
+  adminKey = document.getElementById('adminKeyInput').value.trim();
+  const btn = document.getElementById('unlockBtn');
+  const errEl = document.getElementById('gateError');
+  errEl.classList.add('hidden');
+
+  if (!adminKey) {
+    errEl.innerText = 'Admin key ekk danna.';
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.innerText = 'Checking…';
+  try {
+    await api(`/api/plugin-usage/command/${COMMAND}?days=1`);
+    document.getElementById('gate').classList.add('hidden');
+    document.getElementById('app').classList.remove('hidden');
+    try { sessionStorage.setItem('Zeta_admin_key', adminKey); } catch (e) {}
+    boot();
+  } catch (e) {
+    errEl.innerText = e.message === 'unauthorized' ? 'Invalid admin key.' : (e.message || 'Network error — could not reach the server.');
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.innerText = 'Unlock';
+  }
+}
+
+function drawTrend(trend) {
+  const svg = document.getElementById('trendChart');
+  const empty = document.getElementById('trendEmpty');
+  svg.innerHTML = '';
+
+  if (!trend || !trend.length || trend.every(p => p.count === 0)) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  const W = 600, H = 150, PAD = 8;
+  const max = Math.max(1, ...trend.map(p => p.count));
+  const n = trend.length;
+  const stepX = n > 1 ? (W - PAD * 2) / (n - 1) : 0;
+
+  const points = trend.map((p, i) => {
+    const x = PAD + i * stepX;
+    const y = H - PAD - (p.count / max) * (H - PAD * 2);
+    return { x, y, count: p.count, date: p.date };
+  });
+
+  const linePath = points.map((p, i) => (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
+  const areaPath = linePath + ` L${points[n-1].x.toFixed(1)},${H-PAD} L${points[0].x.toFixed(1)},${H-PAD} Z`;
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const defs = document.createElementNS(ns, 'defs');
+  defs.innerHTML = `<linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FF3D9A" stop-opacity="0.35"/>
+    <stop offset="100%" stop-color="#FF3D9A" stop-opacity="0"/>
+  </linearGradient>`;
+  svg.appendChild(defs);
+
+  const area = document.createElementNS(ns, 'path');
+  area.setAttribute('d', areaPath);
+  area.setAttribute('fill', 'url(#trendFill)');
+  area.setAttribute('stroke', 'none');
+  svg.appendChild(area);
+
+  const line = document.createElementNS(ns, 'path');
+  line.setAttribute('d', linePath);
+  line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', '#FF3D9A');
+  line.setAttribute('stroke-width', '2');
+  line.setAttribute('stroke-linejoin', 'round');
+  line.setAttribute('stroke-linecap', 'round');
+  line.setAttribute('vector-effect', 'non-scaling-stroke');
+  svg.appendChild(line);
+
+  points.forEach(p => {
+    const c = document.createElementNS(ns, 'circle');
+    c.setAttribute('cx', p.x.toFixed(1));
+    c.setAttribute('cy', p.y.toFixed(1));
+    c.setAttribute('r', '2.5');
+    c.setAttribute('fill', '#FF3D9A');
+    const title = document.createElementNS(ns, 'title');
+    title.textContent = `${fmtShortDate(p.date)}: ${p.count} uses`;
+    c.appendChild(title);
+    svg.appendChild(c);
+  });
+}
+
+async function loadCommandStats() {
+  const data = await api(`/api/plugin-usage/command/${COMMAND}?days=${currentDays}`);
+
+  document.getElementById('statTotal').classList.remove('skel');
+  document.getElementById('statUsers').classList.remove('skel');
+  document.getElementById('statToday').classList.remove('skel');
+  document.getElementById('statAvg').classList.remove('skel');
+  document.getElementById('statTotal').style.width = '';
+  document.getElementById('statUsers').style.width = '';
+  document.getElementById('statToday').style.width = '';
+  document.getElementById('statAvg').style.width = '';
+
+  document.getElementById('statTotal').innerText = data.totalCount.toLocaleString();
+  document.getElementById('statRangeLabel1').innerText = `(${rangeLabel(currentDays)})`;
+  document.getElementById('statUsers').innerText = data.uniqueUsers.toLocaleString();
+  document.getElementById('statToday').innerText = data.last24h.toLocaleString();
+  document.getElementById('statAvg').innerText = data.avgPerDay.toLocaleString();
+  document.getElementById('statAllTime').innerHTML = `All-time .zetagf uses: <span class="text-white/60">${data.allTimeCount.toLocaleString()}</span>`;
+
+  document.getElementById('trendRangeLabel').innerText = rangeLabel(currentDays);
+  drawTrend(data.trend);
+
+  const topUsersBody = document.getElementById('usersTableBody');
+  const topUsersEmpty = document.getElementById('usersEmpty');
+  topUsersBody.innerHTML = '';
+  document.getElementById('userRangeLabel').innerText = rangeLabel(currentDays);
+
+  const numberFilter = document.getElementById('searchNumber').value.trim().replace(/[^0-9]/g, '');
+  let users = data.topUsers;
+  if (numberFilter) users = users.filter(u => (u.number || '').includes(numberFilter));
+
+  if (!users.length) {
+    topUsersEmpty.classList.remove('hidden');
+  } else {
+    topUsersEmpty.classList.add('hidden');
+    users.forEach((u, i) => {
+      const rankClass = i === 0 ? 'top1' : i === 1 ? 'top2' : i === 2 ? 'top3' : '';
+      topUsersBody.insertAdjacentHTML('beforeend', `
+        <tr>
+          <td><span class="rank-badge ${rankClass}">${i+1}</span></td>
+          <td class="mono">${esc(u.number)}</td>
+          <td>${esc(u.pushname || 'User')}</td>
+          <td class="mono font-bold" style="color:var(--pink)">${u.count.toLocaleString()}</td>
+          <td class="text-white/50">${fmtTime(u.lastUsed)}</td>
+        </tr>
+      `);
+    });
+  }
+}
+
+async function loadLogs() {
+  const numberFilter = document.getElementById('searchNumber').value.trim().replace(/[^0-9]/g, '');
+  const q = numberFilter ? `&number=${encodeURIComponent(numberFilter)}` : '';
+  const data = await api(`/api/plugin-usage/logs?command=${COMMAND}&limit=100${q}`);
+  const tbody = document.getElementById('logsTableBody');
+  const empty = document.getElementById('logsEmpty');
+  tbody.innerHTML = '';
+
+  if (!data.logs.length) {
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+
+  data.logs.forEach(l => {
+    tbody.insertAdjacentHTML('beforeend', `
+      <tr>
+        <td class="text-white/50">${fmtTime(l.createdAt)}</td>
+        <td class="mono">${esc(l.number)}</td>
+        <td>${esc(l.pushname || 'User')}</td>
+        <td class="text-white/40">${l.isGroup ? '👥 ' + esc(l.groupName || 'Group') : '💬 DM'}</td>
+      </tr>
+    `);
+  });
+}
+
+async function refreshAll() {
+  if (inFlight) return;
+  inFlight = true;
+  const btn = document.getElementById('refreshBtn');
+  if (btn) { btn.disabled = true; btn.innerText = '↻ Refreshing…'; }
+  try {
+    await Promise.all([loadCommandStats(), loadLogs()]);
+  } catch (e) {
+    if (e.message === 'unauthorized') {
+      showToast('Session expired — please unlock again.', true);
+      try { sessionStorage.removeItem('Zeta_admin_key'); } catch (err) {}
+      document.getElementById('app').classList.add('hidden');
+      document.getElementById('gate').classList.remove('hidden');
+      clearInterval(refreshTimer);
+    } else {
+      showToast(e.message || 'Could not refresh data.', true);
+    }
+  } finally {
+    inFlight = false;
+    if (btn) { btn.disabled = false; btn.innerText = '↻ Refresh'; }
+  }
+}
+
+function pingOnce() {
+  const t0 = Date.now();
+  const dot = document.getElementById('pingDot');
+  const text = document.getElementById('pingText');
+  fetch('/').then(() => {
+    dot.className = 'dot dot-on';
+    text.innerText = (Date.now() - t0) + 'ms';
+  }).catch(() => {
+    dot.className = 'dot dot-off';
+    text.innerText = 'offline';
+  });
+}
+
+document.querySelectorAll('.range-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentDays = parseInt(btn.dataset.days, 10) || 30;
+    refreshAll();
+  });
+});
+
+let searchDebounce;
+document.getElementById('searchNumber').addEventListener('input', () => {
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => { loadCommandStats().catch(() => {}); loadLogs().catch(() => {}); }, 350);
+});
+
+async function boot() {
+  await refreshAll();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(refreshAll, 20000);
+  pingOnce();
+  clearInterval(pingTimer);
+  pingTimer = setInterval(pingOnce, 15000);
+}
+
+// Auto-unlock if already unlocked on this device in this browser tab session
+(function initAutoUnlock() {
+  let saved = null;
+  try { saved = sessionStorage.getItem('Zeta_admin_key'); } catch (e) {}
+  if (saved) {
+    document.getElementById('adminKeyInput').value = saved;
+    unlock();
+  }
+})();
+</script>
+</body>
+</html>
