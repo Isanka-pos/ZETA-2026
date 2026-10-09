@@ -1,13 +1,4 @@
 module.exports = {
-    // ── ZETA LOGIN (WhatsApp code verification through your HASHU OTP server) ──
-    // HASHU_OTP_KEY: open the Hashu site > /start (or /otp) > copy the API key (otp_live_...) and paste it here.
-    HASHU_OTP_KEY: "otp_live_63b529e0a16e68b26cd846dd81f61aecff012a38f1202275",
-    HASHU_OTP_URL: "https://hashu-verefy-sites-production.up.railway.app",
-    // Long random text. Keeps users signed in after a redeploy. Do not share it.
-    SESSION_SECRET: "9741872c716911cee4aff5b433ad478279e55d5581d13d0e83712b444b3a45d2",
-    // true = a signed-in user can only link the WhatsApp number they verified. false = any number.
-    LOCK_NUMBER: true,
-
     PREFIX: ".",
     AUTO_READ_STATUS: true,
     AUTO_REACT: false,
