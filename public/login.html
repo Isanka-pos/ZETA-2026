@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#040604">
+<meta name="robots" content="noindex">
+<title>ZETA MD | Sign in</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<meta property="og:title" content="ZETA MD WhatsApp Bot">
+<meta property="og:image" content="/zeta-banner.jpg">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#040604;--g:#8cff2e;--g2:#54d900;--ink:#06120a;--tx:#eef3ea;--mu:#8b9686;--line:rgba(255,255,255,.08);--glass:rgba(255,255,255,.035);--red:#ff6b6b;--fd:'Sora',system-ui,sans-serif}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100dvh;background:var(--bg);color:var(--tx);font-family:Manrope,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{position:relative;overflow-x:hidden}
+.bgimg{position:fixed;inset:0;z-index:0;background:url(/zeta-banner.jpg) center/cover no-repeat;opacity:.26;filter:saturate(.9) blur(2px);transform:scale(1.04)}
+.bgfade{position:fixed;inset:0;z-index:0;background:
+ radial-gradient(900px 520px at 8% -8%,rgba(140,255,46,.16),transparent 70%),
+ radial-gradient(700px 480px at 100% 100%,rgba(84,217,0,.13),transparent 70%),
+ linear-gradient(180deg,rgba(4,6,4,.55),var(--bg) 92%)}
+.grid{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.5;background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:radial-gradient(ellipse at center,#000 30%,transparent 78%);mask-image:radial-gradient(ellipse at center,#000 30%,transparent 78%)}
+.bar{position:fixed;top:0;left:0;right:0;height:2px;overflow:hidden;opacity:0;transition:opacity .2s;z-index:70}.bar.on{opacity:1}
+.bar:after{content:"";position:absolute;inset:0;width:40%;background:linear-gradient(90deg,transparent,var(--g),transparent);animation:bar 1s linear infinite}
+@keyframes bar{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+
+.wrap{position:relative;z-index:1;min-height:100dvh;display:grid;grid-template-columns:1fr;place-items:center;padding:max(22px,env(safe-area-inset-top)) 16px max(22px,env(safe-area-inset-bottom))}
+.hero{display:none}
+@media(min-width:960px){
+ .wrap{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:56px;max-width:1180px;margin:0 auto;padding-left:40px;padding-right:40px}
+ .hero{display:block;width:100%}
+}
+.mark{display:flex;align-items:center;gap:14px}
+.mark img{width:54px;height:54px;border-radius:15px;box-shadow:0 0 0 1px rgba(140,255,46,.35),0 14px 40px -10px rgba(140,255,46,.55)}
+.mark b{display:block;font:800 17px var(--fd);letter-spacing:.14em}
+.mark small{display:block;color:var(--mu);font-size:11px;letter-spacing:.22em;text-transform:uppercase;margin-top:3px}
+.hero h1{font:800 clamp(34px,4.2vw,52px)/1.06 var(--fd);letter-spacing:-.03em;margin:34px 0 16px}
+.hero h1 em{font-style:normal;color:var(--g);text-shadow:0 0 38px rgba(140,255,46,.35)}
+.hero p{color:var(--mu);font-size:15.5px;line-height:1.7;max-width:46ch;margin:0 0 30px}
+.feat{display:grid;gap:12px;margin:0 0 32px;padding:0;list-style:none}
+.feat li{display:flex;align-items:center;gap:14px;font-weight:600;font-size:14.5px}
+.feat i{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:rgba(140,255,46,.08);border:1px solid rgba(140,255,46,.22);flex:none}
+.feat svg{width:18px;height:18px;fill:none;stroke:var(--g);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.feat span{color:var(--mu);font-weight:500}
+.shot{border-radius:20px;overflow:hidden;border:1px solid var(--line);box-shadow:0 30px 70px -30px #000,0 0 0 1px rgba(140,255,46,.08);aspect-ratio:3/2;max-width:400px}
+.shot img{width:100%;height:100%;object-fit:cover;display:block}
+
+.card{position:relative;width:100%;max-width:430px;border-radius:26px;padding:30px 26px 26px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));border:1px solid var(--line);-webkit-backdrop-filter:blur(26px);backdrop-filter:blur(26px);box-shadow:0 40px 90px -30px #000,inset 0 1px 0 rgba(255,255,255,.06);animation:in .6s cubic-bezier(.16,1,.3,1) both}
+.card:before{content:"";position:absolute;inset:-1px;border-radius:27px;padding:1px;pointer-events:none;background:linear-gradient(160deg,rgba(140,255,46,.6),rgba(140,255,46,0) 32%,rgba(140,255,46,0) 68%,rgba(140,255,46,.22));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+@keyframes in{from{opacity:0;transform:translateY(14px)}}
+.cbrand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.cbrand img{width:42px;height:42px;border-radius:12px;box-shadow:0 0 0 1px rgba(140,255,46,.3),0 10px 26px -10px rgba(140,255,46,.5)}
+.cbrand b{display:block;font:800 14px var(--fd);letter-spacing:.14em}.cbrand small{color:var(--mu);font-size:11px;letter-spacing:.05em}
+@media(min-width:960px){.cbrand{display:none}}
+
+.seg{display:grid;grid-template-columns:1fr 1fr;background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:14px;padding:4px;margin-bottom:22px}
+.seg button{border:0;background:none;color:var(--mu);font:700 13px Manrope,sans-serif;padding:11px;border-radius:10px;cursor:pointer;transition:.2s}
+.seg button.on{background:linear-gradient(135deg,var(--g),var(--g2));color:var(--ink);box-shadow:0 8px 22px -10px rgba(140,255,46,.7)}
+h2{font:700 22px var(--fd);letter-spacing:-.015em;margin:0 0 6px}
+.sub{color:var(--mu);font-size:13.5px;margin:0 0 10px;line-height:1.6}.sub b{color:var(--tx);font-weight:700}
+.pane{display:none}.pane.on{display:block;animation:in .35s ease both}
+.center{text-align:center;padding:14px 0 6px}
+label.t{display:block;font:700 11px Manrope,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--mu);margin:16px 0 7px}
+.fld{display:flex;align-items:center;gap:11px;background:rgba(0,0,0,.42);border:1px solid var(--line);border-radius:14px;padding:0 14px;transition:.2s}
+.fld:focus-within{border-color:rgba(140,255,46,.65);box-shadow:0 0 0 4px rgba(140,255,46,.1)}
+.fld>svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--mu);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:.2s}
+.fld:focus-within>svg{stroke:var(--g)}
+.fld input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--tx);font:600 15px Manrope,sans-serif;padding:15px 0}
+.fld input::placeholder{color:#4b5448;font-weight:500}
+.fld .wa{width:20px;height:20px;fill:var(--mu);stroke:none}.fld:focus-within .wa{fill:var(--g);stroke:none}
+.eye{background:none;border:0;padding:6px;margin-right:-6px;cursor:pointer;display:grid;place-items:center}
+.eye svg{width:18px;height:18px;fill:none;stroke:var(--mu);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.eye:hover svg{stroke:var(--tx)}
+.meter{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:9px}.meter i{height:3px;border-radius:3px;background:rgba(255,255,255,.08);transition:.25s}
+.err{display:none;margin-top:14px;padding:11px 13px;border-radius:12px;font-size:13px;line-height:1.5;color:#ffd0d0;background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.28)}.err.on{display:block;animation:in .25s ease both}
+.btn{position:relative;width:100%;margin-top:20px;border:0;border-radius:14px;padding:15px;cursor:pointer;font:800 14.5px Manrope,sans-serif;letter-spacing:.01em;color:var(--ink);background:linear-gradient(135deg,#b6ff6b 0%,var(--g) 40%,var(--g2) 100%);box-shadow:0 14px 34px -14px rgba(140,255,46,.75),inset 0 1px 0 rgba(255,255,255,.45);transition:.2s;display:flex;align-items:center;justify-content:center;gap:10px}
+.btn:hover{transform:translateY(-1px);filter:brightness(1.05)}.btn:active{transform:translateY(0) scale(.99)}.btn:disabled{opacity:.7;cursor:wait;transform:none}
+.spin{width:15px;height:15px;border-radius:50%;border:2px solid rgba(6,18,10,.25);border-top-color:var(--ink);animation:sp .7s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.lnk{display:block;width:100%;background:none;border:0;color:var(--mu);font:600 13px Manrope,sans-serif;padding:12px 0 0;margin-top:6px;cursor:pointer;text-align:center;transition:.2s}
+.lnk:hover:not(:disabled){color:var(--g)}.lnk:disabled{opacity:.55;cursor:default}
+.otp{display:grid;grid-template-columns:repeat(6,1fr);gap:9px;margin:20px 0 4px}
+.otp input{width:100%;aspect-ratio:1/1.15;min-width:0;text-align:center;font:700 22px 'JetBrains Mono',monospace;color:var(--tx);background:rgba(0,0,0,.45);border:1px solid var(--line);border-radius:13px;outline:0;transition:.2s;padding:0;caret-color:var(--g)}
+.otp input:focus{border-color:var(--g);box-shadow:0 0 0 4px rgba(140,255,46,.12);transform:translateY(-1px)}
+.otp input:not(:placeholder-shown){border-color:rgba(140,255,46,.4)}
+.chk{width:76px;height:76px;margin:6px auto 14px;display:block;overflow:visible}
+.chk circle{fill:rgba(140,255,46,.08);stroke:var(--g);stroke-width:2.5;stroke-dasharray:190;stroke-dashoffset:190;animation:dr .7s .05s ease forwards}
+.chk path{fill:none;stroke:var(--g);stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:50;stroke-dashoffset:50;animation:dr .45s .55s ease forwards}@keyframes dr{to{stroke-dashoffset:0}}
+.foot{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line);color:var(--mu);font-size:12px}
+.foot svg{width:15px;height:15px;fill:none;stroke:var(--g);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:380px){.card{padding:24px 18px 20px}.otp{gap:6px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.chk circle,.chk path{stroke-dashoffset:0}}
+</style>
+</head>
+<body>
+<div class="bgimg"></div><div class="bgfade"></div><div class="grid"></div>
+<div class="bar" id="bar"></div>
+
+<main class="wrap">
+ <section class="hero" aria-hidden="false">
+  <div class="mark"><img src="/zeta-logo.png" alt="ZETA MD logo"><div><b>ZETA MD</b><small>Official WhatsApp Bot</small></div></div>
+  <h1>Your WhatsApp,<br>upgraded by <em>ZETA</em>.</h1>
+  <p>Create your account, verify your WhatsApp number in seconds and link your own ZETA bot. Fast, private and always online.</p>
+  <ul class="feat">
+   <li><i><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></i>Fast <span>&mdash; commands answered in a blink</span></li>
+   <li><i><svg viewBox="0 0 24 24"><path d="M12 2.6 4.6 5.6v5.9c0 4.6 3.1 8.1 7.4 9.9 4.3-1.8 7.4-5.3 7.4-9.9V5.6z"/><path d="m8.7 12.1 2.3 2.3 4.4-4.6"/></svg></i>Secure <span>&mdash; every number verified on WhatsApp</span></li>
+   <li><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M4.6 7.4l2.2 1.3M17.2 15.3l2.2 1.3M4.6 16.6l2.2-1.3M17.2 8.7l2.2-1.3"/></svg></i>Powerful <span>&mdash; downloaders, AI, tools and more</span></li>
+  </ul>
+  <div class="shot"><img src="/zeta-banner.jpg" alt="ZETA MD WhatsApp Bot" loading="lazy"></div>
+ </section>
+
+ <div class="card auth">
+  <div class="cbrand"><img src="/zeta-logo.png" alt="ZETA MD logo"><div><b>ZETA MD</b><small>Official WhatsApp Bot</small></div></div>
+  <div class="seg" id="seg"><button data-v="in" class="on">Sign in</button><button data-v="up">Create account</button></div>
+
+  <form class="pane on" id="p-in" novalidate>
+   <h2>Welcome back</h2><p class="sub">Sign in with your WhatsApp number.</p>
+   <label class="t" for="in-n">WhatsApp number</label>
+   <div class="fld"><svg class="wa" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg><input id="in-n" inputmode="numeric" autocomplete="username" placeholder="94771234567"></div>
+   <label class="t" for="in-p">Password</label>
+   <div class="fld"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg><input id="in-p" type="password" autocomplete="current-password" placeholder="Your password"><button type="button" class="eye" aria-label="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+   <div class="err" id="e-in"></div>
+   <button class="btn" data-busy="Signing in">Sign in</button>
+   <button type="button" class="lnk" data-go="forgot">Forgot password?</button>
+  </form>
+
+  <form class="pane" id="p-up" novalidate>
+   <h2>Create your account</h2><p class="sub">We will send a verification code to your WhatsApp.</p>
+   <label class="t" for="up-name">Full name</label>
+   <div class="fld"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/></svg><input id="up-name" autocomplete="name" maxlength="40" placeholder="Your name"></div>
+   <label class="t" for="up-n">WhatsApp number (with country code)</label>
+   <div class="fld"><svg class="wa" viewBox="0 0 24 24"><use href="#wa"/></svg><input id="up-n" inputmode="numeric" autocomplete="tel" placeholder="94771234567"></div>
+   <label class="t" for="up-p">Password (8+ characters)</label>
+   <div class="fld"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg><input id="up-p" type="password" autocomplete="new-password" placeholder="Create a password"><button type="button" class="eye" aria-label="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+   <div class="meter" id="meter"><i></i><i></i><i></i><i></i></div>
+   <div class="err" id="e-up"></div>
+   <button class="btn" data-busy="Sending code">Send verification code</button>
+  </form>
+
+  <form class="pane" id="p-verify" novalidate>
+   <h2>Verify your number</h2><p class="sub">Enter the 6-digit code we sent to <b id="mk"></b> on WhatsApp.</p>
+   <div class="otp" id="otp"></div>
+   <div class="err" id="e-verify"></div>
+   <button class="btn" data-busy="Verifying">Verify and continue</button>
+   <button type="button" class="lnk" id="rs" disabled>Resend code</button>
+   <button type="button" class="lnk" data-go="up" style="margin-top:0">Use a different number</button>
+  </form>
+
+  <form class="pane" id="p-forgot" novalidate>
+   <h2>Reset password</h2><p class="sub">Enter your WhatsApp number and we will send you a reset code.</p>
+   <label class="t" for="fg-n">WhatsApp number</label>
+   <div class="fld"><svg class="wa" viewBox="0 0 24 24"><use href="#wa"/></svg><input id="fg-n" inputmode="numeric" autocomplete="username" placeholder="94771234567"></div>
+   <div class="err" id="e-forgot"></div>
+   <button class="btn" data-busy="Sending code">Send reset code</button>
+   <button type="button" class="lnk" data-go="in">Back to sign in</button>
+  </form>
+
+  <form class="pane" id="p-reset" novalidate>
+   <h2>Choose a new password</h2><p class="sub">Enter the code we sent to your WhatsApp and pick a new password.</p>
+   <label class="t" for="rs-c">Reset code</label>
+   <div class="fld"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 12h.01M12 12h.01M17 12h.01"/></svg><input id="rs-c" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code"></div>
+   <label class="t" for="rs-p">New password (8+ characters)</label>
+   <div class="fld"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 018 0v3"/></svg><input id="rs-p" type="password" autocomplete="new-password" placeholder="New password"><button type="button" class="eye" aria-label="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+   <div class="err" id="e-reset"></div>
+   <button class="btn" data-busy="Updating">Update password</button>
+   <button type="button" class="lnk" data-go="forgot">Send a new code</button>
+  </form>
+
+  <div class="pane center" id="p-done">
+   <svg class="chk" viewBox="0 0 72 72"><circle cx="36" cy="36" r="30"/><path d="M24 37l8 8 16-17"/></svg>
+   <h2 id="dt">Number verified</h2><p class="sub">Opening your ZETA dashboard.</p>
+  </div>
+
+  <div class="foot"><svg viewBox="0 0 24 24"><path d="M12 2.6 4.6 5.6v5.9c0 4.6 3.1 8.1 7.4 9.9 4.3-1.8 7.4-5.3 7.4-9.9V5.6z"/><path d="m8.7 12.1 2.3 2.3 4.4-4.6"/></svg>Codes are delivered through WhatsApp and expire in 5 minutes</div>
+ </div>
+</main>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="wa" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></symbol></defs></svg>
+
+<script>
+const $=id=>document.getElementById(id),all=s=>[...document.querySelectorAll(s)];
+const MSG={
+ invalid_name:'Enter your name (2 to 40 characters).',
+ invalid_number:'Enter a valid WhatsApp number with country code, e.g. 94771234567.',
+ weak_password:'Password must be 8 to 72 characters.',
+ number_registered:'This number is already registered. Please sign in.',
+ invalid_login:'Wrong number or password.',
+ not_on_whatsapp:'This number is not on WhatsApp. Check it and try again.',
+ number_rate_limited:'Too many codes were sent to this number. Try again in an hour.',
+ too_many_requests:'Too many attempts. Please wait a few minutes.',
+ code_expired:'This code has expired. Request a new one.',
+ too_many_attempts:'Too many wrong codes. Request a new code.',
+ request_not_found:'No pending code for this number. Request a new one.',
+ already_used:'This code was already used.',
+ invalid_code_format:'Enter the 6-digit code.',
+ service_unavailable:'Verification is temporarily unavailable. Please try again in a moment.',
+ server_error:'Something went wrong. Please try again.',
+ network:'Network error. Check your connection and try again.'};
+function say(v,d){const el=$('e-'+v);if(!d){el.classList.remove('on');return}
+ let t=MSG[d.error]||MSG.server_error;
+ if(d.error==='wait_before_resend')t='Please wait '+d.retryAfter+'s before requesting another code.';
+ if(d.error==='wrong_code')t='Incorrect code. '+d.attemptsLeft+' attempt'+(d.attemptsLeft===1?'':'s')+' left.';
+ el.textContent=t;el.classList.add('on')}
+let pending='',tm=0;
+const digits=v=>v.replace(/\D/g,'');
+function show(v){
+ all('.pane').forEach(p=>p.classList.toggle('on',p.id==='p-'+v));
+ $('seg').style.display=v==='in'||v==='up'?'':'none';
+ all('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+ all('.err').forEach(e=>e.classList.remove('on'));
+ const f={in:'in-n',up:'up-name',forgot:'fg-n',reset:'rs-c'}[v];
+ if(f)setTimeout(()=>$(f).focus(),60);
+ if(v==='verify')setTimeout(()=>box[0].focus(),60)}
+async function call(p,b,btn){
+ $('bar').classList.add('on');
+ if(btn){btn.disabled=true;btn.dataset.h=btn.innerHTML;btn.innerHTML='<i class="spin"></i><span>'+btn.dataset.busy+'</span>'}
+ try{return await(await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})).json()}
+ catch(e){return{success:false,error:'network'}}
+ finally{$('bar').classList.remove('on');if(btn){btn.disabled=false;btn.innerHTML=btn.dataset.h}}}
+const mk=n=>'+'+n.slice(0,3)+'******'+n.slice(-3);
+all('.seg button').forEach(b=>b.onclick=()=>show(b.dataset.v));
+all('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+all('.eye').forEach(b=>b.onclick=()=>{const i=b.parentNode.querySelector('input');i.type=i.type==='password'?'text':'password'});
+$('up-p').oninput=e=>{const v=e.target.value,s=[v.length>=8,/[a-z]/.test(v)&&/[A-Z]/.test(v),/\d/.test(v),/[^A-Za-z0-9]/.test(v)||v.length>=14].filter(Boolean).length;
+ all('#meter i').forEach((i,k)=>{i.style.background=k<s?'#8cff2e':'';i.style.opacity=k<s?(.4+.2*s):1})};
+// 6 code boxes
+const box=[...Array(6)].map((_,i)=>{const e=document.createElement('input');e.inputMode='numeric';e.maxLength=1;e.placeholder=' ';e.setAttribute('aria-label','Digit '+(i+1));if(!i)e.autocomplete='one-time-code';$('otp').appendChild(e);return e});
+box.forEach((e,i)=>{
+ e.oninput=()=>{e.value=digits(e.value);if(e.value&&box[i+1])box[i+1].focus();if(box.every(x=>x.value))$('p-verify').requestSubmit()};
+ e.onkeydown=k=>{if(k.key==='Backspace'&&!e.value&&box[i-1]){box[i-1].focus();box[i-1].value=''}};
+ e.onpaste=k=>{const d=digits(k.clipboardData.getData('text')).slice(0,6);if(!d)return;k.preventDefault();[...d].forEach((c,j)=>box[j].value=c);(box[d.length]||box[5]).focus();if(d.length===6)$('p-verify').requestSubmit()}});
+function timer(s){clearInterval(tm);const b=$('rs');b.disabled=true;const t=()=>{b.textContent=s>0?'Resend code in '+s+'s':'Resend code';if(s--<=0){clearInterval(tm);b.disabled=false}};t();tm=setInterval(t,1000)}
+$('rs').onclick=async()=>{say('verify');const d=await call('/auth/resend',{number:pending},$('rs'));d.success?timer(60):say('verify',d)};
+const sub=(id,fn)=>$(id).onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('.btn');say(id.slice(2));await fn(b)};
+const done=t=>{$('dt').textContent=t;show('done');setTimeout(()=>location.replace('/'),1600)};
+
+sub('p-in',async b=>{
+ const n=digits($('in-n').value),d=await call('/auth/login',{number:n,password:$('in-p').value},b);
+ if(d.success)return location.replace('/');
+ if(d.error==='not_verified'){pending=n;const r=await call('/auth/resend',{number:n},b);
+  if(r.success||r.error==='wait_before_resend'){$('mk').textContent=mk(n);show('verify');return timer(r.success?60:(r.retryAfter||60))}
+  return say('in',r)}
+ say('in',d)});
+sub('p-up',async b=>{
+ const n=digits($('up-n').value),d=await call('/auth/register',{name:$('up-name').value,number:n,password:$('up-p').value},b);
+ if(!d.success)return say('up',d);
+ pending=n.replace(/^0(\d{9})$/,'94$1');$('mk').textContent=d.number.replace(/^(\d{3})(\**)/,'+$1$2');show('verify');timer(60)});
+sub('p-verify',async b=>{
+ const d=await call('/auth/verify',{number:pending,code:box.map(x=>x.value).join('')},b);
+ if(!d.success){box.forEach(x=>x.value='');box[0].focus();return say('verify',d)}
+ done('Number verified')});
+sub('p-forgot',async b=>{
+ const n=digits($('fg-n').value),d=await call('/auth/forgot',{number:n},b);
+ if(!d.success)return say('forgot',d);
+ pending=n.replace(/^0(\d{9})$/,'94$1');show('reset')});
+sub('p-reset',async b=>{
+ const d=await call('/auth/reset',{number:pending,code:$('rs-c').value.trim(),password:$('rs-p').value},b);
+ if(!d.success)return say('reset',d);
+ done('Password updated')});
+if(new URLSearchParams(location.search).get('tab')==='up')show('up');
+</script>
+</body>
+</html>

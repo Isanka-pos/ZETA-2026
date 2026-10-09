@@ -146,8 +146,8 @@
         
         <!-- HEADER / THEME SWITCHER -->
         <div class="flex justify-between items-center mb-4">
-            <div class="w-8 h-8 bg-gradient-to-br from-[#7B2CBF] to-[#00F5FF] rounded-lg flex items-center justify-center text-xs font-black shadow-lg text-black">M</div>
-            <button onclick="toggleTheme()" class="w-8 h-8 bg-white/5 border border-white/5 rounded-lg flex items-center justify-center text-xs text-zinc-400 active:scale-90">🌗</button>
+            <img src="/zeta-logo.png" alt="ZETA MD" class="w-8 h-8 rounded-lg shadow-lg">
+            <div class="flex items-center gap-1.5"><button onclick="zetaLogout()" title="Sign out" aria-label="Sign out" class="w-8 h-8 bg-white/5 border border-white/5 rounded-lg flex items-center justify-center text-zinc-400 active:scale-90"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg></button><button onclick="toggleTheme()" title="Theme" aria-label="Toggle theme" class="w-8 h-8 bg-white/5 border border-white/5 rounded-lg flex items-center justify-center text-zinc-400 active:scale-90"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button></div>
         </div>
         
         <h1 class="text-base font-extrabold tracking-tight bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-transparent">ZETA-MD FREE BOT</h1>
@@ -175,7 +175,7 @@
                         <option value="2" id="opt-s2">SERVER 02 - SYNCING...</option>
                         <option value="3" id="opt-s3">SERVER 03 - SYNCING...</option>
                     </select>
-                    <div class="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-zinc-500 text-[8px]">▼</div>
+                    <div class="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-zinc-500 text-[8px]"><svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px"><path d="M6 9l6 6 6-6"/></svg></div>
                 </div>
             </div>
             
@@ -202,7 +202,7 @@
             </div>
             <div class="flex justify-between items-center px-1">
                 <p id="helperLabel" class="text-[7px] text-zinc-500 font-medium">Tap code box above to copy code.</p>
-                <button id="waRedirectBtn" onclick="launchWhatsApp()" class="hidden text-[7px] text-emerald-400 font-bold uppercase tracking-wider flex items-center gap-1">Open WhatsApp ➜</button>
+                <button id="waRedirectBtn" onclick="launchWhatsApp()" class="hidden text-[7px] text-emerald-400 font-bold uppercase tracking-wider flex items-center gap-1">Open WhatsApp <svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
             </div>
         </div>
 
@@ -210,7 +210,7 @@
         <div class="mt-3.5 bg-white/[0.003] border border-white/5 rounded-xl p-2 text-left">
             <button onclick="toggleInstructions()" class="w-full text-[7px] uppercase tracking-widest font-bold text-zinc-400 flex justify-between items-center outline-none">
                 <span>How to link with WhatsApp?</span>
-                <span id="arrowInst">▶</span>
+                <span id="arrowInst"><svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px"><path d="M9 6l6 6-6 6"/></svg></span>
             </button>
             <div id="instructionPanel" class="instruction-panel space-y-1 pt-0 text-[8.5px] text-zinc-500 font-medium">
                 <div class="mt-2 flex gap-1.5"><b class="text-zinc-400 mono">01.</b> Open WhatsApp on your target device.</div>
@@ -313,12 +313,12 @@
 
             if (rawNum.length >= 9 && rawNum.length <= 15) {
                 container.className = "neon-box-container valid-glow flex items-center bg-black/60 rounded-[0.8rem] px-3.5";
-                feedback.innerText = `✓ READY: +${rawNum}`;
+                feedback.innerText = `READY: +${rawNum}`;
                 feedback.className = "text-[7px] font-bold mt-1 text-right tracking-wider text-emerald-400";
                 return true;
             } else {
                 container.className = "neon-box-container invalid-glow flex items-center bg-black/60 rounded-[0.8rem] px-3.5";
-                feedback.innerText = "✗ INVALID LENGTH (ENTER WITH COUNTRY CODE)";
+                feedback.innerText = "INVALID LENGTH (ENTER WITH COUNTRY CODE)";
                 feedback.className = "text-[7px] font-bold mt-1 text-right tracking-wider text-red-400";
                 return false;
             }
@@ -329,7 +329,7 @@
             const panel = document.getElementById('instructionPanel');
             const arrow = document.getElementById('arrowInst');
             panel.classList.toggle('open');
-            arrow.innerText = panel.classList.contains('open') ? "▼" : "▶";
+            arrow.innerHTML = panel.classList.contains('open') ? '<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px"><path d="M6 9l6 6 6-6"/></svg>' : '<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px"><path d="M9 6l6 6-6 6"/></svg>';
         }
 
         // Rolling Counter Engine
@@ -384,7 +384,7 @@
             const logBox = document.getElementById("consoleLogs");
             const entry = document.createElement("p");
             entry.className = `${colorClass} flex items-center gap-1.5 animate-pulse`;
-            entry.innerHTML = `<span class="text-zinc-600">❯</span> ${text}`;
+            entry.innerHTML = `<span class="text-zinc-600">&gt;</span> ${text}`;
             logBox.appendChild(entry);
             document.getElementById("consoleWrapper").classList.remove("hidden");
         }
@@ -449,6 +449,7 @@
             try {
                 const res = await fetch(`/pair?number=${rawNum}&server=${selectedServer}`);
                 const data = await res.json();
+                if (data.login) { location.replace('/'); return; }
                 
                 if (data.code) {
                     setTimeout(() => {
@@ -500,6 +501,24 @@
             playSystemSound('click');
             window.location.href = "whatsapp://";
         }
+    
+        // ── ZETA account: prefill (and lock) the verified WhatsApp number, sign-out ──
+        async function zetaLogout() {
+            try { await fetch('/auth/logout', { method: 'POST' }); } catch (e) {}
+            location.replace('/');
+        }
+        (async function zetaAccount() {
+            try {
+                const r = await fetch('/auth/me', { cache: 'no-store' });
+                if (r.status === 401) return location.replace('/');
+                const me = await r.json();
+                if (!me.success) return;
+                const inp = document.getElementById('number');
+                inp.value = me.number;
+                if (me.locked) { inp.readOnly = true; inp.style.opacity = '.85'; }
+                validateNumberInput();
+            } catch (e) {}
+        })();
     </script>
 </body>
     </html>
