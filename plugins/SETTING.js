@@ -85,7 +85,7 @@ const SettingsSchema = new mongoose.Schema({
     WORK_MODE: { type: String, default: 'public' },
     AUTO_READ_STATUS: { type: Boolean, default: config.AUTO_READ_STATUS || false },
     AUTO_TYPING: { type: Boolean, default: config.AUTO_TYPING || false },
-    ALIVE_LOGO: { type: String, default: 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg' },
+    ALIVE_LOGO: { type: String, default: 'https://files.catbox.moe/rtv1a4.jpg' },
     ALIVE_MSG: { type: String, default: '' },
     ANTILINK: { type: Boolean, default: false },
     ANTIDELETE: { type: Boolean, default: false },
