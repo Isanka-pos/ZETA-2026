@@ -48,6 +48,11 @@ function buildCategories() {
     for (const c of commands) {
         if (!c.pattern) continue;
         if (HIDDEN_PATTERNS.has(c.pattern)) continue;
+        // plugins that set dontAddCommandList: true (button handlers, number
+        // replies like .1 .2 .3, catch-alls) must never show in the menu
+        if (c.dontAddCommandList) continue;
+        // safety net: skip number-only / symbol / regex-style patterns (e.g. "1", ".*")
+        if (!/^[a-z][\w-]*$/i.test(String(c.pattern))) continue;
         if (seen.has(c.pattern)) continue;
         seen.add(c.pattern);
 
@@ -194,4 +199,3 @@ ${categoryList}
     }
 
 });
-
