@@ -324,6 +324,7 @@ ${mono('Please wait...')}`);
 // ============================================
 cmd({
     pattern: '.*',
+    dontAddCommandList: true,
     desc: 'Handle past paper button clicks (hidden IDs)',
     react: '📚',
     filename: __filename
