@@ -296,7 +296,7 @@ const CAT_ALIAS = {
     channels: 'channels', channel: 'channels', tools: 'tools', tool: 'tools', quick: 'tools', more: 'tools'
 };
 
-const DEFAULT_LOGO = 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg';
+const DEFAULT_LOGO = 'https://files.catbox.moe/rtv1a4.jpg';
 const TEXT_SETTINGS = {
     setprefix: {
         field: 'PREFIX', label: 'Prefix', icon: '🔑', react: '✏️',
