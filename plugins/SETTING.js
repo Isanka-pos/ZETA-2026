@@ -297,6 +297,9 @@ const CAT_ALIAS = {
 };
 
 const DEFAULT_LOGO = 'https://files.catbox.moe/rtv1a4.jpg';
+const OLD_DEFAULT_LOGO = 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg'; // stored by older versions
+// image shown on the settings panel: the user's custom logo, else the default one
+const panelImage = (s) => (!s || !s.ALIVE_LOGO || s.ALIVE_LOGO === OLD_DEFAULT_LOGO ? DEFAULT_LOGO : s.ALIVE_LOGO);
 const TEXT_SETTINGS = {
     setprefix: {
         field: 'PREFIX', label: 'Prefix', icon: '🔑', react: '✏️',
@@ -553,7 +556,7 @@ ownerCmd({
 
     const channels = await Newsletter.countDocuments().catch(() => 0);
     const page = overviewPage(s, p, targetJid, isRemote, { counts: { channels } });
-    await sendInteractive(sock, from, { ...page, image: isRemote ? undefined : s.ALIVE_LOGO, footer: footerOf(s), mentions: [targetJid] }, mek);
+    await sendInteractive(sock, from, { ...page, image: panelImage(s), footer: footerOf(s), mentions: [targetJid] }, mek);
 });
 
 // ───────────────────────── 2️⃣ .mode ─────────────────────────
@@ -665,7 +668,8 @@ const EXPORT_FIELDS = [...Object.keys(DEFAULTS()), 'BLACKLIST', 'AUTO_REPLY_LIST
 
 ownerCmd({ pattern: 'exportsettings', alias: ['backupsettings'], react: '📤', desc: 'Export your settings as a JSON file' }, async (sock, mek, m, ctx) => {
     const jid = botJidOf(sock, ctx);
-    const s = (await readSettings(jid)).toObject ? (await readSettings(jid)).toObject() : {};
+    const doc = await readSettings(jid);
+    const s = typeof doc.toObject === 'function' ? doc.toObject() : (doc || {});
     const out = {};
     EXPORT_FIELDS.forEach((f) => { if (s[f] !== undefined) out[f] = s[f]; });
     await sendJsonDoc(sock, ctx, mek, out, `zeta-settings-${cleanNum(jid)}.json`,
