@@ -5,6 +5,12 @@ const API_KEY = 'Sasa_Dev_Api_479c9ed9917d15f5cacdb37b6df3fb4b6f4d7b34';
 const API_BASE = 'https://sasa-dev-api.xyz/api/tiktok';
 const MAX_WA_BYTES = 60 * 1024 * 1024;
 
+// 📸 TikTok photo (slideshow) posts
+const PHOTO_API = 'https://supunofc.site/api/download/tt-img/dl';
+const PHOTO_API_KEY = process.env.SUPUN_API_KEY || 'supun-9ecbf7stws7v39309xb6sgfc';
+const MAX_PHOTOS = 20;
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
 // ===== HELPERS =====
 
 function isTtUrl(text) {
@@ -29,7 +35,7 @@ function extractVideoId(url) {
 
 async function resolveShortUrl(url) {
     try {
-        if (!/vt\.tiktok\.com|vm\.tiktok\.com/i.test(url)) return url;
+        if (!/vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com\/t\//i.test(url)) return url;
         const res = await axios.get(url, {
             maxRedirects: 5,
             timeout: 15000,
@@ -80,6 +86,148 @@ function pickDownloadLink(video) {
     return null;
 }
 
+
+// ===== PHOTO (SLIDESHOW) HELPERS =====
+
+function isPhotoUrl(url) {
+    return /\/photo\/\d{10,}/i.test(String(url || ''));
+}
+
+// https://www.tiktok.com/@user/photo/123?tracking...  ->  https://www.tiktok.com/@user/photo/123
+function canonicalUrl(url) {
+    try {
+        const u = new URL(url);
+        return u.origin + u.pathname;
+    } catch (_) {
+        return url;
+    }
+}
+
+const SKIP_KEYS = /avatar|cover|music|audio|sound|video|profile|thumb|icon|author|user|logo|watermark/i;
+const IMG_KEYS = /(^|_)(images?|imgs?|photos?|pics?|pictures?|slides?|image_?(list|urls?)|img_?(list|urls?)|photo_?(list|urls?))$/i;
+const WEAK_KEYS = /(^|_)(urls?|links?|downloads?|media|files?|list)$/i; // only trusted when the value is an array
+const IMG_EXT = /\.(jpe?g|png|webp|heic|avif|gif)(\?|#|$)/i;
+const NOT_IMG = /\.(mp4|mov|webm|mp3|m4a|aac)(\?|#|$)|mime_type=(video|audio)/i;
+const PAGE_URL = /tiktok\.com\/(@|t\/|v\/)|\/(photo|video)\/\d{8,}/i;
+
+// Walks any JSON shape and collects image URLs in order (API response format-agnostic)
+function collectImageUrls(node, base, out = [], hint = false, depth = 0) {
+    if (node == null || depth > 8) return out;
+    if (typeof node === 'string') {
+        let str = node.trim();
+        if (str.startsWith('//')) str = 'https:' + str;
+        else if (str.startsWith('/') && hint && base) str = base + str;
+        if (!/^https?:\/\//i.test(str) || NOT_IMG.test(str)) return out;
+        if (IMG_EXT.test(str) || (hint && !PAGE_URL.test(str))) out.push(str);
+        return out;
+    }
+    if (Array.isArray(node)) {
+        for (const it of node) collectImageUrls(it, base, out, hint, depth + 1);
+        return out;
+    }
+    if (typeof node === 'object') {
+        for (const [k, v] of Object.entries(node)) {
+            if (SKIP_KEYS.test(k)) continue;
+            const h = hint || IMG_KEYS.test(k) || (Array.isArray(v) && WEAK_KEYS.test(k));
+            collectImageUrls(v, base, out, h, depth + 1);
+        }
+    }
+    return out;
+}
+
+function pickMeta(data) {
+    const flat = (data && (data.result || data.data)) || data || {};
+    const info = Array.isArray(flat) ? {} : flat;
+    const title = info.title || info.desc || info.description || (data && (data.title || data.desc)) || '';
+    const a = info.author || info.user || info.owner || (data && data.author) || '';
+    const author = typeof a === 'string' ? a : a.nickname || a.unique_id || a.username || a.name || '';
+    return { title: String(title || ''), author: String(author || '') };
+}
+
+async function fetchBuffer(url) {
+    const res = await axios.get(url, {
+        responseType: 'arraybuffer',
+        timeout: 45000,
+        maxContentLength: 30 * 1024 * 1024,
+        maxBodyLength: 30 * 1024 * 1024,
+        headers: { 'User-Agent': UA, 'Referer': 'https://www.tiktok.com/', 'Accept': '*/*', 'Accept-Encoding': 'identity' },
+        validateStatus: () => true,
+    });
+    const ct = String(res.headers?.['content-type'] || '').toLowerCase();
+    if (res.status !== 200 || ct.includes('text/html') || ct.includes('json')) return null;
+    const buf = Buffer.from(res.data);
+    return buf.length > 1000 ? { buffer: buf, mime: ct.split(';')[0] || 'image/jpeg' } : null;
+}
+
+// Returns { images:[{buffer,mime}], zip:Buffer|null, title, author } or null
+async function fetchPhotoPost(urlCandidates) {
+    for (const target of urlCandidates) {
+        try {
+            const apiUrl = `${PHOTO_API}?url=${encodeURIComponent(target)}&apikey=${PHOTO_API_KEY}`;
+            const res = await axios.get(apiUrl, {
+                responseType: 'arraybuffer',
+                timeout: 45000,
+                validateStatus: () => true,
+                headers: { 'User-Agent': UA },
+            });
+            const ct = String(res.headers?.['content-type'] || '').toLowerCase();
+            const buf = Buffer.from(res.data || []);
+
+            // API answered with the file itself
+            if (res.status === 200 && ct.startsWith('image/') && buf.length > 1000) {
+                return { images: [{ buffer: buf, mime: ct.split(';')[0] }], zip: null, title: '', author: '' };
+            }
+            if (res.status === 200 && (ct.includes('zip') || buf.subarray(0, 2).toString() === 'PK')) {
+                return { images: [], zip: buf, title: '', author: '' };
+            }
+
+            let data = null;
+            try { data = JSON.parse(buf.toString('utf8')); } catch (_) {}
+            console.log('PHOTO API =>', res.status, String(buf.toString('utf8')).slice(0, 1500));
+            if (!data || res.status >= 400 || data.status === false || data.success === false) continue;
+
+            const urls = [...new Set(collectImageUrls(data, new URL(PHOTO_API).origin))].slice(0, MAX_PHOTOS);
+            if (!urls.length) continue;
+
+            // download in small parallel chunks, keep original order
+            const images = [];
+            for (let i = 0; i < urls.length; i += 4) {
+                const part = await Promise.all(urls.slice(i, i + 4).map((u) => fetchBuffer(u).catch(() => null)));
+                images.push(...part.filter(Boolean));
+            }
+            if (!images.length) continue;
+            return { images, zip: null, ...pickMeta(data) };
+        } catch (e) {
+            console.log('PHOTO API request failed:', e.code || e.message);
+        }
+    }
+    return null;
+}
+
+async function sendPhotoPost(conn, from, mek, post, urlForCaption) {
+    const total = post.images.length;
+    const head = `
+╭───「 ⚡ *𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰* 」
+│
+│  📸 *Type*     ›  Photo Post
+${post.title ? `│  📌 *Title*    ›  ${String(post.title).slice(0, 70)}\n` : ''}${post.author ? `│  👤 *Author*   ›  ${String(post.author).slice(0, 40)}\n` : ''}│  🖼️ *Photos*   ›  ${total}
+│  ✅ *Status*   ›  *𝑫𝒐𝒏𝒆*
+│
+╰────────────`.trim();
+
+    for (let i = 0; i < total; i++) {
+        const { buffer, mime } = post.images[i];
+        const caption = i === 0 ? head : `📸 ${i + 1}/${total}`;
+        try {
+            await conn.sendMessage(from, { image: buffer, mimetype: mime && mime.startsWith('image/') ? mime : 'image/jpeg', caption }, { quoted: mek });
+        } catch (e) {
+            console.error('TT photo send failed, document fallback:', e.message);
+            await conn.sendMessage(from, { document: buffer, mimetype: mime || 'image/jpeg', fileName: `tiktok_${i + 1}.jpg`, caption }, { quoted: mek });
+        }
+        if (i < total - 1) await new Promise((r) => setTimeout(r, 400));
+    }
+}
+
 // ===== COMMAND =====
 
 cmd({
@@ -116,6 +264,29 @@ async (conn, mek, m, {
         // Resolve short links so we can match video id
         url = await resolveShortUrl(url);
         const videoId = extractVideoId(url);
+
+        // ===== 📸 PHOTO POST (slideshow) =====
+        if (isPhotoUrl(url)) {
+            await reply("📸 *මේක Photo post එකක්! Photos download වෙමින් පවතී...*");
+            const candidates = [...new Set([canonicalUrl(url), url])];
+            const post = await fetchPhotoPost(candidates);
+
+            if (post && post.images.length) {
+                await sendPhotoPost(conn, from, mek, post, url);
+                return;
+            }
+            if (post && post.zip) {
+                await conn.sendMessage(from, {
+                    document: post.zip,
+                    mimetype: 'application/zip',
+                    fileName: 'tiktok_photos.zip',
+                    caption: '📸 *TikTok photos* (zip)',
+                }, { quoted: mek });
+                return;
+            }
+            await reply("⚠️ Photo download service එකෙන් photos ගන්න බැරි වුණා. Video එකක් විදිහට try කරනවා...");
+            // falls through to the video flow below as a last resort
+        }
 
         // ===== API CALLS WITH AUTOMATIC FALLBACK =====
         // Primary: sasa-dev-api.xyz | Fallback: whiteshadow-x-api (in case primary is down/maintenance)
