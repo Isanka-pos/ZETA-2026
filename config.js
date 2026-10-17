@@ -12,7 +12,7 @@ module.exports = {
 
     // Default bot name eka - settings walin wenas karanna puluwan, ehema
     // wenas nokaruwoth me default eka thamai hama command ekakama pennanne.
-    BOT_NAME: "ZETA-MD-MINI-V7",
+    BOT_NAME: "ZETA-MINI",
 
     // Bot owner ge personal WhatsApp number eka (country code samaga, + / spaces nathuwa,
     // uda: "94711234567"). Meka danna owner commands walata full access denna, saha
