@@ -32,10 +32,13 @@ const BATCH_SIZE        = 25;      // මෙච්චර යැව්වම ට�
 const BATCH_PAUSE_MS    = 6000;
 const PROGRESS_EVERY    = 10;      // progress message එක edit කරන්නේ මෙච්චරකට සැරයක්
 const DRAFT_TTL_MS      = 3 * 60 * 1000;
-const MAX_MEDIA_BYTES   = 25 * 1024 * 1024;   // memory protect (Heroku 512MB)
+const MAX_MEDIA_BYTES   = 16 * 1024 * 1024;   // memory protect (Heroku 512MB) — WhatsApp එකටත් ඒ ප්‍රමාණය ඇති
 const MAX_SCHEDULE_BYTES = 8 * 1024 * 1024;   // Mongo doc 16MB limit එකට යටින්
 const MAX_SCHEDULE_MS   = 30 * 24 * 3600 * 1000;
 const TZ_OFFSET_MIN     = 330;     // Sri Lanka UTC+5:30 (HH:MM schedule වලට)
+const MEM_PAUSE_MB      = parseInt(process.env.BC_MEMORY_PAUSE_MB, 10) || 800;   // මේකට වැඩි නම් යැවීම තාවකාලිකව නවතී
+const MEM_ABORT_MB      = parseInt(process.env.BC_MEMORY_ABORT_MB, 10) || 900;   // gc කරලත් මේකට වැඩි නම් job එක නවතී (bot restart වෙන්න දෙන්නේ නෑ)
+const rssMB = () => Math.round(process.memoryUsage().rss / 1024 / 1024);
 const KNOWN_FLAGS = ['test', 'now', 'plain', 'to', 'except', 'target', 'delay', 'via', 'limit'];
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -124,7 +127,21 @@ const BroadcastSchedule = mongoose.models.BroadcastSchedule || mongoose.model('B
 }, { timestamps: true }));
 
 // ── In-memory state ─────────────────────────────────────────────────────────
-const drafts = new Map();        // key(senderNumber) -> { payload, opts, createdAt, viaSession, chat }
+const drafts = new Map();        // key(senderNumber) -> { payload, opts, createdAt, timer }
+function setDraft(key, d) {
+    clearDraft(key);
+    d.timer = setTimeout(() => clearDraft(key), DRAFT_TTL_MS + 1000);   // confirm නොකළොත් buffer එක RAM එකෙන් අයින් වේ
+    d.timer.unref?.();
+    drafts.set(key, d);
+}
+function clearDraft(key) {
+    const d = drafts.get(key);
+    if (!d) return false;
+    clearTimeout(d.timer);
+    if (d.payload) d.payload.buffer = null;
+    drafts.delete(key);
+    return true;
+}
 const timers = new Map();        // jobId -> Timeout
 let currentJob = null;           // අවශ්‍ය නම් එකවර එක job එකයි run වෙන්නේ
 
@@ -289,6 +306,18 @@ async function runJob({ payload, opts, ownerSock, notifyJid, createdBy, jobId })
         while (job.paused && !job.stop) await sleep(1000);
         if (job.stop) break;
 
+        // 🛡️ Memory guard — bot restart වෙන්න කලින් broadcast එක ආරක්ෂා කරනවා
+        if (rssMB() >= MEM_PAUSE_MB) {
+            if (global.gc) global.gc();
+            let waited = 0;
+            while (rssMB() >= MEM_PAUSE_MB && waited < 30000 && !job.stop) { await sleep(3000); waited += 3000; if (global.gc) global.gc(); }
+            if (rssMB() >= MEM_ABORT_MB) {
+                job.stop = true;
+                job.abortedForMemory = true;
+                break;
+            }
+        }
+
         const vars = { name: it.name || it.number || '', number: it.number, bot: botName, date, time, total: job.total };
         const content = renderContent(payload, vars, plain, botName);
 
@@ -312,6 +341,8 @@ async function runJob({ payload, opts, ownerSock, notifyJid, createdBy, jobId })
     }
 
     job.status = job.stop ? 'stopped' : 'done';
+    payload.buffer = null;                       // media RAM එක නිදහස් කරනවා
+    if (global.gc) setTimeout(() => global.gc(), 1000).unref?.();
     job.finishedAt = Date.now();
     await updateProgress(true);
     currentJob = null;
@@ -330,7 +361,7 @@ async function runJob({ payload, opts, ownerSock, notifyJid, createdBy, jobId })
         ? `\n\n❌ *Failed:*\n${job.failedNumbers.slice(0, 15).map((n) => `• ${n}`).join('\n')}${job.failedNumbers.length > 15 ? `\n…+${job.failedNumbers.length - 15} more` : ''}`
         : '';
     await say(
-        `${job.status === 'stopped' ? '🛑' : '✅'} *Broadcast ${job.status === 'stopped' ? 'නතර කළා' : 'සම්පූර්ණයි'}* \`${job.id}\`\n\n` +
+        `${job.status === 'stopped' ? '🛑' : '✅'} *Broadcast ${job.status === 'stopped' ? 'නතර කළා' : 'සම්පූර්ණයි'}* \`${job.id}\`${job.abortedForMemory ? '\n⚠️ Server memory වැඩි වීම නිසා auto-stop වුණා (bot restart වෙන්න නොදී ආරක්ෂා කළා). පසුව --except= ට sent ඒවා දාලා ඉතුරු අයට යවන්න.' : ''}\n\n` +
         `✅ Sent: *${job.sent}*\n❌ Failed: *${job.failed}*\n⏭️ Skipped: *${job.skipped}*\n👥 Total: *${job.total}*\n⏱️ Time: ${fmtDuration(job.finishedAt - job.startedAt)}` + failList
     );
     return job;
@@ -462,18 +493,19 @@ async (conn, mek, m, { from, body, senderNumber, reply, prefix }) => {
             case 'go': case 'confirm': case 'yes': {
                 const d = drafts.get(key);
                 if (!d || Date.now() - d.createdAt > DRAFT_TTL_MS) {
-                    drafts.delete(key);
+                    clearDraft(key);
                     return reply('⚠️ Pending broadcast නෑ (හෝ කාලය ඉවරයි). ආයෙ *.bc <text>* දාන්න.');
                 }
                 if (currentJob) return reply(`⚠️ Broadcast එකක් දැනටමත් run වෙනවා (\`${currentJob.id}\`). *.bc status* බලන්න.`);
-                drafts.delete(key);
+                clearTimeout(d.timer);
+                drafts.delete(key);   // buffer එක job එකට යනවා — null කරන්නේ නෑ
                 runJob({ payload: d.payload, opts: d.opts, ownerSock: conn, notifyJid: from, createdBy: key, jobId: newJobId() })
                     .catch((e) => { currentJob = null; reply(`❌ Broadcast error: ${e.message}`); });
                 return;
             }
 
             case 'cancel': {
-                const had = drafts.delete(key);
+                const had = clearDraft(key);
                 return reply(had ? '🗑️ Pending broadcast එක cancel කළා.' : 'ℹ️ Cancel කරන්න pending එකක් නෑ.');
             }
 
@@ -577,7 +609,7 @@ async (conn, mek, m, { from, body, senderNumber, reply, prefix }) => {
         if (!count) return reply('⚠️ Target කෙනෙක්වත් නෑ.');
         const delaySec = Math.max(MIN_DELAY_SEC, parseFloat(opts.delay) || DEFAULT_DELAY_SEC);
 
-        drafts.set(key, { payload, opts, createdAt: Date.now() });
+        setDraft(key, { payload, opts, createdAt: Date.now() });
 
         const sample = opts.test
             ? { name: conn.user?.name || 'You', number: sockNumber(conn) }
