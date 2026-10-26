@@ -84,6 +84,7 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_REACT: { type: Boolean, default: config.AUTO_REACT || false },
     WORK_MODE: { type: String, default: 'public' },
     AUTO_READ_STATUS: { type: Boolean, default: config.AUTO_READ_STATUS || false },
+    AUTO_LIKE_STATUS: { type: Boolean, default: config.AUTO_LIKE_STATUS !== false },
     AUTO_TYPING: { type: Boolean, default: config.AUTO_TYPING || false },
     ALIVE_LOGO: { type: String, default: 'https://files.catbox.moe/rtv1a4.jpg' },
     ALIVE_MSG: { type: String, default: '' },
@@ -265,6 +266,7 @@ async function sendJsonDoc(sock, ctx, mek, obj, fileName, caption) {
 const TOGGLES = {
     autoreact:    { field: 'AUTO_REACT',        label: 'Auto React',        icon: '❤️', cat: 'general',  hint: 'Reacts randomly to messages' },
     autostatus:   { field: 'AUTO_READ_STATUS',  label: 'Auto Status Read',  icon: '👀', cat: 'general',  hint: 'Views contacts\' statuses' },
+    autolikestatus: { field: 'AUTO_LIKE_STATUS', label: 'Auto Status Like', icon: '💚', cat: 'general',  hint: 'Views + likes contacts\' statuses' },
     autotyping:   { field: 'AUTO_TYPING',       label: 'Auto Typing',       icon: '⌨️', cat: 'general',  hint: 'Shows "typing…" while replying' },
     alwaysonline: { field: 'ALWAYS_ONLINE',     label: 'Always Online',     icon: '🌐', cat: 'general',  hint: 'Keeps you shown as online' },
     antilink:     { field: 'ANTILINK',          label: 'Anti-Link',         icon: '🔗', cat: 'protect',  hint: 'Deletes links in groups (bot must be admin)' },
@@ -370,7 +372,7 @@ const TEXT_BY_FIELD = Object.fromEntries(Object.values(TEXT_SETTINGS).map((t) =>
 // everything .resetsettings restores (lists are only cleared with "all")
 const DEFAULTS = () => ({
     PREFIX: config.PREFIX || '.', BOT_NAME: config.BOT_NAME || 'ZETA-MD', WORK_MODE: 'public',
-    AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_TYPING: !!config.AUTO_TYPING,
+    AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS !== false, AUTO_TYPING: !!config.AUTO_TYPING,
     ALWAYS_ONLINE: false, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
     WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false,
     ALIVE_LOGO: DEFAULT_LOGO, ALIVE_MSG: '', CSONG_MSG: '',
