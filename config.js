@@ -1,6 +1,11 @@
 module.exports = {
     PREFIX: ".",
     AUTO_READ_STATUS: true,
+    // Status auto-like: connect karapu hama number ekakama, contacts la dana status
+    // auto view karala like (react) karanawa. Hama user ta .autolikestatus (nathnam
+    // dashboard) eken on/off karanna puluwan. Meka default ON.
+    AUTO_LIKE_STATUS: true,
+    STATUS_LIKE_EMOJIS: ['❤️', '🔥', '😍', '👍', '💯', '😘'],
     AUTO_REACT: false,
 
     // Pairing code eka ".../pair" walin ganna gaman "DNUZ...." wage random

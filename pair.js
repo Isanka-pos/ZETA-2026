@@ -190,6 +190,7 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_REACT: { type: Boolean, default: config.AUTO_REACT || false },
     WORK_MODE: { type: String, default: 'public' }, 
     AUTO_READ_STATUS: { type: Boolean, default: config.AUTO_READ_STATUS || false },
+    AUTO_LIKE_STATUS: { type: Boolean, default: config.AUTO_LIKE_STATUS !== false },
     AUTO_TYPING: { type: Boolean, default: config.AUTO_TYPING || false },
     ALIVE_LOGO: { type: String, default: 'https://i.ibb.co/YBtjMpQx/1ed923b3376b.jpg' },
     ALIVE_MSG: { type: String, default: '' },
@@ -586,6 +587,8 @@ for (const cmd of events.commands) {
 app.use(express.static(path.join(__dirname, 'public')));
 
 const activeSockets = {};
+// plugins2/BROADCAST.js wage plugins walata session list eka read karanna (read-only use)
+global.activeSockets = activeSockets;
 const keepAliveTimers = {};
 const reconnectTimers = {};
 // sessionId -> timeout. Pair code eka generate una tikkin start wenawa — 3 min
@@ -637,6 +640,7 @@ const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false, maxKeys
 // hammering WhatsApp / the process every few seconds (this is what was
 // causing the crash-loop in the Railway logs).
 const reconnectAttempts = {};
+const likedStatuses = new Set(); // sessionId:statusId — eka status ekak 2 parak like karanna epa
 const MAX_RECONNECT_DELAY = 60000; // cap at 60s
 // Kalin 5ක් witharak ekapara connect karala, ithuru ewa 4s gap ekakin
 // batch-by-batch connect karapu nisa "එකෙන් එක connect wela ivara unාට
@@ -1059,6 +1063,7 @@ async function Pair(number, res = null) {
             printQRInTerminal: false,
             generateHighQualityLinkPreview: true,
             syncFullHistory: false,
+            shouldSyncHistoryMessage: () => false, // history blobs decompress wela RAM spike ekak denawa; bot ekata ona na
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 30000,
             keepAliveIntervalMs: 30000,
@@ -1477,13 +1482,28 @@ async function Pair(number, res = null) {
                 }
            
                 if (mek.key && mek.key.remoteJid === 'status@broadcast') {
-                    if (currentSettings.AUTO_READ_STATUS) {
-                        await sock.readMessages([mek.key]);
-                    }
-                    if (autoReact) {
-                        await sock.sendMessage(mek.key.remoteJid, {
-                            react: { text: '❤️', key: mek.key }
-                        });
+                    // 👀 auto view + ❤️ auto like (react) — hama connect karapu number ekakatama
+                    const likeStatus = currentSettings.AUTO_LIKE_STATUS !== false || autoReact;
+                    const viewStatus = currentSettings.AUTO_READ_STATUS || likeStatus; // like karanna nam kalin view karanna one
+                    if (!mek.key.fromMe) {
+                        try {
+                            if (viewStatus) await sock.readMessages([mek.key]);
+                        } catch (e) {}
+                        try {
+                            const statusTs = Number(mek.messageTimestamp?.low ?? mek.messageTimestamp ?? 0);
+                            const fresh = !statusTs || (Date.now() / 1000 - statusTs) < 15 * 60; // reconnect eke old status mass-like karanna epa
+                            const likedKey = `${sessionId}:${mek.key.id}`;
+                            if (likeStatus && fresh && mek.key.participant && !likedStatuses.has(likedKey)) {
+                                likedStatuses.add(likedKey);
+                                if (likedStatuses.size > 2000) likedStatuses.delete(likedStatuses.values().next().value);
+                                const emojis = config.STATUS_LIKE_EMOJIS || ['❤️'];
+                                const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+                                await new Promise(r => setTimeout(r, 1500 + Math.random() * 3000)); // human-like delay
+                                await sock.sendMessage('status@broadcast', {
+                                    react: { text: emoji, key: mek.key }
+                                }, { statusJidList: [mek.key.participant, botNumber2] });
+                            }
+                        } catch (e) { console.log('status like failed:', e.message); }
                     }
                     return;
                 }
@@ -1652,6 +1672,19 @@ async function Pair(number, res = null) {
                 if (isCmd) {
                     const cmd = commandMap.get(cmdName);
                     if (cmd) {
+                        // 🛡️ MEMORY BUSY GUARD — RSS eka BUSY limit ekata giyoth (hard-limit restart ekata kalin)
+                        // download/ffmpeg wage heavy commands run karanne na; platform owner ta witharak allow.
+                        // Memory normal nam meka kisima deyak karanne na.
+                        if (typeof isMemoryBusy === 'function' && isMemoryBusy() && !isPlatformOwnerNumber(senderNumber)) {
+                            try { trimCaches({ deep: false }); } catch (_) {}
+                            if (!global.__busyNoticeAt) global.__busyNoticeAt = {};
+                            const lastN = global.__busyNoticeAt[from] || 0;
+                            if (Date.now() - lastN > 30000) {
+                                global.__busyNoticeAt[from] = Date.now();
+                                sock.sendMessage(from, { text: '⏳ Server එක දැන් ටිකක් busy. තත්පර කීපයකින් නැවත උත්සාහ කරන්න 🙏' }, { quoted: mek }).catch(() => {});
+                            }
+                            return;
+                        }
                         if (cmd.react) sock.sendMessage(from, { react: { text: cmd.react, key: mek.key } });
 
                         // 📊 Usage log — bot eke response eka ain karanna epa nisa
@@ -2312,6 +2345,146 @@ app.post('/api/session/set-expiry', requireAdminKey, async (req, res) => {
     }
 });
 
+// ═══════════════════════════════════════════════════════════════
+//  📡 CHANNEL REACT API  —  connected bot users ge accounts walin react
+//  GET/POST /api/react?url=<channel post link>&emoji=❤️,🔥&count=50&key=KEY
+//  Key: REACT_API_KEY (Heroku Config Vars) — nattam ADMIN_KEY use wenawa
+// ═══════════════════════════════════════════════════════════════
+const _reactJidCache = new Map(); // invite code -> { jid, name, at }
+const REACT_JID_TTL = 6 * 60 * 60 * 1000;
+const _reactRate = new Map();     // ip -> [timestamps]
+
+function requireReactKey(req, res, next) {
+    const expected = process.env.REACT_API_KEY || ADMIN_KEY;
+    if (!expected) {
+        return res.status(503).json({ success: false, error: 'REACT_API_KEY / ADMIN_KEY not configured on the server.' });
+    }
+    const provided = req.headers['x-api-key'] || req.headers['x-admin-key'] || req.query.key || req.query.apikey || (req.body && (req.body.key || req.body.apikey));
+    if (provided !== expected) {
+        return res.status(401).json({ success: false, error: 'Invalid or missing API key' });
+    }
+    // simple per-IP rate limit: 20 requests / minute
+    const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || 'x';
+    const now = Date.now();
+    const arr = (_reactRate.get(ip) || []).filter(t => now - t < 60000);
+    if (arr.length >= 20) return res.status(429).json({ success: false, error: 'Too many requests, wait a minute' });
+    arr.push(now);
+    _reactRate.set(ip, arr);
+    next();
+}
+
+function parseChannelLink(input) {
+    const m = String(input || '').trim().match(/whatsapp\.com\/channel\/([A-Za-z0-9_-]+)(?:\/(\d+))?/i);
+    return m ? { code: m[1], postId: m[2] || null } : null;
+}
+
+async function resolveChannelJid(code, socks) {
+    const c = _reactJidCache.get(code);
+    if (c && Date.now() - c.at < REACT_JID_TTL) return c;
+    for (const sock of socks) {
+        try {
+            const meta = await sock.newsletterMetadata('invite', code);
+            const jid = meta?.id;
+            if (jid && jid.endsWith('@newsletter')) {
+                const rec = { jid, name: meta?.name || meta?.thread_metadata?.name?.text || null, at: Date.now() };
+                _reactJidCache.set(code, rec);
+                return rec;
+            }
+        } catch (_) { /* next socket */ }
+    }
+    return null;
+}
+
+async function handleReactApi(req, res) {
+    try {
+        const q = { ...(req.query || {}), ...((req.body && typeof req.body === 'object') ? req.body : {}) };
+
+        let jid = q.jid ? String(q.jid) : null;
+        let postId = q.id || q.post ? String(q.id || q.post) : null;
+        let code = null;
+        if (q.url || q.link) {
+            const parsed = parseChannelLink(q.url || q.link);
+            if (!parsed) return res.status(400).json({ success: false, error: 'Invalid channel link. Use https://whatsapp.com/channel/<code>/<postNumber>' });
+            code = parsed.code;
+            postId = postId || parsed.postId;
+        }
+        if (!postId || !/^\d+$/.test(postId)) {
+            return res.status(400).json({ success: false, error: 'Post number missing. Link must end with /<postNumber>' });
+        }
+        if (!jid && !code) return res.status(400).json({ success: false, error: 'Provide url=<channel post link> (or jid + id)' });
+
+        const emojis = String(q.emoji || q.emojis || '❤️').split(/[,\s]+/).filter(Boolean).slice(0, 8);
+        if (!emojis.length) emojis.push('❤️');
+
+        // connected sockets only
+        let socks = Object.entries(activeSockets).filter(([, s]) => s && s.user && typeof s.newsletterReactMessage === 'function');
+        if (!socks.length) return res.status(503).json({ success: false, error: 'No connected sessions available right now' });
+
+        if (!jid) {
+            const rec = await resolveChannelJid(code, socks.map(([, s]) => s));
+            if (!rec) return res.status(404).json({ success: false, error: 'Channel not found / could not resolve channel link' });
+            jid = rec.jid;
+            var channelName = rec.name;
+        }
+
+        // shuffle + limit
+        for (let i = socks.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [socks[i], socks[j]] = [socks[j], socks[i]];
+        }
+        const want = parseInt(q.count, 10);
+        if (want > 0) socks = socks.slice(0, want);
+
+        const follow = ['1', 'true', 'yes'].includes(String(q.follow || '').toLowerCase());
+        const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+
+        let ok = 0, failed = 0;
+        const errors = {};
+        const BATCH = 8;
+        for (let i = 0; i < socks.length; i += BATCH) {
+            await Promise.all(socks.slice(i, i + BATCH).map(async ([sid, sock]) => {
+                const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+                try {
+                    if (follow && typeof sock.newsletterFollow === 'function') {
+                        await withTimeout(sock.newsletterFollow(jid), 10000).catch(() => {});
+                    }
+                    await withTimeout(sock.newsletterReactMessage(jid, postId, emoji), 15000);
+                    ok++;
+                } catch (e) {
+                    failed++;
+                    const k = (e && e.message || 'error').slice(0, 60);
+                    errors[k] = (errors[k] || 0) + 1;
+                }
+            }));
+            if (i + BATCH < socks.length) await new Promise(r => setTimeout(r, 400));
+        }
+
+        res.json({
+            success: ok > 0,
+            channel: jid,
+            channelName: channelName || undefined,
+            post: postId,
+            emojis,
+            requested: socks.length,
+            reacted: ok,
+            failed,
+            errors: failed ? errors : undefined
+        });
+    } catch (e) {
+        console.error('❌ /api/react error:', e.message);
+        res.status(500).json({ success: false, error: e.message });
+    }
+}
+
+app.get('/api/react', requireReactKey, handleReactApi);
+app.post('/api/react', requireReactKey, handleReactApi);
+
+// quick info: how many sessions can react right now
+app.get('/api/react/info', requireReactKey, (req, res) => {
+    const n = Object.values(activeSockets).filter(s => s && s.user).length;
+    res.json({ success: true, connectedSessions: n });
+});
+
 app.get('/connect-all', requireAdminKey, async (req, res) => {
     try {
         restoreAllSessions(); // background eke run wenawa, response ekata balaporottu wenne na
@@ -2607,6 +2780,23 @@ const keepAliveServer = () => {
 const MEMORY_SOFT_LIMIT_MB = parseInt(process.env.MEMORY_SOFT_LIMIT_MB, 10) || 800;
 const MEMORY_CRIT_LIMIT_MB = parseInt(process.env.MEMORY_CRIT_LIMIT_MB, 10) || 875;
 const MEMORY_HARD_LIMIT_MB = parseInt(process.env.MEMORY_HARD_LIMIT_MB, 10) || 950;
+// Commands block karanna kalin (HARD limit restart ekata kalin) — default 860MB
+const MEMORY_BUSY_LIMIT_MB = parseInt(process.env.MEMORY_BUSY_LIMIT_MB, 10) || 860;
+let _busyCheckAt = 0, _busyVal = false;
+function isMemoryBusy() {
+    const now = Date.now();
+    if (now - _busyCheckAt < 2000) return _busyVal;   // process.memoryUsage() hama message ekatama call karanne na
+    _busyCheckAt = now;
+    _busyVal = (process.memoryUsage().rss / 1024 / 1024) >= MEMORY_BUSY_LIMIT_MB;
+    return _busyVal;
+}
+function isPlatformOwnerNumber(n) {
+    const d = (v) => String(v || '').replace(/[^0-9]/g, '');
+    const x = d(n);
+    if (!x) return false;
+    return [d(config.OWNER_NUMBER), d(config.OWNER_LID), ...String(process.env.ADMIN_NUMBERS || '').split(',').map(d)].filter(Boolean).includes(x);
+}
+global.isMemoryBusy = isMemoryBusy;
 let lastPlainLogAt = 0;
 let memoryMonitorTimer = null;
 
