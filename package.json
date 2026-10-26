@@ -2,10 +2,10 @@
   "name": "dina-bot",
   "version": "1.0.0",
   "description": "Multi-session WhatsApp Bot with Plugin System",
-  "main": "pair.js",
+  "main": "start.js",
   "scripts": {
-    "start": "MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 node --expose-gc --max-old-space-size=460 pair.js",
-    "dev": "nodemon pair.js"
+    "start": "MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 node --expose-gc --max-old-space-size=460 start.js",
+    "dev": "nodemon start.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "npm:@dnuzi/baileys@latest",
