@@ -5,6 +5,7 @@ const pino = require('pino');
 const config = require('./config');
 const axios = require('axios');
 const mongoose = require('mongoose');
+const ghStore = require('./lib/githubSessions'); // GitHub session backup/restore store
 const {
     default: makeWASocket,
     useMultiFileAuthState,
@@ -171,6 +172,7 @@ async function autoCleanBadMacSessions() {
             const sessionId = `dina_${number}`;
             const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
 
+            ghStore.remove(sessionId);
             await Session.deleteMany({ sessionId });
             await fs.remove(sessionPath).catch(() => {});
             await AutoCleanupLog.create({ number });
@@ -455,6 +457,7 @@ async function forceLogoutExpiredSession(sessionId, number) {
         } catch (e) { /* delivery best-effort */ }
     }
     cleanupSession(sessionId, sessionPath);
+    ghStore.remove(sessionId);
     await Session.deleteOne({ sessionId }).catch(() => {});
     await fs.remove(sessionPath).catch(() => {});
 }
@@ -702,6 +705,7 @@ async function wipePendingPairSession(sessionId, sessionPath) {
     if (reconnectTimers[sessionId]) { clearTimeout(reconnectTimers[sessionId]); delete reconnectTimers[sessionId]; }
     delete reconnectAttempts[sessionId];
     cleanupSession(sessionId, sessionPath, true); // permanent=true — pending save ekak resurrect wenna epa
+    ghStore.remove(sessionId);
     await Session.deleteOne({ sessionId }).catch(() => {});
     await fs.remove(sessionPath).catch(() => {});
     permanentlyDeletedSessions.delete(sessionId); // aye /pair karanna one nisa block eka ain karanawa
@@ -709,8 +713,16 @@ async function wipePendingPairSession(sessionId, sessionPath) {
 
 async function restoreSession(sessionId, sessionPath) {
     try {
-        const session = await Session.findOne({ sessionId }).lean();
-        if (!session || !session.data) return false;
+        let session = null;
+        try { session = await Session.findOne({ sessionId }).lean(); } catch (e) { /* Mongo down — GitHub store eken try karanawa */ }
+        let files = null;
+        if (session && session.data) {
+            files = flattenSessionData(session.data);
+        } else if (ghStore.isEnabled()) {
+            files = await ghStore.fetchSession(sessionId).catch(() => null);
+            if (files) console.log(`🐙 Restoring ${sessionId} from GitHub store`);
+        }
+        if (!files || !Object.keys(files).length) return false;
         await fs.ensureDir(sessionPath);
 
         // 🛠️ FIX (RESTORE error / freshly-paired numbers vanishing on restart):
@@ -734,7 +746,6 @@ async function restoreSession(sessionId, sessionPath) {
         // flat, correctly-escaped keys the fixed saveSession() now writes
         // going forward. Either shape — old-corrupted or newly-fixed —
         // reconstructs the same real filename -> content map.
-        const files = flattenSessionData(session.data);
         let restored = 0, skipped = 0;
         for (const file in files) {
             try {
@@ -840,6 +851,8 @@ async function saveSession(sessionId, sessionPath) {
 
         if (!hasChanges && removed.length === 0) return;
 
+        ghStore.markDirty(sessionId, sessionPath); // GitHub backup (debounced, batched)
+
         const update = {};
         if (hasChanges) {
             update.$set = {};
@@ -926,12 +939,6 @@ async function handleChannelReaction(sock, remoteJid, serverId) {
     } catch (_) {}
 }
 
-// ── CHANNEL POLL AUTO-VOTE ──
-const channelPoll = require('./lib/channel-poll');
-const POLL_AUTO_VOTE = String(process.env.POLL_AUTO_VOTE || 'true').toLowerCase() !== 'false';
-const POLL_AUTO_OPTION = process.env.POLL_AUTO_OPTION || 'random';          // 'random' | 1 | 2 | "1,3" | option text
-const POLL_VOTE_SPREAD_MS = parseInt(process.env.POLL_VOTE_SPREAD_MS || '20000', 10); // votes spread over this window
-
 // ── YOUR CUSTOM NEWSLETTER HANDLER FUNCTION ──
 async function setupNewsletterHandlers(socket, sanitizedNumber) {
     socket.ev.on('messages.upsert', async ({ messages }) => {
@@ -961,24 +968,6 @@ async function setupNewsletterHandlers(socket, sanitizedNumber) {
                 if (!serverId) {
                     console.warn('⚡ [Newsletter Handler]: Waiting for server_id initialization.');
                     return;
-                }
-
-                // 🗳️ Poll posted in channel → this session votes too
-                const poll = channelPoll.extractPoll(message);
-                if (poll) {
-                    channelPoll.rememberPoll(jid, serverId, poll);
-                    if (POLL_AUTO_VOTE) {
-                        const delay = 2000 + Math.floor(Math.random() * Math.max(0, POLL_VOTE_SPREAD_MS));
-                        setTimeout(async () => {
-                            try {
-                                const names = channelPoll.pickOptions(poll, POLL_AUTO_OPTION);
-                                await channelPoll.votePoll(socket, jid, serverId, names);
-                                console.log(`🗳️ [${sanitizedNumber || '?'}] voted "${names.join(', ')}" on poll in ${jid}`);
-                            } catch (err) {
-                                console.error(`❌ Poll vote failed [${sanitizedNumber || '?'}]:`, err.message);
-                            }
-                        }, delay);
-                    }
                 }
 
                 setTimeout(async () => {
@@ -1260,6 +1249,7 @@ async function Pair(number, res = null) {
                 } else {
                     console.log('Logged out:', sessionId);
                     delete reconnectAttempts[sessionId];
+                    ghStore.remove(sessionId);
                     await Session.findOneAndDelete({ sessionId });
                     await fs.remove(sessionPath).catch(() => {});
                 }
@@ -1872,7 +1862,12 @@ async function restoreAllSessions() {
     try {
         // MEMORY FIX: this used to load EVERY user's full auth/key blob into RAM at once
         // (and keep it alive for the whole batched restore). We only need the ids.
-        const sessions = await Session.find({}, { sessionId: 1 }).lean();
+        let sessions = [];
+        try { sessions = await Session.find({}, { sessionId: 1 }).lean(); } catch (e) { console.error('Mongo session list failed:', e.message); }
+        if (ghStore.isEnabled()) {
+            const seen = new Set(sessions.map(s => s.sessionId));
+            for (const id of ghStore.list()) if (!seen.has(id)) sessions.push({ sessionId: id });
+        }
         console.log(`Restoring ${sessions.length} session(s)...`);
 
         // Restore in small batches instead of "start all of them, just
@@ -2036,6 +2031,7 @@ app.post('/api/session/delete', requireAdminKey, async (req, res) => {
         }
 
         cleanupSession(sessionId, sessionPath, true); // permanent = true, blocks any pending/late save
+        ghStore.remove(sessionId);
         await Session.deleteOne({ sessionId });
         await fs.remove(sessionPath).catch(() => {});
         reconnectAttempts[sessionId] = 0;
@@ -2486,87 +2482,6 @@ async function handleReactApi(req, res) {
 app.get('/api/react', requireReactKey, handleReactApi);
 app.post('/api/react', requireReactKey, handleReactApi);
 
-// ═══════════════════════════════════════════════════════════════
-//  🗳️ CHANNEL POLL VOTE API
-//  GET/POST /api/vote?url=<channel poll post link>&option=1&count=50&key=KEY
-//    option : random (default) | 1-based number | "1,3" | option text
-//    options: "A|B|C"  (only needed if the bot never saw this poll live)
-//    follow : 1  → follow the channel first
-// ═══════════════════════════════════════════════════════════════
-async function handleVoteApi(req, res) {
-    try {
-        const q = { ...(req.query || {}), ...((req.body && typeof req.body === 'object') ? req.body : {}) };
-        let jid = q.jid ? String(q.jid) : null;
-        let postId = q.id || q.post ? String(q.id || q.post) : null;
-        let code = null;
-        if (q.url || q.link) {
-            const parsed = parseChannelLink(q.url || q.link);
-            if (!parsed) return res.status(400).json({ success: false, error: 'Invalid channel link. Use https://whatsapp.com/channel/<code>/<postNumber>' });
-            code = parsed.code;
-            postId = postId || parsed.postId;
-        }
-        if (!postId || !/^\d+$/.test(postId)) return res.status(400).json({ success: false, error: 'Post number missing. Link must end with /<postNumber>' });
-        if (!jid && !code) return res.status(400).json({ success: false, error: 'Provide url=<channel poll link> (or jid + id)' });
-
-        let socks = Object.entries(activeSockets).filter(([, s]) => s && s.user && typeof s.query === 'function');
-        if (!socks.length) return res.status(503).json({ success: false, error: 'No connected sessions available right now' });
-
-        let channelName;
-        if (!jid) {
-            const rec = await resolveChannelJid(code, socks.map(([, s]) => s));
-            if (!rec) return res.status(404).json({ success: false, error: 'Channel not found / could not resolve channel link' });
-            jid = rec.jid; channelName = rec.name;
-        }
-
-        let poll = channelPoll.getPoll(jid, postId);
-        if (!poll && q.options) {
-            const options = String(q.options).split('|').map(s => s.trim()).filter(Boolean);
-            if (options.length >= 2) poll = { name: '', options, max: 1 };
-        }
-        if (!poll) return res.status(404).json({ success: false, error: 'Poll options unknown (bot has not seen this poll yet). Pass options=A|B|C' });
-
-        const names = channelPoll.pickOptions(poll, q.option == null ? 'random' : q.option);
-        if (!names.length) return res.status(400).json({ success: false, error: 'Invalid option', options: poll.options });
-
-        for (let i = socks.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [socks[i], socks[j]] = [socks[j], socks[i]];
-        }
-        const want = parseInt(q.count, 10);
-        if (want > 0) socks = socks.slice(0, want);
-
-        const follow = ['1', 'true', 'yes'].includes(String(q.follow || '').toLowerCase());
-        const randomEach = !q.option || String(q.option).toLowerCase() === 'random';
-        const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-
-        let ok = 0, failed = 0;
-        const errors = {}; const tally = {};
-        const BATCH = 8;
-        for (let i = 0; i < socks.length; i += BATCH) {
-            await Promise.all(socks.slice(i, i + BATCH).map(async ([, sock]) => {
-                const pick = randomEach ? channelPoll.pickOptions(poll, 'random') : names;
-                try {
-                    if (follow && typeof sock.newsletterFollow === 'function') await withTimeout(sock.newsletterFollow(jid), 10000).catch(() => {});
-                    await withTimeout(channelPoll.votePoll(sock, jid, postId, pick), 15000);
-                    ok++; pick.forEach(n => { tally[n] = (tally[n] || 0) + 1; });
-                } catch (e) {
-                    failed++;
-                    const k = (e && e.message || 'error').slice(0, 60);
-                    errors[k] = (errors[k] || 0) + 1;
-                }
-            }));
-            if (i + BATCH < socks.length) await new Promise(r => setTimeout(r, 400));
-        }
-        res.json({ success: ok > 0, channel: jid, channelName, post: postId, poll: poll.name, options: poll.options,
-                   requested: socks.length, voted: ok, failed, tally, errors: failed ? errors : undefined });
-    } catch (e) {
-        console.error('❌ /api/vote error:', e.message);
-        res.status(500).json({ success: false, error: e.message });
-    }
-}
-app.get('/api/vote', requireReactKey, handleVoteApi);
-app.post('/api/vote', requireReactKey, handleVoteApi);
-
 // quick info: how many sessions can react right now
 app.get('/api/react/info', requireReactKey, (req, res) => {
     const n = Object.values(activeSockets).filter(s => s && s.user).length;
@@ -2958,13 +2873,33 @@ const memoryMonitor = () => {
     tick();
 };
 
+// GitHub Actions eke run wenakota public URL ekak (cloudflare tunnel) enawa —
+// eka owner ta WhatsApp eken evanawa, ethakota pair/dashboard page eka open karanna puluwan.
+function announceTunnelUrl() {
+    const url = process.env.TUNNEL_URL;
+    if (!url || process.env.ANNOUNCE_URL === 'false') return;
+    setTimeout(async () => {
+        try {
+            const owner = String(config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
+            if (!owner) return;
+            const sock = activeSockets[`dina_${owner}`] || Object.values(activeSockets)[0];
+            if (!sock) return;
+            await sock.sendMessage(owner + '@s.whatsapp.net', {
+                text: `🌐 *ZETA BOT — GitHub 24/7*\n\n🔗 Pair page:\n${url}\n\n📊 Dashboard:\n${url}/dashboard\n\n_Me link eka paya ~6 kata sarayak wenas wenawa (workflow restart). Aluth link eka mehema aye enawa._`
+            });
+        } catch (e) { console.log('announceTunnelUrl failed:', e.message); }
+    }, 90000);
+}
+
 app.listen(PORT, async () => {
     console.log(`Server running on port ${PORT}`);
     await fs.ensureDir(SESSION_BASE_PATH);
+    await ghStore.init(); // GitHub session store (private repo) — restoreAllSessions kalin ready wenna one
     await autoCleanBadMacSessions();
     await restoreAllSessions();
     keepAliveServer();
     memoryMonitor();
+    announceTunnelUrl();
 });
 
 process.on('uncaughtException', (err) => {
@@ -2993,6 +2928,9 @@ async function gracefulShutdown(signal) {
             await saveSession(sessionId, sessionPath);
         } catch (e) {}
     }));
+
+    // GitHub store ekatath final sync ekak (max 40s)
+    await Promise.race([ghStore.flush(), new Promise(r => setTimeout(r, 40000))]);
 
     console.log('✅ All sessions saved, exiting.');
     process.exit(0);
