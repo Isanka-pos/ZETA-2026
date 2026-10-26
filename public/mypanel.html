@@ -213,7 +213,7 @@ let myNumber = sessionStorage.getItem('dct_user_number') || '';
 let currentConfig = {};
 let replyList = [];
 
-const BOOL_FIELDS = ['AUTO_REACT','AUTO_READ_STATUS','AUTO_TYPING','ANTILINK','ANTIDELETE','WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_REPLY_VOICE','AUTO_BLOCK'];
+const BOOL_FIELDS = ['AUTO_REACT','AUTO_READ_STATUS','AUTO_LIKE_STATUS','AUTO_TYPING','ANTILINK','ANTIDELETE','WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_REPLY_VOICE','AUTO_BLOCK'];
 const TEXT_FIELDS = ['PREFIX','BOT_NAME','WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'];
 
 async function api(path, opts = {}) {
@@ -353,7 +353,7 @@ function renderForm() {
   const boolWrap = document.createElement('div');
   boolWrap.className = 'grid grid-cols-2 gap-2 pt-2';
   BOOL_FIELDS.forEach(key => {
-    const on = !!currentConfig[key];
+    const on = (key === 'AUTO_LIKE_STATUS' && currentConfig[key] === undefined) ? true : !!currentConfig[key];
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.key = key;
