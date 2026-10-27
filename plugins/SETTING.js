@@ -97,6 +97,7 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_STATUS_REPLY: { type: Boolean, default: false },
     AUTO_STATUS_REPLY_TEXT: { type: String, default: 'Thanks for viewing my status! 🙏' },
     AUTO_REPLY: { type: Boolean, default: false },
+    AUTO_ANSWER_CALLS: { type: Boolean, default: false },
     AUTO_REPLY_LIST: { type: Array, default: [] },
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
@@ -181,6 +182,8 @@ async function updateSettings(sock, ctx, jid, ops) {
         }
     }
     invalidate(sock, ctx, jid);
+    // apply AUTO_ANSWER_CALLS immediately (start/stop sock.autoAnswerCalls)
+    try { if (typeof global.syncAutoCalls === 'function') global.syncAutoCalls(sock, jid).catch(() => {}); } catch (_) {}
     return doc;
 }
 async function readSettings(jid) {
@@ -268,6 +271,7 @@ const TOGGLES = {
     autostatus:   { field: 'AUTO_READ_STATUS',  label: 'Auto Status Read',  icon: '👀', cat: 'general',  hint: 'Views contacts\' statuses' },
     autolikestatus: { field: 'AUTO_LIKE_STATUS', label: 'Auto Status Like', icon: '💚', cat: 'general',  hint: 'Views + likes contacts\' statuses' },
     autotyping:   { field: 'AUTO_TYPING',       label: 'Auto Typing',       icon: '⌨️', cat: 'general',  hint: 'Shows "typing…" while replying' },
+    autocall:     { field: 'AUTO_ANSWER_CALLS', label: 'Auto Answer Calls', icon: '📞', cat: 'general',  hint: 'Auto-answers incoming calls (void-baileys)' },
     alwaysonline: { field: 'ALWAYS_ONLINE',     label: 'Always Online',     icon: '🌐', cat: 'general',  hint: 'Keeps you shown as online' },
     antilink:     { field: 'ANTILINK',          label: 'Anti-Link',         icon: '🔗', cat: 'protect',  hint: 'Deletes links in groups (bot must be admin)' },
     antidelete:   { field: 'ANTIDELETE',        label: 'Anti-Delete',       icon: '🗑️', cat: 'protect',  hint: 'Recovers deleted messages' },
@@ -374,7 +378,7 @@ const DEFAULTS = () => ({
     PREFIX: config.PREFIX || '.', BOT_NAME: config.BOT_NAME || 'ZETA-MD', WORK_MODE: 'public',
     AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS !== false, AUTO_TYPING: !!config.AUTO_TYPING,
     ALWAYS_ONLINE: false, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
-    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false,
+    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_ANSWER_CALLS: false,
     ALIVE_LOGO: DEFAULT_LOGO, ALIVE_MSG: '', CSONG_MSG: '',
     WELCOME_MSG: '👋 Welcome @user to *@group* !', GOODBYE_MSG: '👋 @user left *@group* . Goodbye!',
     AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏'
@@ -384,7 +388,7 @@ const PRESETS = {
     safe:   { label: '🛡️ Safe',   desc: 'Anti-link • Anti-delete • Auto-block ON',
               on: ['ANTILINK', 'ANTIDELETE', 'AUTO_BLOCK'], off: [] },
     silent: { label: '🤫 Silent', desc: 'All automatic actions OFF',
-              on: [], off: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'AUTO_STATUS_REPLY', 'AUTO_REPLY', 'AUTO_REPLY_VOICE', 'WELCOME', 'GOODBYE'] },
+              on: [], off: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'AUTO_STATUS_REPLY', 'AUTO_REPLY', 'AUTO_REPLY_VOICE', 'AUTO_ANSWER_CALLS', 'WELCOME', 'GOODBYE'] },
     social: { label: '🎉 Social', desc: 'React • typing • online • status • welcome/bye ON',
               on: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'WELCOME', 'GOODBYE'], off: [] },
     group:  { label: '👥 Group',  desc: 'Anti-link • Anti-delete • Welcome • Goodbye ON',
