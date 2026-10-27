@@ -207,6 +207,7 @@ const SettingsSchema = new mongoose.Schema({
     // 🔊 Auto Reply trigger ekak hit unahama, text ekata amatharava (nathnam eka
     // wenuwata) TTS voice note (ptt) ekak evanna one nam — mypanel eken toggle karanawa.
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
+    AUTO_ANSWER_CALLS: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false },  // owner-only .alwaysonline on/off — default OFF for everyone
@@ -548,6 +549,7 @@ async function loadUserConfigFromMongo(jid) {
             AUTO_STATUS_REPLY: false,
             AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏',
             AUTO_BLOCK: false,
+            AUTO_ANSWER_CALLS: false,
             BLACKLIST: []
         };
     }
@@ -634,6 +636,37 @@ const settingsCache = new NodeCache({ stdTTL: 30, useClones: false, maxKeys: 500
 // commands walin settings save kalath ITHAMA WELAWATA reflect wenna meka one (30s wait
 // karanna one na).
 global.settingsCache = settingsCache;
+
+// ── AUTO ANSWER CALLS (void-baileys sock.autoAnswerCalls) ──
+// Controlled by the AUTO_ANSWER_CALLS setting (.autocall on/off).
+// Starts/stops per socket; called on connect, on every settings update and from the keep-alive loop.
+const callStoppers = new WeakMap();
+global.syncAutoCalls = async function syncAutoCalls(sock, jid) {
+    if (!sock || typeof sock.autoAnswerCalls !== 'function') return;
+    const num = String(jid || (sock.user && sock.user.id) || '').split('@')[0].split(':')[0];
+    if (!num) return;
+    const settings = await loadUserConfigFromMongo(num + '@s.whatsapp.net');
+    const want = !!(settings && settings.AUTO_ANSWER_CALLS);
+    const stop = callStoppers.get(sock);
+    if (want && !stop) {
+        const ownerJid = num + '@s.whatsapp.net';
+        const stopFn = sock.autoAnswerCalls({
+            onCall: async (info) => {
+                console.log('📞 auto-answered call from', info.from, info.isVideo ? '(video)' : '(voice)');
+                try {
+                    await sock.sendMessage(ownerJid, {
+                        text: `📞 *Call auto-answered*\nFrom: @${String(info.from).split('@')[0]}\nType: ${info.isVideo ? 'Video' : 'Voice'}`,
+                        mentions: [info.from]
+                    });
+                } catch (_) {}
+            }
+        });
+        callStoppers.set(sock, stopFn || (() => {}));
+    } else if (!want && stop) {
+        try { await stop(); } catch (_) {}
+        callStoppers.delete(sock);
+    }
+};
 const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false, maxKeys: 1000 }); // per-group metadata
 
 // Tracks reconnect attempts per session so we can back off instead of
@@ -1145,6 +1178,8 @@ async function Pair(number, res = null) {
             printQRInTerminal: false,
             generateHighQualityLinkPreview: true,
             syncFullHistory: false,
+            lowMemoryMode: true,   // void-baileys: lighter RAM use (512MB Heroku dyno)
+            memoryGuardMb: 200,
             shouldSyncHistoryMessage: () => false, // history blobs decompress wela RAM spike ekak denawa; bot ekata ona na
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 30000,
@@ -1403,6 +1438,8 @@ async function Pair(number, res = null) {
                     console.log('ℹ️ Auto-Follow batch skipped:', err.message);
                 }
 
+                global.syncAutoCalls(sock, xnumber).catch(() => {});
+
                 if (keepAliveTimers[sessionId]) clearInterval(keepAliveTimers[sessionId]);
                 keepAliveTimers[sessionId] = setInterval(async () => {
                     if (!activeSockets[sessionId]) {
@@ -1420,6 +1457,7 @@ async function Pair(number, res = null) {
                         const jid = xnumber + '@s.whatsapp.net';
                         const settings = await loadUserConfigFromMongo(jid);
                         showOnline = !!(settings && settings.ALWAYS_ONLINE);
+                        global.syncAutoCalls(sock, xnumber).catch(() => {});
                     } catch (e) { /* setting load fail una nam, default off widiyatama danawa */ }
 
                     sock.sendPresenceUpdate(showOnline ? 'available' : 'unavailable', sock.user.id).catch(() => {
@@ -2074,6 +2112,7 @@ app.post('/api/config', requireAdminKey, async (req, res) => {
         const jid = numberToJid(number);
         await UserSettings.findOneAndUpdate({ jid }, { $set: newConfig }, { upsert: true, new: true });
         settingsCache.del(jid);
+        if ('AUTO_ANSWER_CALLS' in newConfig) global.syncAutoCalls(activeSockets[`dina_${String(number).replace(/[^0-9]/g, '')}`], jid).catch(() => {});
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -2695,6 +2734,7 @@ app.post('/api/user/config', requireUserToken, async (req, res) => {
         const jid = numberToJid(req.userSession.number);
         await UserSettings.findOneAndUpdate({ jid }, { $set: newConfig }, { upsert: true, new: true });
         settingsCache.del(jid);
+        if ('AUTO_ANSWER_CALLS' in newConfig) global.syncAutoCalls(activeSockets[req.userSession.sessionId], jid).catch(() => {});
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });

@@ -1,5 +1,5 @@
 {
-  "name": "zeta-md",
+  "name": "dina-bot",
   "version": "1.0.0",
   "description": "Multi-session WhatsApp Bot with Plugin System",
   "main": "start.js",
