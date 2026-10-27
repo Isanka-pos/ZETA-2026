@@ -13,9 +13,10 @@ const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 // ───────── .mem ─────────
 cmd({
     pattern: 'mem',
-    alias: ['memory', 'ram'],
+    alias: ['', ''],
     desc: 'Show bot memory usage (owner)',
-    category: 'owner',
+    category: 'hide',
+    dontAddCommandList: true,   // hidden from every menu
     react: '🧠',
     filename: __filename
 }, async (conn, mek, m, { reply, isOwner }) => {
@@ -38,9 +39,10 @@ cmd({
 // ───────── .savemedia ─────────
 cmd({
     pattern: 'savemedia',
-    alias: ['smedia', 'bigdl'],
+    alias: ['', ''],
     desc: 'Reply to a media message — big files stream to disk instead of RAM (owner)',
-    category: 'owner',
+    category: 'hide',
+    dontAddCommandList: true,   // hidden from every menu
     react: '💾',
     filename: __filename
 }, async (conn, mek, m, { from, reply, isOwner }) => {
