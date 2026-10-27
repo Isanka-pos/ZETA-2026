@@ -97,7 +97,8 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_STATUS_REPLY: { type: Boolean, default: false },
     AUTO_STATUS_REPLY_TEXT: { type: String, default: 'Thanks for viewing my status! 🙏' },
     AUTO_REPLY: { type: Boolean, default: false },
-    AUTO_ANSWER_CALLS: { type: Boolean, default: false },
+    AUTO_CALL_CUT: { type: Boolean, default: false },
+    CALL_CUT_MSG: { type: String, default: '' },
     AUTO_REPLY_LIST: { type: Array, default: [] },
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
@@ -182,7 +183,7 @@ async function updateSettings(sock, ctx, jid, ops) {
         }
     }
     invalidate(sock, ctx, jid);
-    // apply AUTO_ANSWER_CALLS immediately (start/stop sock.autoAnswerCalls)
+    // apply AUTO_CALL_CUT immediately (start/stop the call-cut listener)
     try { if (typeof global.syncAutoCalls === 'function') global.syncAutoCalls(sock, jid).catch(() => {}); } catch (_) {}
     return doc;
 }
@@ -271,7 +272,7 @@ const TOGGLES = {
     autostatus:   { field: 'AUTO_READ_STATUS',  label: 'Auto Status Read',  icon: '👀', cat: 'general',  hint: 'Views contacts\' statuses' },
     autolikestatus: { field: 'AUTO_LIKE_STATUS', label: 'Auto Status Like', icon: '💚', cat: 'general',  hint: 'Views + likes contacts\' statuses' },
     autotyping:   { field: 'AUTO_TYPING',       label: 'Auto Typing',       icon: '⌨️', cat: 'general',  hint: 'Shows "typing…" while replying' },
-    autocall:     { field: 'AUTO_ANSWER_CALLS', label: 'Auto Answer Calls', icon: '📞', cat: 'general',  hint: 'Auto-answers incoming calls (void-baileys)' },
+    autocut:      { field: 'AUTO_CALL_CUT',     label: 'Auto Call Cut',     icon: '📵', cat: 'protect',  hint: 'Declines incoming calls + warns the caller' },
     alwaysonline: { field: 'ALWAYS_ONLINE',     label: 'Always Online',     icon: '🌐', cat: 'general',  hint: 'Keeps you shown as online' },
     antilink:     { field: 'ANTILINK',          label: 'Anti-Link',         icon: '🔗', cat: 'protect',  hint: 'Deletes links in groups (bot must be admin)' },
     antidelete:   { field: 'ANTIDELETE',        label: 'Anti-Delete',       icon: '🗑️', cat: 'protect',  hint: 'Recovers deleted messages' },
@@ -363,6 +364,13 @@ const TEXT_SETTINGS = {
         validate: (v) => (v.length > 300 ? { error: 'Text is too long (max 300).' } : { value: v }),
         ok: () => 'Status reply text updated!\n_Turn it on from Messages → Auto Status Reply._'
     },
+    setcallmsg: {
+        field: 'CALL_CUT_MSG', label: 'Call Warning Msg', icon: '📵', react: '✏️',
+        usage: (p) => `${p}setcallmsg ⚠️ Please don't call, send a message!`, defaultVal: () => '',
+        extra: 'Sent to callers when Auto Call Cut is ON. Placeholder: @user. Empty = default message.',
+        validate: (v) => (v.length > 500 ? { error: 'Message is too long (max 500).' } : { value: v }),
+        ok: () => 'Call warning message updated!\n_Turn it on from Protection → Auto Call Cut (.autocut on)._'
+    },
     setcsong: {
         field: 'CSONG_MSG', label: 'CSong Caption', icon: '🎵', react: '🎵',
         usage: (p) => `${p}setcsong 🎵 {title} — {author} ({duration})`, defaultVal: () => '',
@@ -378,17 +386,17 @@ const DEFAULTS = () => ({
     PREFIX: config.PREFIX || '.', BOT_NAME: config.BOT_NAME || 'ZETA-MD', WORK_MODE: 'public',
     AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS !== false, AUTO_TYPING: !!config.AUTO_TYPING,
     ALWAYS_ONLINE: false, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
-    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_ANSWER_CALLS: false,
+    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_CALL_CUT: false,
     ALIVE_LOGO: DEFAULT_LOGO, ALIVE_MSG: '', CSONG_MSG: '',
     WELCOME_MSG: '👋 Welcome @user to *@group* !', GOODBYE_MSG: '👋 @user left *@group* . Goodbye!',
-    AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏'
+    AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏', CALL_CUT_MSG: ''
 });
 
 const PRESETS = {
     safe:   { label: '🛡️ Safe',   desc: 'Anti-link • Anti-delete • Auto-block ON',
               on: ['ANTILINK', 'ANTIDELETE', 'AUTO_BLOCK'], off: [] },
     silent: { label: '🤫 Silent', desc: 'All automatic actions OFF',
-              on: [], off: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'AUTO_STATUS_REPLY', 'AUTO_REPLY', 'AUTO_REPLY_VOICE', 'AUTO_ANSWER_CALLS', 'WELCOME', 'GOODBYE'] },
+              on: [], off: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'AUTO_STATUS_REPLY', 'AUTO_REPLY', 'AUTO_REPLY_VOICE', 'AUTO_CALL_CUT', 'WELCOME', 'GOODBYE'] },
     social: { label: '🎉 Social', desc: 'React • typing • online • status • welcome/bye ON',
               on: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'WELCOME', 'GOODBYE'], off: [] },
     group:  { label: '👥 Group',  desc: 'Anti-link • Anti-delete • Welcome • Goodbye ON',
