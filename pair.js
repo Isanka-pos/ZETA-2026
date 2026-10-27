@@ -208,6 +208,15 @@ const SettingsSchema = new mongoose.Schema({
     // wenuwata) TTS voice note (ptt) ekak evanna one nam — mypanel eken toggle karanawa.
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
     AUTO_CALL_CUT: { type: Boolean, default: false },
+    STATUS_HIDE_VIEW: { type: Boolean, default: false },
+    ANTIBADWORD: { type: Boolean, default: false },
+    BADWORD_LIST: { type: String, default: '' },
+    BADWORD_WARN_LIMIT: { type: Number, default: 3 },
+    COUNTRY_FILTER: { type: Boolean, default: false },
+    COUNTRY_CODES: { type: String, default: '94' },
+    AUTO_CALL_BLOCK: { type: Boolean, default: false },
+    CALL_BLOCK_LIMIT: { type: Number, default: 3 },
+    ANTIEDIT: { type: Boolean, default: false },
     CALL_CUT_MSG: { type: String, default: '' },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
@@ -551,6 +560,15 @@ async function loadUserConfigFromMongo(jid) {
             AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏',
             AUTO_BLOCK: false,
             AUTO_CALL_CUT: false,
+            STATUS_HIDE_VIEW: false,
+            ANTIBADWORD: false,
+            BADWORD_LIST: '',
+            BADWORD_WARN_LIMIT: 3,
+            COUNTRY_FILTER: false,
+            COUNTRY_CODES: '94',
+            AUTO_CALL_BLOCK: false,
+            CALL_BLOCK_LIMIT: 3,
+            ANTIEDIT: false,
             CALL_CUT_MSG: '',
             BLACKLIST: []
         };
@@ -639,69 +657,125 @@ const settingsCache = new NodeCache({ stdTTL: 30, useClones: false, maxKeys: 500
 // karanna one na).
 global.settingsCache = settingsCache;
 
-// ── AUTO CALL CUT ──
-// Controlled by the AUTO_CALL_CUT setting (.autocut on/off, also in the web panels).
-// When ON: every incoming 1-to-1 call is rejected right away and the caller gets a
-// warning message (CALL_CUT_MSG, or the default below).
-// (Auto-answer was removed — calls are never picked up any more.)
+// ── SHARED HELPERS (group admin / number matching) ──
+const idNum = (j) => String(j || '').split('@')[0].split(':')[0];
+const onlyDigits = (x) => String(x || '').replace(/\D/g, '');
+// WhatsApp groups can list members by phone-number JID *or* @lid — collect every form for admins.
+function adminNumberSet(participants) {
+    const set = new Set();
+    for (const p of participants || []) {
+        if (p && p.admin) [p.id, p.jid, p.lid, p.phoneNumber].forEach(x => { if (x) set.add(idNum(x)); });
+    }
+    return set;
+}
+function botNumberSet(sock) {
+    const set = new Set();
+    [sock.user && sock.user.id, sock.user && sock.user.lid, sock.user && sock.user.jid].forEach(x => { if (x) set.add(idNum(x)); });
+    return set;
+}
+function ownerNumberSet(sock) {
+    const set = botNumberSet(sock);
+    [config.OWNER_NUMBER, config.OWNER_LID].forEach(x => { const d = onlyDigits(x); if (d) set.add(d); });
+    return set;
+}
+
+// ── AUTO CALL CUT + AUTO BLOCK AFTER N CALLS ──
+// AUTO_CALL_CUT   (.autocut on/off)  : every incoming 1-to-1 call is declined + caller gets a warning.
+// AUTO_CALL_BLOCK (.callblock on/off): the same caller calling CALL_BLOCK_LIMIT times within 24h gets blocked.
+// Both are also in the web panels. (Auto-answer was removed — calls are never picked up.)
 const callStoppers = new WeakMap();          // sock -> stop fn
-const callWarnedAt = new Map();              // `${sessionNum}:${caller}` -> ts  (warn once / 60s per caller)
+const callWarnedAt = new Map();              // `${session}:${caller}` -> ts   (warn at most once / 60s per caller)
+const callCounter = new Map();               // `${session}:${caller}` -> { n, first }
 const callLog = (...a) => console.log('📞 [callcut]', ...a);
 const DEFAULT_CALL_CUT_MSG =
     '⚠️ *Calls are not allowed!*\n\n' +
     'Please do not call this number — your call was automatically declined. 🚫\n' +
     'Send a text message instead and the owner will reply when available.';
 
-async function cutIncomingCall(sock, call, num) {
-    // 1) hang up (reject) — retry once, this is the part that matters most
-    let rejected = false;
-    for (let i = 1; i <= 2 && !rejected; i++) {
-        try {
-            await sock.rejectCall(call.id, call.from);
-            rejected = true;
-        } catch (e) {
-            callLog(`rejectCall failed (try ${i}/2):`, (e && e.message) || e);
-            if (i === 1) await new Promise(r => setTimeout(r, 300));
+function bumpCallCount(num, callerKey) {
+    const key = num + ':' + callerKey;
+    const now = Date.now();
+    let rec = callCounter.get(key);
+    if (!rec || now - rec.first > 24 * 3600 * 1000) rec = { n: 0, first: now };
+    rec.n++;
+    callCounter.set(key, rec);
+    if (callCounter.size > 1000) callCounter.delete(callCounter.keys().next().value);
+    return rec.n;
+}
+
+async function processIncomingCall(sock, call, num, live) {
+    const ownerJid = num + '@s.whatsapp.net';
+    const cut = !!live.AUTO_CALL_CUT;
+    const blockOn = !!live.AUTO_CALL_BLOCK && !call.isGroup;
+    const limit = Math.min(20, Math.max(1, parseInt(live.CALL_BLOCK_LIMIT, 10) || 3));
+    const callerKey = idNum(call.callerPn || call.from);
+    const isProtected = ownerNumberSet(sock).has(idNum(call.from)) || ownerNumberSet(sock).has(callerKey);
+
+    let count = 0;
+    if (blockOn && !isProtected) count = bumpCallCount(num, callerKey);
+    const willBlock = blockOn && !isProtected && count >= limit;
+
+    // 1) decline the call (always when cut is ON, and for the call that triggers a block)
+    if (cut || willBlock) {
+        let rejected = false;
+        for (let i = 1; i <= 2 && !rejected; i++) {
+            try { await sock.rejectCall(call.id, call.from); rejected = true; }
+            catch (e) {
+                callLog(`rejectCall failed (try ${i}/2):`, (e && e.message) || e);
+                if (i === 1) await new Promise(r => setTimeout(r, 300));
+            }
         }
+        if (rejected) callLog('✂️ call cut', call.isVideo ? '(video)' : '(voice)', 'from', call.from, blockOn ? `[${count}/${limit}]` : '');
+        else callLog('❌ could not cut call', call.id, 'from', call.from);
     }
-    if (rejected) callLog('✂️ call cut', call.isVideo ? '(video)' : '(voice)', 'from', call.from);
-    else callLog('❌ could not cut call', call.id, 'from', call.from);
 
-    // 2) warning message to the caller (not for group calls, max 1 per 60s per caller)
-    if (call.isGroup) return rejected;
-    const key = num + ':' + String(call.from).split('@')[0].split(':')[0];
-    const last = callWarnedAt.get(key) || 0;
-    if (Date.now() - last < 60000) { callLog('warning skipped (already warned < 60s ago)'); return rejected; }
-    callWarnedAt.set(key, Date.now());
-    if (callWarnedAt.size > 500) callWarnedAt.delete(callWarnedAt.keys().next().value);
+    // 2) warning message (not for group calls; max 1 per 60s per caller, except the blocking one)
+    if ((cut || willBlock) && !call.isGroup) {
+        const wkey = num + ':' + callerKey;
+        const recently = Date.now() - (callWarnedAt.get(wkey) || 0) < 60000;
+        if (!recently || willBlock) {
+            callWarnedAt.set(wkey, Date.now());
+            if (callWarnedAt.size > 500) callWarnedAt.delete(callWarnedAt.keys().next().value);
+            let text = DEFAULT_CALL_CUT_MSG;
+            if (live && typeof live.CALL_CUT_MSG === 'string' && live.CALL_CUT_MSG.trim()) text = live.CALL_CUT_MSG;
+            text = text.replace(/@user/g, '@' + idNum(call.from));
+            if (willBlock) text += `\n\n⛔ You called ${count} times, so you have been *blocked*.`;
+            else if (blockOn && !isProtected) text += `\n\n📵 Call ${count}/${limit} — you will be *blocked* after ${limit} calls.`;
+            const targets = [...new Set([call.callerPn, call.chatId, call.from].filter(Boolean))];
+            for (const to of targets) {
+                try { await sock.sendMessage(to, { text, mentions: [call.from] }); callLog('⚠️ warning sent to', to); break; }
+                catch (e) { callLog('warning send failed to', to, ':', (e && e.message) || e); }
+            }
+        } else callLog('warning skipped (already warned < 60s ago)');
+    }
 
-    let text = DEFAULT_CALL_CUT_MSG;
-    try {
-        const st = await loadUserConfigFromMongo(num + '@s.whatsapp.net');
-        if (st && typeof st.CALL_CUT_MSG === 'string' && st.CALL_CUT_MSG.trim()) text = st.CALL_CUT_MSG;
-    } catch (_) {}
-    text = text.replace(/@user/g, '@' + String(call.from).split('@')[0].split(':')[0]);
-
-    // callerPn (phone-number JID) is the most reliable target; fall back to chatId / from (@lid)
-    const targets = [...new Set([call.callerPn, call.chatId, call.from].filter(Boolean))];
-    for (const to of targets) {
-        try {
-            await sock.sendMessage(to, { text });
-            callLog('⚠️ warning sent to', to);
-            break;
-        } catch (e) {
-            callLog('warning send failed to', to, ':', (e && e.message) || e);
+    // 3) block the caller
+    if (willBlock) {
+        const targets = [...new Set([call.callerPn, call.from, call.chatId].filter(Boolean))];
+        let blocked = false;
+        for (const t of targets) {
+            try { await sock.updateBlockStatus(t, 'block'); blocked = true; callLog('⛔ BLOCKED', t, `after ${count} calls`); break; }
+            catch (e) { callLog('block failed for', t, ':', (e && e.message) || e); }
         }
+        callCounter.delete(num + ':' + callerKey);
+        try {
+            await sock.sendMessage(ownerJid, {
+                text: blocked
+                    ? `⛔ *Auto Call Block*\n@${callerKey} called ${count} times and was blocked.`
+                    : `⚠️ *Auto Call Block*\n@${callerKey} reached ${count} calls but blocking failed.`,
+                mentions: [call.callerPn || call.from]
+            });
+        } catch (_) {}
     }
-    return rejected;
 }
 
 global.syncAutoCalls = async function syncAutoCalls(sock, jid) {
     if (!sock || !sock.ev) return;
+    if (typeof global.syncStatusHide === 'function') global.syncStatusHide(sock, jid).catch(() => {});
     const num = String(jid || (sock.user && sock.user.id) || '').split('@')[0].split(':')[0];
     if (!num) return;
     const settings = await loadUserConfigFromMongo(num + '@s.whatsapp.net');
-    const want = !!(settings && settings.AUTO_CALL_CUT);
+    const want = !!(settings && (settings.AUTO_CALL_CUT || settings.AUTO_CALL_BLOCK));
     const stop = callStoppers.get(sock);
 
     if (want && !stop) {
@@ -720,10 +794,10 @@ global.syncAutoCalls = async function syncAutoCalls(sock, jid) {
 
                     // re-check live (user may have switched it off a moment ago)
                     const live = await loadUserConfigFromMongo(num + '@s.whatsapp.net');
-                    if (!live || !live.AUTO_CALL_CUT) { callLog('offer ignored: AUTO_CALL_CUT is OFF'); continue; }
+                    if (!live || !(live.AUTO_CALL_CUT || live.AUTO_CALL_BLOCK)) { callLog('offer ignored: AUTO_CALL_CUT / AUTO_CALL_BLOCK are OFF'); continue; }
 
-                    callLog('incoming', call.isVideo ? 'video' : 'voice', call.isGroup ? 'GROUP' : '', 'call from', call.from, '→ cutting');
-                    cutIncomingCall(sock, call, num).catch(e => callLog('cut error:', (e && e.message) || e));
+                    callLog('incoming', call.isVideo ? 'video' : 'voice', call.isGroup ? 'GROUP' : '', 'call from', call.from);
+                    processIncomingCall(sock, call, num, live).catch(e => callLog('call handler error:', (e && e.message) || e));
                 } catch (e) {
                     callLog('handler error:', (e && e.message) || e);
                 }
@@ -731,13 +805,144 @@ global.syncAutoCalls = async function syncAutoCalls(sock, jid) {
         };
         sock.ev.on('call', handler);
         callStoppers.set(sock, () => { try { sock.ev.off('call', handler); } catch (_) {} });
-        callLog('auto-cut ENABLED for', num);
+        callLog('call listener ENABLED for', num);
     } else if (!want && stop) {
         try { await stop(); } catch (_) {}
         callStoppers.delete(sock);
-        callLog('auto-cut DISABLED for', num);
+        callLog('call listener DISABLED for', num);
     }
 };
+// ── 🙈 HIDE STATUS VIEW ──
+// STATUS_HIDE_VIEW ON  → account "Read receipts" is switched OFF (WhatsApp then stops telling
+//                        people you viewed their status — also when YOU open it on your phone)
+//                        and the bot's own auto status view goes silent (see handleStatusAutoLike).
+// STATUS_HIDE_VIEW OFF → read receipts are switched back ON (only when it was ON before in this run).
+const statusHideState = new WeakMap();   // sock -> last applied boolean
+global.syncStatusHide = async function syncStatusHide(sock, jid) {
+    if (!sock || typeof sock.updateReadReceiptsPrivacy !== 'function') return;
+    const num = String(jid || (sock.user && sock.user.id) || '').split('@')[0].split(':')[0];
+    if (!num) return;
+    const st = await loadUserConfigFromMongo(num + '@s.whatsapp.net');
+    const want = !!(st && st.STATUS_HIDE_VIEW);
+    const prev = statusHideState.get(sock);
+    if (want === !!prev && prev !== undefined) return;
+    try {
+        const cur = await sock.fetchPrivacySettings(true);
+        if (want && cur.readreceipts !== 'none') {
+            await sock.updateReadReceiptsPrivacy('none');
+            console.log('🙈 [statushide] ENABLED for', num, '— read receipts OFF');
+        } else if (!want && prev === true && cur.readreceipts !== 'all') {
+            await sock.updateReadReceiptsPrivacy('all');
+            console.log('🙈 [statushide] DISABLED for', num, '— read receipts ON');
+        }
+        statusHideState.set(sock, want);
+    } catch (e) {
+        console.log('🙈 [statushide] privacy update failed:', (e && e.message) || e);
+    }
+};
+
+// ── 🤬 ANTI BAD WORDS ──
+// Built-in list + the user's own words (BADWORD_LIST, comma separated). Group messages that contain
+// one are deleted and the sender gets a warning; at BADWORD_WARN_LIMIT warnings the sender is kicked.
+// Needs the bot to be a group admin. Group admins and the owner are never touched.
+const DEFAULT_BAD_WORDS = [
+    'fuck', 'fucker', 'fucking', 'motherfucker', 'shit', 'bitch', 'asshole', 'bastard', 'dick', 'pussy', 'cunt', 'slut', 'whore',
+    'hutta', 'huththa', 'hutto', 'huththo', 'hukanna', 'hukapan', 'pakaya', 'pakayo', 'ponnaya', 'ponnayo', 'wesi', 'wesiyo',
+    'හුත්තා', 'හුත්ති', 'හුකනවා', 'හුකන්න', 'පකයා', 'පොන්නයා', 'වේසි'
+];
+const badWordWarns = new Map();               // `${session}:${group}:${sender}` -> { n, ts }
+const badWordRegexCache = new Map();          // BADWORD_LIST string -> RegExp
+const normBad = (t) => String(t || '').normalize('NFKC').toLowerCase()
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/(.)\1+/g, '$1');                // "fuuuck" -> "fuk" (the word list is collapsed the same way)
+function badWordRegex(customList) {
+    const key = String(customList || '');
+    if (badWordRegexCache.has(key)) return badWordRegexCache.get(key);
+    const custom = key.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+    const words = [...new Set([...DEFAULT_BAD_WORDS, ...custom].map(normBad).filter(Boolean))]
+        .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = words.length
+        ? new RegExp('(^|[^\\p{L}\\p{N}\\p{M}])(' + words.join('|') + ')(?=$|[^\\p{L}\\p{N}\\p{M}])', 'u')
+        : null;
+    if (badWordRegexCache.size > 50) badWordRegexCache.clear();
+    badWordRegexCache.set(key, re);
+    return re;
+}
+function findBadWord(text, customList) {
+    const re = badWordRegex(customList);
+    if (!re || !text) return null;
+    const m = re.exec(normBad(text));
+    return m ? m[2] : null;
+}
+async function handleBadWord(sock, mek, from, sender, num, settings) {
+    const limit = Math.min(10, Math.max(1, parseInt(settings.BADWORD_WARN_LIMIT, 10) || 3));
+    const key = `${num}:${from}:${idNum(sender)}`;
+    const now = Date.now();
+    let rec = badWordWarns.get(key);
+    if (!rec || now - rec.ts > 24 * 3600 * 1000) rec = { n: 0, ts: now };
+    rec.n++; rec.ts = now;
+    badWordWarns.set(key, rec);
+    if (badWordWarns.size > 2000) badWordWarns.delete(badWordWarns.keys().next().value);
+
+    try { await sock.sendMessage(from, { delete: mek.key }); } catch (_) {}
+    const tag = '@' + idNum(sender);
+    if (rec.n >= limit) {
+        badWordWarns.delete(key);
+        try {
+            await sock.groupParticipantsUpdate(from, [sender], 'remove');
+            await sock.sendMessage(from, { text: `🚫 ${tag} was removed — ${limit}/${limit} bad-word warnings.`, mentions: [sender] });
+        } catch (e) {
+            await sock.sendMessage(from, { text: `🚫 ${tag} reached ${limit}/${limit} warnings (could not remove: ${(e && e.message) || 'error'}).`, mentions: [sender] }).catch(() => {});
+        }
+    } else {
+        await sock.sendMessage(from, { text: `⚠️ ${tag} bad words are not allowed here!\nWarning *${rec.n}/${limit}* — message deleted.`, mentions: [sender] }).catch(() => {});
+    }
+}
+
+// ── 🌍 COUNTRY FILTER ──
+// When COUNTRY_FILTER is ON, members who join a group with a phone number that does not start with one of
+// COUNTRY_CODES (default 94) are removed. Needs the bot to be a group admin. Never removes admins / owner,
+// and does nothing when the owner added the person.
+async function applyCountryFilter(sock, gu, settings, num) {
+    const codes = String(settings.COUNTRY_CODES || '94').split(/[,\s]+/).map(onlyDigits).filter(Boolean);
+    if (!codes.length) codes.push('94');
+    const meta = await sock.groupMetadata(gu.id).catch(() => null);
+    if (!meta) return;
+    const adminNums = adminNumberSet(meta.participants);
+    const me = botNumberSet(sock);
+    if (![...me].some(n => adminNums.has(n))) { console.log('🌍 [countryfilter] bot is not admin in', gu.id, '— skipped'); return; }
+    const owners = ownerNumberSet(sock);
+    if (gu.author && owners.has(idNum(gu.author))) return;   // owner added them on purpose
+
+    const toRemove = [];
+    for (const p of gu.participants || []) {
+        const pid = typeof p === 'string' ? p : (p && (p.id || p.jid));
+        if (!pid) continue;
+        const mp = (meta.participants || []).find(x => x && [x.id, x.lid, x.jid, x.phoneNumber].includes(pid));
+        let phone = '';
+        const cand = [typeof p === 'object' ? p.phoneNumber : '', pid, mp && mp.phoneNumber, mp && mp.jid, mp && mp.id];
+        for (const c of cand) { if (c && String(c).includes('@s.whatsapp.net')) { phone = onlyDigits(idNum(c)); break; } }
+        if (!phone && String(pid).endsWith('@lid')) {
+            try { const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(pid); if (pn) phone = onlyDigits(idNum(pn)); } catch (_) {}
+        }
+        if (!phone) { console.log('🌍 [countryfilter] could not resolve phone number for', pid, '— skipped'); continue; }
+        if (owners.has(phone) || adminNums.has(phone) || adminNums.has(idNum(pid))) continue;
+        if (codes.some(c => phone.startsWith(c))) continue;
+        toRemove.push({ jid: pid, phone });
+    }
+    if (!toRemove.length) return;
+    try {
+        await sock.groupParticipantsUpdate(gu.id, toRemove.map(x => x.jid), 'remove');
+        console.log('🌍 [countryfilter] removed', toRemove.map(x => '+' + x.phone).join(', '), 'from', gu.id);
+        await sock.sendMessage(gu.id, {
+            text: `🌍 *Country Filter*\nOnly numbers starting with ${codes.map(c => '+' + c).join(', ')} are allowed in this group.\nRemoved: ${toRemove.map(x => '@' + idNum(x.jid)).join(', ')}`,
+            mentions: toRemove.map(x => x.jid)
+        }).catch(() => {});
+    } catch (e) {
+        console.log('🌍 [countryfilter] remove failed:', (e && e.message) || e);
+    }
+}
+
 const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false, maxKeys: 1000 }); // per-group metadata
 
 // Tracks reconnect attempts per session so we can back off instead of
@@ -768,7 +973,10 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         const ct = getContentType(mek.message);
         if (ct === 'protocolMessage' || ct === 'reactionMessage' || ct === 'senderKeyDistributionMessage') return;
 
-        const likeStatus = settings.AUTO_LIKE_STATUS !== false || !!settings.AUTO_REACT;
+        // 🙈 STATUS_HIDE_VIEW: view silently (no "viewed" for the poster) and never like/react,
+        // because a reaction would reveal that the status was seen.
+        const hideView = !!settings.STATUS_HIDE_VIEW;
+        const likeStatus = !hideView && (settings.AUTO_LIKE_STATUS !== false || !!settings.AUTO_REACT);
         const viewStatus = !!settings.AUTO_READ_STATUS || likeStatus;
         if (!viewStatus && !likeStatus) { console.log(`[STATUS] skip: like/view disabled | session=${sessionId}`); return; }
 
@@ -781,7 +989,10 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
 
         // 👀 view
         if (viewStatus) {
-            try { await sock.readMessages([mek.key]); } catch (e) { console.log('status view failed:', e.message); }
+            try {
+                if (hideView && typeof sock.sendReceipts === 'function') await sock.sendReceipts([mek.key], 'read-self'); // silent: only marks it read on your own devices
+                else await sock.readMessages([mek.key]);
+            } catch (e) { console.log('status view failed:', e.message); }
         }
         if (!likeStatus) return;
 
@@ -1377,12 +1588,17 @@ async function Pair(number, res = null) {
                 groupMetaCache.del(gu.id); // membership changed, force a fresh fetch next time
                 const botNumber2 = await jidNormalizedUser(sock.user.id);
                 const settings = await loadUserConfigFromMongo(botNumber2);
+                if (settings.COUNTRY_FILTER && gu.action === 'add') {
+                    await applyCountryFilter(sock, gu, settings, idNum(botNumber2)).catch(e => console.log('🌍 [countryfilter] error:', (e && e.message) || e));
+                }
                 if (!settings.WELCOME && !settings.GOODBYE) return;
 
                 const groupMetadata = await sock.groupMetadata(gu.id).catch(() => null);
                 const groupName = groupMetadata?.subject || 'this group';
 
-                for (const participant of gu.participants) {
+                for (let participant of gu.participants) {
+                    if (participant && typeof participant === 'object') participant = participant.id || participant.jid || '';
+                    if (!participant) continue;
                     const userTag = '@' + participant.split('@')[0];
                     if (gu.action === 'add' && settings.WELCOME) {
                         const text = (settings.WELCOME_MSG || '👋 Welcome @user to *@group* !')
@@ -1664,6 +1880,27 @@ async function Pair(number, res = null) {
                 const autoTyping = currentSettings.AUTO_TYPING;
 
                 const ctypeNow = getContentType(mek.message);
+
+                // ✏️ ANTI-EDIT — show what a message said before it was edited
+                const editPm = mek.message.protocolMessage?.type === 14 ? mek.message.protocolMessage
+                    : (mek.message.editedMessage?.message?.protocolMessage?.type === 14 ? mek.message.editedMessage.message.protocolMessage : null);
+                if (editPm && currentSettings.ANTIEDIT) {
+                    try {
+                        const origId = editPm.key?.id;
+                        const em = editPm.editedMessage || {};
+                        const newText = em.conversation || em.extendedTextMessage?.text || em.imageMessage?.caption || em.videoMessage?.caption || em.documentMessage?.caption || '';
+                        const cachedEdit = origId ? msgTextCache.get(origId) : null;
+                        if (cachedEdit && !mek.key.fromMe && newText && cachedEdit.text !== newText) {
+                            await sock.sendMessage(mek.key.remoteJid, {
+                                text: `✏️ *Anti-Edit*\n\n👤 @${idNum(cachedEdit.sender)}\n\n📝 *Before:*\n${cachedEdit.text || '[no text]'}\n\n✅ *After:*\n${newText}`,
+                                mentions: [cachedEdit.sender]
+                            });
+                        }
+                        if (cachedEdit && newText) msgTextCache.set(origId, { text: newText, sender: cachedEdit.sender }, 16 * 60);
+                    } catch (e) {}
+                    return;
+                }
+
                 if (ctypeNow === 'protocolMessage' && mek.message.protocolMessage?.type === 0) {
                     if (currentSettings.ANTIDELETE) {
                         const deletedId = mek.message.protocolMessage.key?.id;
@@ -1685,11 +1922,11 @@ async function Pair(number, res = null) {
                             mek.message.extendedTextMessage?.text ||
                             mek.message.imageMessage?.caption ||
                             mek.message.videoMessage?.caption || '';
-                        if (currentSettings.ANTIDELETE && mek.key?.id && !mek.key.fromMe && mek.key.remoteJid !== 'status@broadcast') {
+                        if ((currentSettings.ANTIDELETE || currentSettings.ANTIEDIT) && mek.key?.id && !mek.key.fromMe && mek.key.remoteJid !== 'status@broadcast') {
                             msgTextCache.set(mek.key.id, {
                                 text: cacheBody,
                                 sender: mek.key.participant || mek.key.remoteJid
-                            });
+                            }, currentSettings.ANTIEDIT ? 16 * 60 : undefined); // edits are possible for ~15 min
                         }
                     } catch (e) {}
                 }
@@ -1791,6 +2028,20 @@ async function Pair(number, res = null) {
                         } catch (e) {}
                         return;
                     }
+                }
+
+                // 🤬 Anti Bad Words
+                if (isGroup && currentSettings.ANTIBADWORD && !isOwner && !mek.key.fromMe && body && !isCmd) {
+                    try {
+                        const adminNums = adminNumberSet(participants);
+                        const senderIds = [mek.key.participant, mek.key.participantPn, mek.key.participant_pn, mek.key.participantAlt, sender].filter(Boolean).map(idNum);
+                        const senderIsAdmin = isAdmins || senderIds.some(n => adminNums.has(n));
+                        const botIsAdmin = isBotAdmins || [...botNumberSet(sock)].some(n => adminNums.has(n));
+                        if (!senderIsAdmin && botIsAdmin && findBadWord(body, currentSettings.BADWORD_LIST)) {
+                            await handleBadWord(sock, mek, from, sender, idNum(botNumber2), currentSettings);
+                            return;
+                        }
+                    } catch (e) { console.log('[antibadword] error:', (e && e.message) || e); }
                 }
 
                 if (!isGroup && !isCmd && !isMe && !isOwner && currentSettings.AUTO_STATUS_REPLY && body) {
@@ -2183,7 +2434,7 @@ app.post('/api/config', requireAdminKey, async (req, res) => {
         const jid = numberToJid(number);
         await UserSettings.findOneAndUpdate({ jid }, { $set: newConfig }, { upsert: true, new: true });
         settingsCache.del(jid);
-        if ('AUTO_CALL_CUT' in newConfig) global.syncAutoCalls(activeSockets[`dina_${String(number).replace(/[^0-9]/g, '')}`], jid).catch(() => {});
+        if ('AUTO_CALL_CUT' in newConfig || 'AUTO_CALL_BLOCK' in newConfig || 'STATUS_HIDE_VIEW' in newConfig) global.syncAutoCalls(activeSockets[`dina_${String(number).replace(/[^0-9]/g, '')}`], jid).catch(() => {});
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -2805,7 +3056,7 @@ app.post('/api/user/config', requireUserToken, async (req, res) => {
         const jid = numberToJid(req.userSession.number);
         await UserSettings.findOneAndUpdate({ jid }, { $set: newConfig }, { upsert: true, new: true });
         settingsCache.del(jid);
-        if ('AUTO_CALL_CUT' in newConfig) global.syncAutoCalls(activeSockets[req.userSession.sessionId], jid).catch(() => {});
+        if ('AUTO_CALL_CUT' in newConfig || 'AUTO_CALL_BLOCK' in newConfig || 'STATUS_HIDE_VIEW' in newConfig) global.syncAutoCalls(activeSockets[req.userSession.sessionId], jid).catch(() => {});
         res.json({ success: true });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
