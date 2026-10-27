@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Zeta Mini Dashboard</title>
+<title>Zeta-MD Dashboard</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -230,8 +230,144 @@ let adminKey = '';
 let currentNumber = null;
 let currentConfig = {};
 
-const BOOL_FIELDS = ['AUTO_REACT','AUTO_READ_STATUS','AUTO_LIKE_STATUS','AUTO_TYPING','ANTILINK','ANTIDELETE','WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_BLOCK','AUTO_CALL_CUT'];
-const TEXT_FIELDS = ['PREFIX','BOT_NAME','WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT','CALL_CUT_MSG'];
+// ───────── shared settings-form helpers (labels, escaping, validation) ─────────
+const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+
+const FIELD_META = {
+  AUTO_REACT:        { icon:'❤️', label:'Auto React' },
+  AUTO_READ_STATUS:  { icon:'👀', label:'Auto Status Read' },
+  AUTO_LIKE_STATUS:  { icon:'💚', label:'Auto Status Like' },
+  AUTO_TYPING:       { icon:'⌨️', label:'Auto Typing' },
+  STATUS_HIDE_VIEW:  { icon:'🙈', label:'Hide Status View' },
+  ANTILINK:          { icon:'🔗', label:'Anti-Link' },
+  ANTIDELETE:        { icon:'🗑️', label:'Anti-Delete' },
+  ANTIEDIT:          { icon:'✏️', label:'Anti-Edit' },
+  AUTO_BLOCK:        { icon:'🚫', label:'Auto Block (blacklist)' },
+  ANTIBADWORD:       { icon:'🤬', label:'Anti Bad Words' },
+  COUNTRY_FILTER:    { icon:'🌍', label:'Country Filter' },
+  AUTO_CALL_CUT:     { icon:'📵', label:'Auto Call Cut' },
+  AUTO_CALL_BLOCK:   { icon:'⛔', label:'Auto Call Block' },
+  WELCOME:           { icon:'👋', label:'Welcome' },
+  GOODBYE:           { icon:'🚪', label:'Goodbye' },
+  AUTO_STATUS_REPLY: { icon:'💭', label:'Auto Status Reply' },
+  AUTO_REPLY:        { icon:'💬', label:'Auto Reply' },
+  AUTO_REPLY_VOICE:  { icon:'🔊', label:'Auto Reply Voice' }
+};
+const TEXT_META = {
+  PREFIX:                 { label:'Command Prefix', def:'.', hint:'The symbol commands start with, e.g. .' },
+  BOT_NAME:               { label:'Bot Name' },
+  BADWORD_LIST:           { label:'Extra Bad Words', area:2, hint:'Comma separated — added on top of the built-in list' },
+  BADWORD_WARN_LIMIT:     { label:'Bad Word Warn Limit', num:[1,10], def:3, hint:'Warnings before the member is kicked (1–10)' },
+  COUNTRY_CODES:          { label:'Allowed Country Codes', def:'94', hint:'Comma separated, e.g. 94, 91  (94 = Sri Lanka)' },
+  CALL_BLOCK_LIMIT:       { label:'Call Block Limit', num:[1,20], def:3, hint:'Block a caller after this many calls in 24 hours (1–20)' },
+  CALL_CUT_MSG:           { label:'Call Warning Message', area:3, hint:'Sent to callers when Auto Call Cut is ON · @user = caller · empty = default text' },
+  WELCOME_MSG:            { label:'Welcome Message', area:2, hint:'@user = new member · @group = group name' },
+  GOODBYE_MSG:            { label:'Goodbye Message', area:2, hint:'@user = member who left · @group = group name' },
+  AUTO_STATUS_REPLY_TEXT: { label:'Auto Status Reply Text', area:2, hint:'Sent to people who message you while Auto Status Reply is ON' }
+};
+const SECTIONS = [
+  { title:'Basics',             bools:[],                                                                  texts:['PREFIX','BOT_NAME'], mode:true },
+  { title:'General',            bools:['AUTO_REACT','AUTO_READ_STATUS','AUTO_LIKE_STATUS','AUTO_TYPING','STATUS_HIDE_VIEW'], texts:[] },
+  { title:'Protection',         bools:['ANTILINK','ANTIDELETE','ANTIEDIT','AUTO_BLOCK'],                    texts:[], blacklist:true },
+  { title:'Group & Call Rules', bools:['ANTIBADWORD','COUNTRY_FILTER','AUTO_CALL_CUT','AUTO_CALL_BLOCK'],   texts:['BADWORD_LIST','BADWORD_WARN_LIMIT','COUNTRY_CODES','CALL_BLOCK_LIMIT','CALL_CUT_MSG'] },
+  { title:'Messages',           bools:['WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_REPLY_VOICE'], texts:['WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'] }
+];
+const BOOL_FIELDS = SECTIONS.flatMap(s => s.bools);
+const TEXT_FIELDS = Object.keys(TEXT_META);
+
+function paintToggle(btn, on) {
+  const m = FIELD_META[btn.dataset.key] || { icon:'', label: btn.dataset.key };
+  btn.className = 'btn ' + (on ? 'btn-cyan' : 'btn-outline') + ' text-[11px] w-full';
+  btn.style.justifyContent = 'space-between';
+  btn.style.textAlign = 'left';
+  btn.innerHTML = `<span>${m.icon} ${esc(m.label)}</span><span class="mono" style="opacity:.75;font-size:10px">${on ? 'ON' : 'OFF'}</span>`;
+}
+
+function textFieldHtml(key, cfg) {
+  const m = TEXT_META[key];
+  let val = cfg[key];
+  if (val === undefined || val === null || val === '') val = (m.def !== undefined && cfg[key] === undefined) ? m.def : (val || '');
+  const hint = m.hint ? `<p class="text-[10px] text-white/30 mb-1">${esc(m.hint)}</p>` : '';
+  let field;
+  if (m.num) field = `<input type="number" inputmode="numeric" data-key="${key}" data-num="1" min="${m.num[0]}" max="${m.num[1]}" value="${esc(val)}" class="w-full">`;
+  else if (m.area) field = `<textarea data-key="${key}" rows="${m.area}" class="w-full">${esc(val)}</textarea>`;
+  else field = `<input data-key="${key}" value="${esc(val)}" class="w-full">`;
+  return `<label class="block text-white/50 mb-1">${esc(m.label)}</label>${hint}${field}`;
+}
+
+function renderSettingsForm(form, cfg) {
+  form.innerHTML = '';
+  SECTIONS.forEach((sec, idx) => {
+    const head = document.createElement('p');
+    head.className = 'section-label ' + (idx ? 'pt-3 mt-1 border-t border-white/10' : '');
+    head.textContent = sec.title;
+    form.appendChild(head);
+
+    if (sec.mode) {
+      const modeVal = cfg.WORK_MODE || 'public';
+      const w = document.createElement('div');
+      w.innerHTML = `<label class="block text-white/50 mb-1">Work Mode</label>
+        <p class="text-[10px] text-white/30 mb-1">public = everyone can use commands · private = only you · groups = commands work only in groups</p>
+        <select id="workModeSelect" class="w-full">
+          ${['public','private','groups'].map(v => `<option value="${v}" ${modeVal===v?'selected':''}>${v}</option>`).join('')}
+        </select>`;
+      form.appendChild(w);
+    }
+    sec.texts.filter(k => ['PREFIX','BOT_NAME'].includes(k)).forEach(k => {
+      const w = document.createElement('div'); w.innerHTML = textFieldHtml(k, cfg); form.appendChild(w);
+    });
+
+    if (sec.bools.length) {
+      const grid = document.createElement('div');
+      grid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-2';
+      sec.bools.forEach(key => {
+        const on = (key === 'AUTO_LIKE_STATUS' && cfg[key] === undefined) ? true : !!cfg[key];
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.dataset.key = key; btn.dataset.bool = 'true';
+        paintToggle(btn, on);
+        btn.onclick = () => paintToggle(btn, !btn.className.includes('btn-cyan'));
+        grid.appendChild(btn);
+      });
+      form.appendChild(grid);
+    }
+
+    sec.texts.filter(k => !['PREFIX','BOT_NAME'].includes(k)).forEach(k => {
+      const w = document.createElement('div'); w.innerHTML = textFieldHtml(k, cfg); form.appendChild(w);
+    });
+
+    if (sec.blacklist) {
+      const bl = Array.isArray(cfg.BLACKLIST) ? cfg.BLACKLIST : [];
+      const w = document.createElement('div');
+      w.innerHTML = `<label class="block text-white/50 mb-1">Blacklist</label>
+        <p class="text-[10px] text-white/30 mb-1">Numbers to auto-block (one per line, with country code) — works when "Auto Block" is ON</p>
+        <textarea id="blacklistArea" rows="3" class="w-full mono">${esc(bl.join('\n'))}</textarea>`;
+      form.appendChild(w);
+    }
+  });
+}
+
+// returns { cfg, error } — error is a human readable message when something is invalid
+function collectSettings(form) {
+  const cfg = {}; let error = '';
+  form.querySelectorAll('input[data-key], textarea[data-key]').forEach(el => {
+    const k = el.dataset.key, m = TEXT_META[k] || {};
+    if (el.dataset.num) {
+      const n = parseInt(el.value, 10);
+      if (!Number.isInteger(n) || n < m.num[0] || n > m.num[1]) { error = error || `${m.label} must be a number from ${m.num[0]} to ${m.num[1]}.`; }
+      else cfg[k] = n;
+    } else {
+      const v = el.value.trim();
+      if ((k === 'PREFIX' || k === 'BOT_NAME') && !v) { error = error || `${m.label} can't be empty.`; return; }
+      if (k === 'COUNTRY_CODES' && !v.replace(/\D/g, '')) { error = error || 'Allowed Country Codes needs at least one code, e.g. 94.'; return; }
+      cfg[k] = (k === 'WELCOME_MSG' || k === 'GOODBYE_MSG' || k === 'AUTO_STATUS_REPLY_TEXT' || k === 'CALL_CUT_MSG') ? el.value : v;
+    }
+  });
+  form.querySelectorAll('button[data-key]').forEach(b => { cfg[b.dataset.key] = b.className.includes('btn-cyan'); });
+  const modeSel = form.querySelector('#workModeSelect'); if (modeSel) cfg.WORK_MODE = modeSel.value;
+  const bl = form.querySelector('#blacklistArea');
+  if (bl) cfg.BLACKLIST = bl.value.split('\n').map(s => s.trim()).filter(Boolean);
+  return { cfg, error };
+}
 
 async function api(path, opts = {}) {
   opts.headers = Object.assign({ 'Content-Type': 'application/json', 'x-admin-key': adminKey }, opts.headers || {});
@@ -248,7 +384,7 @@ async function unlock() {
   errEl.classList.add('hidden');
 
   if (!adminKey) {
-    errEl.innerText = 'Admin key ekk danna.';
+    errEl.innerText = 'Please enter the admin key.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -338,16 +474,16 @@ async function loadNewsletters() {
       const row = document.createElement('div');
       row.className = 'flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.02] border border-white/[0.05]';
       const trialBadge = n.expiresAt
-        ? `<span class="text-[10px] px-2 py-0.5 rounded-full border border-amber-400/30 text-amber-300">⏳ ${formatRemaining(n.expiresAt)} · +${n.ownerNumber || '?'}</span>`
+        ? `<span class="text-[10px] px-2 py-0.5 rounded-full border border-amber-400/30 text-amber-300">⏳ ${formatRemaining(n.expiresAt)} · +${esc(n.ownerNumber || '?')}</span>`
         : '';
       row.innerHTML = `
         <div class="flex items-center gap-2 mono text-[11px] min-w-0 flex-wrap">
           <span class="icon-badge" style="width:24px;height:24px;font-size:11px;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.93 19.07a10 10 0 0 1 0-14.14M7.76 16.24a6 6 0 0 1 0-8.48m4.24 10.6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm4.24-1.88a6 6 0 0 0 0-8.48m2.83 11.31a10 10 0 0 0 0-14.14"></path></svg></span>
-          <span class="truncate">${n.jid}</span>
-          <span class="text-white/30">${(n.emojis||[]).join(' ')}</span>
+          <span class="truncate" title="${esc(n.jid)}">${esc(n.jid)}</span>
+          <span class="text-white/30">${esc((n.emojis||[]).join(' '))}</span>
           ${trialBadge}
         </div>
-        <button class="btn btn-danger text-[10px] shrink-0" data-jid="${n.jid}">Remove</button>
+        <button class="btn btn-danger text-[10px] shrink-0" data-jid="${esc(n.jid)}">Remove</button>
       `;
       row.querySelector('button').onclick = () => removeNewsletter(n.jid);
       listEl.appendChild(row);
@@ -367,7 +503,7 @@ function formatRemaining(expiresAt) {
 async function addNewsletter() {
   const jid = document.getElementById('newNewsletterJid').value.trim();
   const emojisRaw = document.getElementById('newNewsletterEmojis').value.trim();
-  if (!jid.endsWith('@newsletter')) { alert('JID eka "@newsletter" walin ain wenna one'); return; }
+  if (!jid.endsWith('@newsletter')) { alert('The JID must end with "@newsletter".'); return; }
   const emojis = emojisRaw ? emojisRaw.split(',').map(e => e.trim()).filter(Boolean) : undefined;
   const res = await api('/api/newsletters/add', { method:'POST', body: JSON.stringify({ jid, emojis }) });
   if (res.success) {
@@ -382,7 +518,7 @@ async function addTrialNewsletter() {
   const ownerNumber = document.getElementById('trialOwnerNumber').value.trim();
   const days = document.getElementById('trialDays').value.trim() || '2';
   const statusEl = document.getElementById('trialAddStatus');
-  if (!input || !ownerNumber) { statusEl.className = 'text-[11px] mt-2 text-red-400'; statusEl.innerText = 'Channel link/jid saha owner number dෙkma one.'; return; }
+  if (!input || !ownerNumber) { statusEl.className = 'text-[11px] mt-2 text-red-400'; statusEl.innerText = 'Enter both the channel link/JID and the owner number.'; return; }
   statusEl.className = 'text-[11px] mt-2 text-white/40'; statusEl.innerText = 'Adding…';
   const res = await api('/api/newsletters/add-trial', { method:'POST', body: JSON.stringify({ input, ownerNumber, days }) });
   if (res.success) {
@@ -468,68 +604,17 @@ async function openModal(number) {
 }
 
 function renderForm() {
-  const form = document.getElementById('settingsForm');
-  form.innerHTML = '';
-
-  // Work Mode dropdown
-  const modeWrap = document.createElement('div');
-  const modeVal = currentConfig.WORK_MODE || 'public';
-  modeWrap.innerHTML = `<label class="block text-white/40 mb-1">WORK_MODE</label>
-    <select id="workModeSelect" class="w-full">
-      <option value="public" ${modeVal==='public'?'selected':''}>public</option>
-      <option value="private" ${modeVal==='private'?'selected':''}>private</option>
-      <option value="groups" ${modeVal==='groups'?'selected':''}>groups</option>
-    </select>`;
-  form.appendChild(modeWrap);
-
-  TEXT_FIELDS.forEach(key => {
-    const val = currentConfig[key] || '';
-    const wrap = document.createElement('div');
-    wrap.innerHTML = `<label class="block text-white/40 mb-1">${key}</label>
-      <input data-key="${key}" value="${String(val).replace(/"/g,'&quot;')}" class="w-full">`;
-    form.appendChild(wrap);
-  });
-  const boolWrap = document.createElement('div');
-  boolWrap.className = 'grid grid-cols-2 gap-2 pt-2';
-  BOOL_FIELDS.forEach(key => {
-    const on = (key === 'AUTO_LIKE_STATUS' && currentConfig[key] === undefined) ? true : !!currentConfig[key];
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.dataset.key = key;
-    btn.dataset.bool = 'true';
-    btn.className = 'btn ' + (on ? 'btn-cyan' : 'btn-outline') + ' text-[10px] w-full';
-    btn.innerText = key + (on ? ' : ON' : ' : OFF');
-    btn.onclick = () => {
-      const isOn = btn.className.includes('btn-cyan');
-      btn.className = 'btn ' + (isOn ? 'btn-outline' : 'btn-cyan') + ' text-[10px] w-full';
-      btn.innerText = key + (isOn ? ' : OFF' : ' : ON');
-    };
-    boolWrap.appendChild(btn);
-  });
-  form.appendChild(boolWrap);
-
-  // Blacklist manager
-  const blWrap = document.createElement('div');
-  blWrap.className = 'pt-3 border-t border-white/10 mt-3';
-  const blacklist = Array.isArray(currentConfig.BLACKLIST) ? currentConfig.BLACKLIST : [];
-  blWrap.innerHTML = `<label class="block text-white/40 mb-1">BLACKLIST (auto-blocked numbers, one per line)</label>
-    <textarea id="blacklistArea" rows="3" class="w-full mono">${blacklist.join('\n')}</textarea>`;
-  form.appendChild(blWrap);
+  renderSettingsForm(document.getElementById('settingsForm'), currentConfig);
 }
 
 async function saveSettings() {
-  const form = document.getElementById('settingsForm');
-  const newConfig = {};
-  form.querySelectorAll('input[data-key]').forEach(inp => { newConfig[inp.dataset.key] = inp.value; });
-  form.querySelectorAll('button[data-bool]').forEach(btn => { newConfig[btn.dataset.key] = btn.className.includes('btn-cyan'); });
-  const modeSel = document.getElementById('workModeSelect');
-  if (modeSel) newConfig.WORK_MODE = modeSel.value;
-  const blArea = document.getElementById('blacklistArea');
-  if (blArea) newConfig.BLACKLIST = blArea.value.split('\n').map(s => s.trim()).filter(Boolean);
-
-  document.getElementById('modalMsg').innerText = 'Saving…';
-  const res = await api('/api/config', { method:'POST', body: JSON.stringify({ number: currentNumber, config: newConfig }) });
-  document.getElementById('modalMsg').innerText = res.success ? '✅ Saved' : ('❌ ' + (res.error || 'Failed'));
+  const { cfg, error } = collectSettings(document.getElementById('settingsForm'));
+  const msgEl = document.getElementById('modalMsg');
+  if (error) { msgEl.innerText = '❌ ' + error; return; }
+  msgEl.innerText = 'Saving…';
+  const res = await api('/api/config', { method:'POST', body: JSON.stringify({ number: currentNumber, config: cfg }) });
+  if (res.success) Object.assign(currentConfig, cfg);
+  msgEl.innerText = res.success ? '✅ Saved' : ('❌ ' + (res.error || 'Failed'));
   loadSessions();
 }
 
