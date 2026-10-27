@@ -98,6 +98,15 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_STATUS_REPLY_TEXT: { type: String, default: 'Thanks for viewing my status! 🙏' },
     AUTO_REPLY: { type: Boolean, default: false },
     AUTO_CALL_CUT: { type: Boolean, default: false },
+    STATUS_HIDE_VIEW: { type: Boolean, default: false },
+    ANTIBADWORD: { type: Boolean, default: false },
+    BADWORD_LIST: { type: String, default: '' },
+    BADWORD_WARN_LIMIT: { type: Number, default: 3 },
+    COUNTRY_FILTER: { type: Boolean, default: false },
+    COUNTRY_CODES: { type: String, default: '94' },
+    AUTO_CALL_BLOCK: { type: Boolean, default: false },
+    CALL_BLOCK_LIMIT: { type: Number, default: 3 },
+    ANTIEDIT: { type: Boolean, default: false },
     CALL_CUT_MSG: { type: String, default: '' },
     AUTO_REPLY_LIST: { type: Array, default: [] },
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
@@ -183,7 +192,7 @@ async function updateSettings(sock, ctx, jid, ops) {
         }
     }
     invalidate(sock, ctx, jid);
-    // apply AUTO_CALL_CUT immediately (start/stop the call-cut listener)
+    // apply AUTO_CALL_CUT / AUTO_CALL_BLOCK / STATUS_HIDE_VIEW immediately (call listener + read-receipt privacy)
     try { if (typeof global.syncAutoCalls === 'function') global.syncAutoCalls(sock, jid).catch(() => {}); } catch (_) {}
     return doc;
 }
@@ -272,6 +281,11 @@ const TOGGLES = {
     autostatus:   { field: 'AUTO_READ_STATUS',  label: 'Auto Status Read',  icon: '👀', cat: 'general',  hint: 'Views contacts\' statuses' },
     autolikestatus: { field: 'AUTO_LIKE_STATUS', label: 'Auto Status Like', icon: '💚', cat: 'general',  hint: 'Views + likes contacts\' statuses' },
     autotyping:   { field: 'AUTO_TYPING',       label: 'Auto Typing',       icon: '⌨️', cat: 'general',  hint: 'Shows "typing…" while replying' },
+    antibadword:  { field: 'ANTIBADWORD',     label: 'Anti Bad Words',    icon: '🤬', cat: 'rules'  ,  hint: 'Deletes bad words in groups, warns, then kicks (bot must be admin)' },
+    countryfilter:{ field: 'COUNTRY_FILTER',   label: 'Country Filter',    icon: '🌍', cat: 'rules'  ,  hint: 'Removes members whose number is not from allowed country codes (default +94)' },
+    callblock:    { field: 'AUTO_CALL_BLOCK',  label: 'Auto Call Block',   icon: '⛔', cat: 'rules'  ,  hint: 'Blocks a caller after N calls (see .setcalllimit)' },
+    antiedit:     { field: 'ANTIEDIT',         label: 'Anti-Edit',         icon: '✏️', cat: 'rules'  ,  hint: 'Shows the original text when someone edits a message' },
+    statushide:   { field: 'STATUS_HIDE_VIEW', label: 'Hide Status View', icon: '🙈', cat: 'protect',  hint: 'Statuses you view won\'t show "viewed" to the poster' },
     autocut:      { field: 'AUTO_CALL_CUT',     label: 'Auto Call Cut',     icon: '📵', cat: 'protect',  hint: 'Declines incoming calls + warns the caller' },
     alwaysonline: { field: 'ALWAYS_ONLINE',     label: 'Always Online',     icon: '🌐', cat: 'general',  hint: 'Keeps you shown as online' },
     antilink:     { field: 'ANTILINK',          label: 'Anti-Link',         icon: '🔗', cat: 'protect',  hint: 'Deletes links in groups (bot must be admin)' },
@@ -289,6 +303,7 @@ const toggleByKey = (k) => (k === 'autoreply' ? AUTOREPLY_FIELD : has(TOGGLES, k
 const CATS = {
     general:  { icon: '🔧', title: 'General',        desc: 'React • typing • online' },
     protect:  { icon: '🛡️', title: 'Protection',     desc: 'Anti-link • delete • block' },
+    rules:    { icon: '📏', title: 'Group & Call Rules', desc: 'Bad words • country • call block • edit' },
     messages: { icon: '💬', title: 'Messages',       desc: 'Welcome • goodbye • replies' },
     mode:     { icon: '🌐', title: 'Work Mode',      desc: 'Public / Private / Groups' },
     text:     { icon: '✍️', title: 'Text Settings',  desc: 'Name • prefix • logo • texts' },
@@ -299,6 +314,7 @@ const CATS = {
 const CAT_ALIAS = {
     general: 'general', gen: 'general', protect: 'protect', protection: 'protect', security: 'protect',
     messages: 'messages', message: 'messages', msg: 'messages', msgs: 'messages',
+    rules: 'rules', rule: 'rules', badword: 'rules', badwords: 'rules', country: 'rules', calls: 'rules',
     mode: 'mode', work: 'mode', text: 'text', texts: 'text', auto: 'auto', autoreply: 'auto', reply: 'auto',
     channels: 'channels', channel: 'channels', tools: 'tools', tool: 'tools', quick: 'tools', more: 'tools'
 };
@@ -371,6 +387,44 @@ const TEXT_SETTINGS = {
         validate: (v) => (v.length > 500 ? { error: 'Message is too long (max 500).' } : { value: v }),
         ok: () => 'Call warning message updated!\n_Turn it on from Protection → Auto Call Cut (.autocut on)._'
     },
+    setbadwords: {
+        field: 'BADWORD_LIST', label: 'Bad Words List', icon: '🤬', react: '✏️',
+        usage: (p) => `${p}setbadwords word1, word2, word3`, defaultVal: () => '',
+        extra: 'Your own words (comma separated) — added on top of the built-in list. Empty = built-in only.',
+        validate: (v) => {
+            const list = [...new Set(v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean))];
+            if (list.some((w) => w.length > 40)) return { error: 'A word is too long (max 40 characters).' };
+            if (list.length > 200) return { error: 'Too many words (max 200).' };
+            return { value: list.join(', ') };
+        },
+        ok: (v) => `Bad words list updated!\n_Turn it on: Protection → Anti Bad Words (.antibadword on)_`
+    },
+    setbadlimit: {
+        field: 'BADWORD_WARN_LIMIT', label: 'Bad Word Warn Limit', icon: '⚠️', react: '✏️',
+        usage: (p) => `${p}setbadlimit 3`, defaultVal: () => 3,
+        extra: 'Warnings before the member is kicked (1-10).',
+        validate: (v) => { const n = parseInt(v, 10); return (Number.isInteger(n) && n >= 1 && n <= 10) ? { value: n } : { error: 'Enter a number from 1 to 10.' }; },
+        ok: (v) => `Warn limit set to ${v}.`
+    },
+    setcountry: {
+        field: 'COUNTRY_CODES', label: 'Allowed Country Codes', icon: '🌍', react: '✏️',
+        usage: (p) => `${p}setcountry 94, 91`, defaultVal: () => '94',
+        extra: 'Country codes allowed to stay in groups when Country Filter is ON (94 = Sri Lanka).',
+        validate: (v) => {
+            const list = [...new Set(v.split(/[,\s]+/).map((x) => x.replace(/\D/g, '')).filter(Boolean))];
+            if (!list.length) return { error: 'Give at least one country code, e.g. 94' };
+            if (list.some((c) => c.length > 4)) return { error: 'A country code has 1-4 digits (e.g. 94).' };
+            return { value: list.join(', ') };
+        },
+        ok: (v) => `Allowed country codes: ${v}\n_Turn it on: Protection → Country Filter (.countryfilter on)_`
+    },
+    setcalllimit: {
+        field: 'CALL_BLOCK_LIMIT', label: 'Call Block Limit', icon: '⛔', react: '✏️',
+        usage: (p) => `${p}setcalllimit 3`, defaultVal: () => 3,
+        extra: 'A caller is blocked after this many calls within 24h (needs Auto Call Block ON).',
+        validate: (v) => { const n = parseInt(v, 10); return (Number.isInteger(n) && n >= 1 && n <= 20) ? { value: n } : { error: 'Enter a number from 1 to 20.' }; },
+        ok: (v) => `Callers are now blocked after ${v} call(s).\n_Turn it on: Protection → Auto Call Block (.callblock on)_`
+    },
     setcsong: {
         field: 'CSONG_MSG', label: 'CSong Caption', icon: '🎵', react: '🎵',
         usage: (p) => `${p}setcsong 🎵 {title} — {author} ({duration})`, defaultVal: () => '',
@@ -379,6 +433,7 @@ const TEXT_SETTINGS = {
         ok: () => 'CSong caption updated!'
     }
 };
+const RULE_TEXT_KEYS = ['setbadwords', 'setbadlimit', 'setcountry', 'setcalllimit'];   // listed under Group & Call Rules, not Text Settings
 const TEXT_BY_FIELD = Object.fromEntries(Object.values(TEXT_SETTINGS).map((t) => [t.field, t]));
 
 // everything .resetsettings restores (lists are only cleared with "all")
@@ -386,10 +441,11 @@ const DEFAULTS = () => ({
     PREFIX: config.PREFIX || '.', BOT_NAME: config.BOT_NAME || 'ZETA-MD', WORK_MODE: 'public',
     AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS !== false, AUTO_TYPING: !!config.AUTO_TYPING,
     ALWAYS_ONLINE: false, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
-    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_CALL_CUT: false,
+    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_CALL_CUT: false, STATUS_HIDE_VIEW: false, ANTIBADWORD: false, COUNTRY_FILTER: false, AUTO_CALL_BLOCK: false, ANTIEDIT: false,
     ALIVE_LOGO: DEFAULT_LOGO, ALIVE_MSG: '', CSONG_MSG: '',
     WELCOME_MSG: '👋 Welcome @user to *@group* !', GOODBYE_MSG: '👋 @user left *@group* . Goodbye!',
-    AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏', CALL_CUT_MSG: ''
+    AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏', CALL_CUT_MSG: '',
+    BADWORD_LIST: '', BADWORD_WARN_LIMIT: 3, COUNTRY_CODES: '94', CALL_BLOCK_LIMIT: 3
 });
 
 const PRESETS = {
@@ -437,6 +493,8 @@ ${group('general', keysOf('general'))}
 
 ${group('protect', keysOf('protect'))}
 
+${group('rules', keysOf('rules'))}
+
 ${group('messages', [...keysOf('messages'), 'autoreply'])}
 ${extras.counts ? `\n📌 Blacklist: *${(s.BLACKLIST || []).length}* ┃ Triggers: *${(s.AUTO_REPLY_LIST || []).length}* ┃ Channels: *${extras.counts.channels}*\n` : ''}
 ${isRemote ? '👁️ _Remote view (read-only)._' : '👇 _Tap *Categories* to change settings._'}`;
@@ -460,7 +518,7 @@ function categoryPage(cat, s, p, notice, extras = {}) {
     const head = () => `╭━━〔 ${C.icon} *${sc(C.title)}* 〕━━╮`;
     const noticeLine = notice ? `\n${notice}\n` : '';
 
-    if (cat === 'general' || cat === 'protect' || cat === 'messages') {
+    if (cat === 'general' || cat === 'protect' || cat === 'messages' || cat === 'rules') {
         const keys = Object.keys(TOGGLES).filter((k) => TOGGLES[k].cat === cat);
         if (cat === 'messages') keys.push('autoreply');
         const lines = keys.map((k) => {
@@ -470,8 +528,13 @@ function categoryPage(cat, s, p, notice, extras = {}) {
         let extra = '';
         if (cat === 'protect') extra = `\n🚫 *Blacklist:* ${(s.BLACKLIST || []).length} number(s)`;
         if (cat === 'messages') extra = `\n💬 *Triggers:* ${(s.AUTO_REPLY_LIST || []).length}`;
+        if (cat === 'rules') extra =
+            `\n🤬 *Custom bad words:* ${short(s.BADWORD_LIST, 40)}  ┃  ⚠️ *Warn limit:* ${s.BADWORD_WARN_LIMIT || 3}` +
+            `\n🌍 *Allowed codes:* ${short(s.COUNTRY_CODES || '94', 30)}` +
+            `\n⛔ *Block after:* ${s.CALL_BLOCK_LIMIT || 3} call(s)`;
         const rows = keys.map((k) => toggleRow(p, k, s));
         if (cat === 'protect') rows.push({ title: '📋 Blacklist', description: 'View blacklisted numbers', id: `${p}blacklist list` });
+        if (cat === 'rules') RULE_TEXT_KEYS.forEach((k) => rows.push({ title: `${TEXT_SETTINGS[k].icon} ${TEXT_SETTINGS[k].label}`, description: 'Tap for usage & example', id: `${p}${k}` }));
         return {
             text: `${head()}\n${noticeLine}\n${lines}\n${extra}\n\n👇 _Tap *Toggle* to switch a feature._`,
             buttons: [{ type: 'list', title: '🔀 Toggle', sections: [{ title: C.title, rows }] }, backBtn(p)]
@@ -489,8 +552,8 @@ function categoryPage(cat, s, p, notice, extras = {}) {
     }
 
     if (cat === 'text') {
-        const lines = Object.values(TEXT_SETTINGS).map((t) => `${t.icon} *${t.label}*\n     ╰ ${short(s[t.field], 34)}`).join('\n');
-        const rows = Object.entries(TEXT_SETTINGS).map(([name, t]) => ({ title: `${t.icon} ${t.label}`, description: 'Tap for usage & example', id: `${p}${name}` }));
+        const lines = Object.entries(TEXT_SETTINGS).filter(([k]) => !RULE_TEXT_KEYS.includes(k)).map(([, t]) => `${t.icon} *${t.label}*\n     ╰ ${short(s[t.field], 34)}`).join('\n');
+        const rows = Object.entries(TEXT_SETTINGS).filter(([k]) => !RULE_TEXT_KEYS.includes(k)).map(([name, t]) => ({ title: `${t.icon} ${t.label}`, description: 'Tap for usage & example', id: `${p}${name}` }));
         return {
             text: `${head()}\n${noticeLine}\n${lines}\n\n💡 _Add_ *reset* _after a command to restore its default._\n👁️ _Test with_ *${p}preview welcome|goodbye|alive|status|csong*`,
             buttons: [{ type: 'list', title: '✍️ Edit', sections: [{ title: 'Text Settings', rows }] }, backBtn(p)]
@@ -700,8 +763,8 @@ function sanitizeImport(obj) {
         } else if (TOGGLE_FIELDS().includes(k) || k === 'ALWAYS_ONLINE') {
             if (typeof v === 'boolean') { $set[k] = v; applied.push(k); } else skipped.push(k);
         } else if (has(TEXT_BY_FIELD, k)) {
-            if (typeof v !== 'string') { skipped.push(k); continue; }
-            const r = v === '' && k !== 'PREFIX' ? { value: '' } : TEXT_BY_FIELD[k].validate(v.trim());
+            if (typeof v !== 'string' && typeof v !== 'number') { skipped.push(k); continue; }
+            const r = v === '' && k !== 'PREFIX' ? { value: '' } : TEXT_BY_FIELD[k].validate(String(v).trim());
             if (r.error) skipped.push(k); else { $set[k] = r.value; applied.push(k); }
         } else if (k === 'BLACKLIST') {
             if (!Array.isArray(v)) { skipped.push(k); continue; }
