@@ -1150,7 +1150,6 @@ async function Pair(number, res = null) {
             defaultQueryTimeoutMs: 30000,
             keepAliveIntervalMs: 30000,
             msgRetryCounterCache,
-            mobile: false,
             browser: Browsers.ubuntu('Chrome')
         });
 
@@ -1200,7 +1199,17 @@ async function Pair(number, res = null) {
         if (!sock.authState.creds.registered) {
             try {
                 await new Promise(r => setTimeout(r, 3000));
-                pairingCode = await sock.requestPairingCode(xnumber, config.CUSTOM_PAIRING_CODE);
+                // @sasa-dev/void-baileys API: requestPairingCode(phone, { customPairingCode, retryMs, waitMs })
+                try {
+                    pairingCode = await sock.requestPairingCode(xnumber, {
+                        customPairingCode: config.CUSTOM_PAIRING_CODE,
+                        retryMs: 20000,
+                        waitMs: 90000
+                    });
+                } catch (customErr) {
+                    console.warn('Custom pairing code failed, retrying with a random code:', customErr && customErr.message);
+                    pairingCode = await sock.requestPairingCode(xnumber);
+                }
                 console.log(' Pairing Code:', pairingCode);
                 if (res && !res.headersSent) { res.json({ code: pairingCode, expiresIn: PAIR_CODE_TTL / 1000 }); responded = true; }
 
