@@ -46,12 +46,39 @@ const PORT = process.env.PORT || 3000;
 // above. We can't safely edit node_modules (npm install wipes it), so this
 // filters the specific noisy lines at the console level instead — every
 // other console.info/warn call (including our own) still prints normally.
-const SUPPRESSED_CONSOLE_PREFIXES = ['Closing session', 'Opening session', 'Session already closed', 'Session already open'];
-for (const level of ['info', 'warn']) {
+const SUPPRESSED_CONSOLE_PREFIXES = ['Closing session', 'Opening session', 'Session already closed', 'Session already open', 'Removing old closed session', 'Migrating session to'];
+for (const level of ['info', 'warn', 'log']) {
     const original = console[level].bind(console);
     console[level] = (...args) => {
         if (typeof args[0] === 'string' && SUPPRESSED_CONSOLE_PREFIXES.some(p => args[0].startsWith(p))) return;
         original(...args);
+    };
+}
+
+// ── SUPPRESS "Session error: Bad MAC" SPAM ──
+// libsignal does console.error("Session error:" + err) for every message it
+// can't decrypt (stale/old session). It is harmless (WhatsApp retries with a
+// fresh session) but a burst of dozens per second floods the log, burns CPU
+// and util.inspect() allocations. We keep a small counter and print one
+// summary line every 30s instead.
+let _badMacCount = 0;
+setInterval(() => {
+    if (_badMacCount > 0) {
+        console.log(`⚠️ Bad MAC (undecryptable old-session messages) x${_badMacCount} in last 30s — ignored`);
+        _badMacCount = 0;
+    }
+}, 30000).unref();
+{
+    const origError = console.error.bind(console);
+    console.error = (...args) => {
+        try {
+            const first = args[0];
+            const text = typeof first === 'string' ? first : (first && first.message) || '';
+            const second = args[1] && args[1].message ? args[1].message : '';
+            if ((typeof first === 'string' && first.startsWith('Session error')) && (/Bad MAC/i.test(text) || /Bad MAC/i.test(second))) { _badMacCount++; return; }
+            if (/^Failed to decrypt message with any known session/i.test(text)) { _badMacCount++; return; }
+        } catch (_) {}
+        origError(...args);
     };
 }
 
@@ -3218,11 +3245,11 @@ const keepAliveServer = () => {
 //      or above the soft limit, so a fast climb toward the hard limit gets
 //      caught (and trimmed/restarted) well before the next 30s tick would
 //      have noticed it.
-const MEMORY_SOFT_LIMIT_MB = parseInt(process.env.MEMORY_SOFT_LIMIT_MB, 10) || 800;
-const MEMORY_CRIT_LIMIT_MB = parseInt(process.env.MEMORY_CRIT_LIMIT_MB, 10) || 875;
-const MEMORY_HARD_LIMIT_MB = parseInt(process.env.MEMORY_HARD_LIMIT_MB, 10) || 950;
+const MEMORY_SOFT_LIMIT_MB = parseInt(process.env.MEMORY_SOFT_LIMIT_MB, 10) || 400;
+const MEMORY_CRIT_LIMIT_MB = parseInt(process.env.MEMORY_CRIT_LIMIT_MB, 10) || 450;
+const MEMORY_HARD_LIMIT_MB = parseInt(process.env.MEMORY_HARD_LIMIT_MB, 10) || 900;
 // Commands block karanna kalin (HARD limit restart ekata kalin) — default 860MB
-const MEMORY_BUSY_LIMIT_MB = parseInt(process.env.MEMORY_BUSY_LIMIT_MB, 10) || 860;
+const MEMORY_BUSY_LIMIT_MB = parseInt(process.env.MEMORY_BUSY_LIMIT_MB, 10) || 480;
 let _busyCheckAt = 0, _busyVal = false;
 function isMemoryBusy() {
     const now = Date.now();
