@@ -2506,6 +2506,32 @@ app.post('/api/session/delete', requireAdminKey, async (req, res) => {
     }
 });
 
+// .removebot command (plugins2/REMOVE-BOT.js) eken use karanna — /api/session/delete eke
+// logic ekamai: WhatsApp eken unlink -> socket close -> MongoDB Session doc delete -> local folder delete.
+// UserSettings / UserAuth walata අත තියන්නේ නෑ (settings okkoma thiyenawa).
+global.removeBotSession = async function removeBotSession(number) {
+    const sanitized = String(number || '').replace(/[^0-9]/g, '');
+    if (!sanitized) throw new Error('invalid number');
+    const sessionId = `dina_${sanitized}`;
+    const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
+
+    const existedInDb = !!(await Session.exists({ sessionId }));
+    const wasActive = !!activeSockets[sessionId];
+    if (!existedInDb && !wasActive) return { number: sanitized, found: false };
+
+    const sock = activeSockets[sessionId];
+    if (sock) {
+        try { await sock.logout(); } catch (e) {
+            console.log(`Logout handshake failed for ${sessionId} (continuing with local cleanup): ${e.message}`);
+        }
+    }
+    cleanupSession(sessionId, sessionPath, true); // permanent = true — late saves block karanawa
+    await Session.deleteMany({ sessionId });
+    await fs.remove(sessionPath).catch(() => {});
+    delete reconnectAttempts[sessionId];
+    return { number: sanitized, found: true, wasActive };
+};
+
 // Session ekk force-reconnect karanna
 app.post('/api/session/force-reconnect', requireAdminKey, async (req, res) => {
     const { number } = req.body;
