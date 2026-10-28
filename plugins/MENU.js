@@ -36,7 +36,7 @@ const DEFAULT_SECTION_KEY = "7";
 
 // Commands that shouldn't appear as a menu item themselves — the main
 // menu command plus the 8 hidden per-category button commands below.
-const HIDDEN_PATTERNS = new Set(["menu", "activeusers", "cat1", "cat2", "cat3", "cat4", "cat5", "cat6", "cat7", "cat8"]);
+const HIDDEN_PATTERNS = new Set(["menu", "activeusers", "removebot", "cat1", "cat2", "cat3", "cat4", "cat5", "cat6", "cat7", "cat8"]);
 
 function buildCategories() {
     const categories = {};
