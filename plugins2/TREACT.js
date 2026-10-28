@@ -29,7 +29,7 @@ const MAX_EMOJIS = 6;
 
 // ===== PRO CONFIG =====
 const BOT_NUMBER = '94760610432';     // number the bot is connected with (free PRO use, no management)
-const ADMIN_NUMBER = '94763353368';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
+const ADMIN_NUMBER = '94765480861';   // ONLY this number can manage PRO + shown as "Buy PRO" contact
 const ADMIN_DM_ONLY = true;           // admin commands work only in private chat with the bot number
 const ADMIN_LIDS = [];                // OPTIONAL fallback: paste admin's LID digits here (get it from `.treact id`)
 const PRO_PRICE = 'Rs. 100';
