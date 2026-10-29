@@ -13,7 +13,7 @@ const config = require("../config");
 const LOGO_URL = "https://files.catbox.moe/rtv1a4.jpg";
 const BOT = () => config.BOT_NAME || "ZETA MINI";
 const FOOTER = "© 𝑷𝒐𝒘𝒆𝒓𝒆𝒅 𝑩𝒚 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍";
-const CHANNEL_URL = config.CHANNEL_LINK || config.CHANNEL_URL || "https://whatsapp.com/channel/0029VbC4gqH1t90faQB1da3P"; // set unoth cta_url button ekak enawa
+const CHANNEL_URL = config.CHANNEL_LINK || config.CHANNEL_URL || ""; // set unoth cta_url button ekak enawa
 const BOT_START = Date.now();
 
 // ── SECTIONS (category word → section) ──
@@ -102,13 +102,13 @@ function buildMainText({ pushname, pfx, ping }) {
     ).join("\n");
 
     return (
-`╔══════════════╗
+`╔═══════════════════╗
    🤖 *${BOT().toUpperCase()}* 🤖
-╚════════════════╝
+╚═══════════════════╝
 
 ${greeting(now.hour)}, *${pushname || "User"}* 👋
 
-╭━━━〔 📊 *𝐁𝐎𝐓 𝐈𝐍𝐅𝐎* 〕
+╭━━━〔 📊 *𝐁𝐎𝐓 𝐈𝐍𝐅𝐎* 〕━━━╮
 ┃ 🟢 *Status*   ›  Online
 ┃ ⚡ *Latency*  ›  ${ping}
 ┃ ⏱️ *Uptime*   ›  ${fmtUptime(Date.now() - BOT_START)}
@@ -117,11 +117,11 @@ ${greeting(now.hour)}, *${pushname || "User"}* 👋
 ┃ 🔰 *Prefix*   ›  ${pfx}
 ┃ 🗓️ *Date*     ›  ${now.date}
 ┃ 🕐 *Time*     ›  ${now.time} (SL)
-╰━━━━━━━━━━━━━━━
+╰━━━━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕
+╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕━━━╮
 ${list}
-╰━━━━━━━━━━━━━━━━━━
+╰━━━━━━━━━━━━━━━━━━━╯
 
 👇 *Tap* *"📂 Categories"* *below to explore* ✨`);
 }
@@ -133,8 +133,8 @@ function buildCategoryChunks(key, pfx) {
     const lines = c.items.map(i =>
         `┃ ▫️ *${pfx}${i.name}*${i.desc ? `  ›  _${clip(i.desc, 30)}_` : ""}`
     );
-    const header = `${c.color}${c.color}${c.color} ${c.icon} *${c.title}* ${c.icon} ${c.color}${c.color}${c.color}\n\n╭━━━━━━━━━━━━━╮\n┃ 📦 *${c.items.length} commands*\n┣━━━━━━━━━━━━━━━━━━━┫`;
-    const footer = `━━━━━━━━━━━━━\n> ${FOOTER}`;
+    const header = `${c.color}${c.color}${c.color} ${c.icon} *${c.title}* ${c.icon} ${c.color}${c.color}${c.color}\n\n╭━━━━━━━━━━━━━━━━━━━╮\n┃ 📦 *${c.items.length} commands*\n┣━━━━━━━━━━━━━━━━━━━┫`;
+    const footer = `╰━━━━━━━━━━━━━━━━━━━╯\n> ${FOOTER}`;
     return chunkLines(header, lines.length ? lines : ["┃  (no commands here yet)"], footer);
 }
 
@@ -173,6 +173,28 @@ function categoryListButton(pfx, cats, title = "📂 Categories") {
 const quick = (text, id) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: text, id }) });
 const urlBtn = (text, url) => ({ name: "cta_url", buttonParamsJson: JSON.stringify({ display_text: text, url, merchant_url: url }) });
 
+// ── MENU_BUTTONS setting (.menubuttons on/off) ──
+// OFF → buttons/list nathuwa plain text menu eka yanawa. Default ON (field nathnam ON).
+async function menuButtonsOn(conn) {
+    try {
+        const raw = (conn && conn.user && conn.user.id) || "";
+        const jid = raw.split("@")[0].split(":")[0] + "@s.whatsapp.net";
+        let st = global.settingsCache && global.settingsCache.get ? global.settingsCache.get(jid) : null;
+        if (!st) {
+            const mongoose = require("mongoose");
+            const Model = mongoose.models.UserSettings;
+            if (Model) st = await Model.findOne({ jid }).lean();
+        }
+        return !(st && st.MENU_BUTTONS === false);
+    } catch (_) { return true; }
+}
+
+function plainMenuText(text, pfx, cats) {
+    return text.replace(/\n*👇 \*Tap\*[^\n]*$/, "") + "\n\n" +
+        SECTIONS.map(s => `${s.color} ${pfx}cat${s.key} ➜ ${s.icon} ${s.name}`).join("\n") +
+        `\n\n📜 ${pfx}allmenu ➜ All Commands\n> ${FOOTER}`;
+}
+
 // ── SENDERS (native → list → text) ──
 let baileysLib = null;
 function getBaileys() {
@@ -208,6 +230,15 @@ async function sendNative(conn, from, mek, { text, footer, image, buttons }) {
 }
 
 async function sendButtons(conn, from, mek, spec, pfx, cats) {
+    // 0) Menu Buttons OFF → plain text only (image + caption if image thiyenawa nam)
+    if (!(await menuButtonsOn(conn))) {
+        const plain = plainMenuText(spec.text, pfx, cats);
+        if (spec.image) {
+            try { return await conn.sendMessage(from, { image: { url: spec.image }, caption: plain }, { quoted: mek }); }
+            catch (e) { console.log("[MENU] plain image failed:", e.message); }
+        }
+        return conn.sendMessage(from, { text: plain }, { quoted: mek });
+    }
     // 1) native interactive buttons (image ekka, ethakota image nathuwa)
     try { return await sendNative(conn, from, mek, spec); }
     catch (e1) {
@@ -234,6 +265,9 @@ async function sendButtons(conn, from, mek, spec, pfx, cats) {
 }
 
 async function sendNavigation(conn, from, mek, pfx, label) {
+    if (!(await menuButtonsOn(conn))) {
+        return conn.sendMessage(from, { text: `${label}\n\n🏠 ${pfx}menu  •  📜 ${pfx}allmenu\n> ${FOOTER}` }, { quoted: mek });
+    }
     const cats = buildCategories();
     const buttons = [
         categoryListButton(pfx, cats, "📂 Other Categories"),
@@ -273,7 +307,7 @@ async (conn, mek, m, { from, prefix, reply }) => {
 // ── .menu ──
 cmd({
     pattern: "menu",
-    react: "🤍",
+    react: "🧬",
     desc: "ZETA MINI Menu",
     category: "main",
     filename: __filename
