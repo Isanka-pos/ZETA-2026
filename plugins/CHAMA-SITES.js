@@ -15,7 +15,7 @@ const path = require("path");
 
 // ─────────────── CONFIG ───────────────
 const B = "https://api.chamindu.site/api/v1/movies";
-const API_KEY = "chama_api_fe055e2847d7d9d25325bfd215dd1d99";
+const API_KEY = "chama_api_3daf60150f2638c85758346a13162706";
 
 const SITES = {
     cineverse: {
