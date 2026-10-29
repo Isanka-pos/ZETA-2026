@@ -37,7 +37,7 @@ const SITES = {
         search: `${B}/sinhalasub/tv/search`,
         info: `${B}/sinhalasub/tv/dl`,
         dl: `${B}/sinhalasub/tv/dl`,
-        epList: [`${B}/sinhalasub/tv/info`, `${B}/sinhalasub/infodl`]
+        epList: [`${B}/sinhalasub/tv/info`, `${B}/sinhalasub/infodl`, `${B}/sinhalasub/tv/dl`]
     }
 };
 
@@ -140,10 +140,11 @@ function normalizeInfo(res) {
     }
 
     const eraw = Array.isArray(obj.episodes) ? obj.episodes : pickArray(obj, ["episode_list", "episodes"]);
-    const episodes = eraw.map((e) => ({
+    let episodes = eraw.map((e) => ({
         title: pick(e, "title", "name", "episode"),
         url: pick(e, "link", "url", "download_page_url")
     })).filter((e) => e.url);
+    if (!episodes.length && !links.length) episodes = sortEpisodes(extractEpisodes(d));
 
     return {
         links, episodes,
@@ -156,20 +157,46 @@ function normalizeInfo(res) {
     };
 }
 
-// episodes list (tv show page eken)
+// ── episodes: response eka mokak unath (data[] / data.episodes / seasons[].episodes / ...) /episodes/ link thiyena okkoma object hoyaganna
+const EP_RE = /\/episodes?\//i;
+function epTitle(node, url) {
+    let t = pick(node, "title", "name", "episode", "label");
+    const slug = decodeURIComponent(String(url).split("?")[0].replace(/\/+$/, "").split("/").pop() || "");
+    const se = slug.match(/s(\d{1,2})e(\d{1,3})/i) || slug.match(/(\d{1,2})x(\d{1,3})/i);
+    const code = se ? `S${String(se[1]).padStart(2, "0")}E${String(se[2]).padStart(2, "0")}` : "";
+    if (t == null || /^\d+$/.test(String(t).trim())) t = code || (t != null ? `Episode ${String(t).trim()}` : slug.replace(/-/g, " "));
+    t = String(t).replace(/\s+/g, " ").trim();
+    if (code && !new RegExp(code, "i").test(t)) t = `${code} • ${t}`;
+    return t;
+}
+function epKey(url) {
+    const slug = String(url).toLowerCase();
+    const m = slug.match(/s(\d{1,2})e(\d{1,3})/) || slug.match(/(\d{1,2})x(\d{1,3})/);
+    return m ? parseInt(m[1], 10) * 1000 + parseInt(m[2], 10) : null;
+}
+function extractEpisodes(node, out = [], seen = new Set()) {
+    if (Array.isArray(node)) { node.forEach((n) => extractEpisodes(n, out, seen)); return out; }
+    if (node && typeof node === "object") {
+        const url = [node.link, node.url, node.href, node.download_page_url, node.episode_url]
+            .find((v) => typeof v === "string" && EP_RE.test(v));
+        if (url && !seen.has(url)) { seen.add(url); out.push({ title: epTitle(node, url), url }); }
+        for (const v of Object.values(node)) if (v && typeof v === "object") extractEpisodes(v, out, seen);
+    }
+    return out;
+}
+function sortEpisodes(eps) {
+    if (eps.every((e) => epKey(e.url) != null)) return [...eps].sort((a, b) => epKey(a.url) - epKey(b.url));
+    return eps;
+}
+
+// episodes list (tv show page eken) — endpoints kihipayak try karanawa
 async function getEpisodes(site, showUrl) {
     for (const ep of site.epList) {
         try {
             const res = await api(ep, showUrl);
-            const d = res.data;
-            const raw = Array.isArray(d) ? d : (Array.isArray(d?.episodes) ? d.episodes : pickArray(d || {}, ["episode_list", "results"]));
-            const eps = raw.map((e) => ({
-                title: pick(e, "title", "name", "episode"),
-                url: pick(e, "link", "url", "download_page_url")
-            })).filter((e) => e.url);
+            const eps = sortEpisodes(extractEpisodes(res.data ?? res));
             if (eps.length) return eps;
-            const info = normalizeInfo(res);
-            if (info.episodes.length) return info.episodes;
+            console.log(`[CHAMA-SITES] ${ep} → episodes 0 | data keys: ${Object.keys((res.data && !Array.isArray(res.data)) ? res.data : (res || {})).slice(0, 12).join(",") || (Array.isArray(res.data) ? "array(" + res.data.length + ")" : "-")}`);
         } catch (e) {
             console.error(`[CHAMA-SITES] episode list failed (${ep}):`, e.message);
         }
@@ -209,18 +236,23 @@ async function showQualities(ctx, siteKey, { title, image, info }) {
     setPending(sent.key.id, { type: "quality", siteKey, title, links });
 }
 
-async function showEpisodes(ctx, siteKey, { title, image, episodes }) {
+const EP_PAGE = 30;
+async function showEpisodes(ctx, siteKey, { title, image, episodes, page = 0 }) {
     const { conn, from, quoted } = ctx;
     const site = SITES[siteKey];
-    const eps = episodes.slice(0, 60);
+    const pages = Math.max(1, Math.ceil(episodes.length / EP_PAGE));
+    page = Math.min(Math.max(page, 0), pages - 1);
+    const start = page * EP_PAGE;
+    const slice = episodes.slice(start, start + EP_PAGE);
 
-    let text = `╭━━〔 📺 *𝗘𝗣𝗜𝗦𝗢𝗗𝗘𝗦* 〕━━⬣\n┃\n┃ ${site.icon} *${clip(title, 60)}*\n┃\n╰${LINE}⬣\n\n`;
-    eps.forEach((e, i) => { text += `*${i + 1}.* ${clip(e.title || `Episode ${i + 1}`, 60)}\n`; });
-    if (episodes.length > eps.length) text += `\n_(මුල් ${eps.length} විතරයි පෙන්නන්නේ)_\n`;
-    text += `\n${LINE}\n📌 *Episode number ekata reply karanna*\n\n${FOOTER}`;
+    let text = `╭━━〔 📺 *𝗘𝗣𝗜𝗦𝗢𝗗𝗘𝗦* 〕━━⬣\n┃\n┃ ${site.icon} *${clip(title, 60)}*\n┃ 📦 Total: ${episodes.length}${pages > 1 ? `  •  📄 Page ${page + 1}/${pages}` : ""}\n┃\n╰${LINE}⬣\n\n`;
+    slice.forEach((e, i) => { text += `*${start + i + 1}.* ${clip(e.title || `Episode ${start + i + 1}`, 60)}\n`; });
+    text += `\n${LINE}\n📌 *Episode number ekata reply karanna*`;
+    if (pages > 1) text += `\n${page + 1 < pages ? "➡️ *n* = next page" : ""}${page > 0 ? `${page + 1 < pages ? "  |  " : ""}⬅️ *p* = previous page` : ""}`;
+    text += `\n\n${FOOTER}`;
 
-    const sent = await sendCard(conn, from, quoted, text, image);
-    setPending(sent.key.id, { type: "episodes", siteKey, title, image, episodes: eps });
+    const sent = await sendCard(conn, from, quoted, text, page === 0 ? image : null);
+    setPending(sent.key.id, { type: "episodes", siteKey, title, image, episodes, page });
 }
 
 // search result ekak thoranakota
@@ -232,7 +264,7 @@ async function openItem(ctx, siteKey, item) {
 
     if (isShow) {
         const eps = await getEpisodes(site, item.link);
-        if (!eps.length) return reply("❌ Episodes list එක ගන්න බැරි වුණා.");
+        if (!eps.length) return reply("❌ මේ show එකේ episodes list එක ගන්න බැරි වුණා.\n\n💡 Episode link එක කෙලින්ම දෙන්න:\n.sstv https://sinhalasub.lk/episodes/<episode>/");
         return showEpisodes(ctx, siteKey, { title, image: item.image, episodes: eps });
     }
 
@@ -355,8 +387,8 @@ function registerListener(conn) {
             const state = pending.get(replyId);
             if (!state) return;
 
-            const choice = parseInt(String(text).trim(), 10);
-            if (!Number.isFinite(choice)) return;
+            const word = String(text).trim().toLowerCase();
+            const choice = parseInt(word, 10);
 
             const from = msg.key.remoteJid;
             const ctx = {
@@ -364,6 +396,14 @@ function registerListener(conn) {
                 reply: (t) => conn.sendMessage(from, { text: t }, { quoted: msg })
             };
             const site = SITES[state.siteKey];
+
+            // episodes page next / previous
+            if (state.type === "episodes" && ["n", "next", "p", "prev", "previous"].includes(word)) {
+                const dir = word.startsWith("n") ? 1 : -1;
+                clearTimeout(state.timer); pending.delete(replyId);
+                return showEpisodes(ctx, state.siteKey, { title: state.title, image: state.image, episodes: state.episodes, page: state.page + dir });
+            }
+            if (!Number.isFinite(choice)) return;
 
             if (state.type === "search") {
                 const item = state.results[choice - 1];
@@ -378,7 +418,6 @@ function registerListener(conn) {
             if (state.type === "episodes") {
                 const ep = state.episodes[choice - 1];
                 if (!ep) return ctx.reply("❌ වැරදි episode number එකක්.");
-                clearTimeout(state.timer); pending.delete(replyId);
                 const epTitle = `${state.title} - ${ep.title || "Episode " + choice}`;
                 await ctx.reply(`⏳ *${clip(ep.title || "Episode " + choice, 50)}* links ගන්නවා...`);
                 try {
@@ -391,7 +430,6 @@ function registerListener(conn) {
             if (state.type === "quality") {
                 const item = state.links[choice - 1];
                 if (!item) return ctx.reply("❌ වැරදි number එකක්.");
-                clearTimeout(state.timer); pending.delete(replyId);
                 await downloadAndSend(ctx, state.siteKey, { title: state.title, item });
             }
         } catch (err) {
@@ -414,6 +452,13 @@ function makeCommand(pattern, siteKey, example) {
         try {
             registerListener(conn);
             if (!q) return reply(`${site.icon} නමක් දෙන්න.\n\nExample: .${pattern} ${example}`);
+
+            // episode link ekak ekkenama dunnoth (sstv) — kelinma links gannawa
+            if (site.tv && /^https?:\/\/\S+\/episodes\/\S+/i.test(q.trim())) {
+                const ctx = { conn, from, quoted: mek, reply };
+                const info = normalizeInfo(await api(site.dl, q.trim()));
+                return showQualities(ctx, siteKey, { title: cleanTitle(info.title || epTitle({}, q.trim())), image: info.image, info });
+            }
 
             const results = normalizeSearch(await api(site.search, q)).slice(0, 15);
             if (!results.length) return reply("❌ කිසිවක් හම්බුණේ නැහැ.");
