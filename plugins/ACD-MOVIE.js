@@ -1,13 +1,13 @@
 const { cmd } = require("../command");
 const axios = require("axios");
-const MOVIE_API = require("../movie-apis");
 
-// ─────────────── CONFIG (base url / key → movie-apis.js) ───────────────
+// ─────────────── CONFIG ───────────────
 // GET {BASE}/sinhalasub/search?q=<name>&api_key=<key>
 // GET {BASE}/sinhalasub/infodl?q=<movie page url>&api_key=<key>
-const API_KEY = MOVIE_API.CHAMINDU_KEY_2;
-const SEARCH_API = `${MOVIE_API.CHAMINDU_BASE}/sinhalasub/search`;
-const DL_API = `${MOVIE_API.CHAMINDU_BASE}/sinhalasub/infodl`;
+const BASE = "https://api.chamindu.site/api/v1/movies";
+const API_KEY = "chama_api_3daf60150f2638c85758346a13162706";
+const SEARCH_API = `${BASE}/sinhalasub/search`;
+const DL_API = `${BASE}/sinhalasub/infodl`;
 const PENDING_TTL_MS = 3 * 60 * 1000; // 3 min
 const MAX_BYTES = 1.9 * 1024 * 1024 * 1024; // WhatsApp limit ~2GB
 
