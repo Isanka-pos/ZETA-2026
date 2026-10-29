@@ -248,6 +248,8 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false },  // owner-only .alwaysonline on/off — default OFF for everyone
+    // 🔘 .menubuttons on/off — OFF unama .menu eka interactive buttons nathuwa plain text widihata yanawa. Default ON.
+    MENU_BUTTONS: { type: Boolean, default: true },
     // 🛑 .shutdown / .start eken methana toggle wenawa. ON unama, mee session eka
     // .start command eka authorized number ekenma athuluwa anith siyalුම message/
     // command ignore karanawa (bot "nawathila" innawa widihata).
