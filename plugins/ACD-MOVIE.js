@@ -1,9 +1,9 @@
 const { cmd } = require("../command");
 const axios = require("axios");
 
-const API_KEY = "zan_w8lSd1pK_t79f2pa52p";
-const SEARCH_API = "https://api.zanta-mini.store/api/sinhalasub/search";
-const DL_API = "https://api.zanta-mini.store/api/sinhalasub/dl";
+const API_KEY = "chama_api_fe055e2847d7d9d25325bfd215dd1d99";
+const SEARCH_API = "https://api.chamindu.site/api/v1/movies/sinhalasub/search";
+const DL_API = "https://api.chamindu.site/api/v1/movies/sinhalasub/infodl";
 const PENDING_TTL_MS = 3 * 60 * 1000; // 3 min
 
 // messageID -> { type: 'movie'|'quality', ...data, timeout }
