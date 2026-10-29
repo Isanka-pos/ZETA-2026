@@ -117,7 +117,7 @@ ${greeting(now.hour)}, *${pushname || "User"}* 👋
 ┃ 🔰 *Prefix*   ›  ${pfx}
 ┃ 🗓️ *Date*     ›  ${now.date}
 ┃ 🕐 *Time*     ›  ${now.time} (SL)
-╰━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━
 
 ╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕
 ${list}
