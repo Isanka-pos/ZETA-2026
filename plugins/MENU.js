@@ -13,7 +13,7 @@ const config = require("../config");
 const LOGO_URL = "https://files.catbox.moe/rtv1a4.jpg";
 const BOT = () => config.BOT_NAME || "ZETA MINI";
 const FOOTER = "© 𝑷𝒐𝒘𝒆𝒓𝒆𝒅 𝑩𝒚 𝒁𝒆𝒕𝒂 𝑴𝒊𝒏𝒊 🤍";
-const CHANNEL_URL = config.CHANNEL_LINK || config.CHANNEL_URL || ""; // set unoth cta_url button ekak enawa
+const CHANNEL_URL = config.CHANNEL_LINK || config.CHANNEL_URL || "https://whatsapp.com/channel/0029VbC4gqH1t90faQB1da3P"; // set unoth cta_url button ekak enawa
 const BOT_START = Date.now();
 
 // ── SECTIONS (category word → section) ──
@@ -102,13 +102,13 @@ function buildMainText({ pushname, pfx, ping }) {
     ).join("\n");
 
     return (
-`╔═══════════════════╗
+`╔══════════════╗
    🤖 *${BOT().toUpperCase()}* 🤖
-╚═══════════════════╝
+╚════════════════╝
 
 ${greeting(now.hour)}, *${pushname || "User"}* 👋
 
-╭━━━〔 📊 *𝐁𝐎𝐓 𝐈𝐍𝐅𝐎* 〕━━━╮
+╭━━━〔 📊 *𝐁𝐎𝐓 𝐈𝐍𝐅𝐎* 〕
 ┃ 🟢 *Status*   ›  Online
 ┃ ⚡ *Latency*  ›  ${ping}
 ┃ ⏱️ *Uptime*   ›  ${fmtUptime(Date.now() - BOT_START)}
@@ -119,9 +119,9 @@ ${greeting(now.hour)}, *${pushname || "User"}* 👋
 ┃ 🕐 *Time*     ›  ${now.time} (SL)
 ╰━━━━━━━━━━━━━━━━━━━╯
 
-╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕━━━╮
+╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕
 ${list}
-╰━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━━━━━
 
 👇 *Tap* *"📂 Categories"* *below to explore* ✨`);
 }
@@ -133,8 +133,8 @@ function buildCategoryChunks(key, pfx) {
     const lines = c.items.map(i =>
         `┃ ▫️ *${pfx}${i.name}*${i.desc ? `  ›  _${clip(i.desc, 30)}_` : ""}`
     );
-    const header = `${c.color}${c.color}${c.color} ${c.icon} *${c.title}* ${c.icon} ${c.color}${c.color}${c.color}\n\n╭━━━━━━━━━━━━━━━━━━━╮\n┃ 📦 *${c.items.length} commands*\n┣━━━━━━━━━━━━━━━━━━━┫`;
-    const footer = `╰━━━━━━━━━━━━━━━━━━━╯\n> ${FOOTER}`;
+    const header = `${c.color}${c.color}${c.color} ${c.icon} *${c.title}* ${c.icon} ${c.color}${c.color}${c.color}\n\n╭━━━━━━━━━━━━━╮\n┃ 📦 *${c.items.length} commands*\n┣━━━━━━━━━━━━━━━━━━━┫`;
+    const footer = `━━━━━━━━━━━━━\n> ${FOOTER}`;
     return chunkLines(header, lines.length ? lines : ["┃  (no commands here yet)"], footer);
 }
 
@@ -273,7 +273,7 @@ async (conn, mek, m, { from, prefix, reply }) => {
 // ── .menu ──
 cmd({
     pattern: "menu",
-    react: "🧬",
+    react: "🤍",
     desc: "ZETA MINI Menu",
     category: "main",
     filename: __filename
