@@ -102,13 +102,13 @@ function buildMainText({ pushname, pfx, ping }) {
     ).join("\n");
 
     return (
-`╔═══════════════════╗
+`╔═══════════╗
    🤖 *${BOT().toUpperCase()}* 🤖
-╚═══════════════════╝
+╚══════════╝
 
 ${greeting(now.hour)}, *${pushname || "User"}* 👋
 
-╭━━━〔 📊 *𝐁𝐎𝐓 𝐈𝐍𝐅𝐎* 〕━━━╮
+╭━━━〔 📊 *𝐁𝐎𝐓 𝐈𝐍𝐅𝐎* 〕
 ┃ 🟢 *Status*   ›  Online
 ┃ ⚡ *Latency*  ›  ${ping}
 ┃ ⏱️ *Uptime*   ›  ${fmtUptime(Date.now() - BOT_START)}
@@ -117,11 +117,11 @@ ${greeting(now.hour)}, *${pushname || "User"}* 👋
 ┃ 🔰 *Prefix*   ›  ${pfx}
 ┃ 🗓️ *Date*     ›  ${now.date}
 ┃ 🕐 *Time*     ›  ${now.time} (SL)
-╰━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━━
 
-╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕━━━╮
+╭━━━〔 📂 *𝐂𝐀𝐓𝐄𝐆𝐎𝐑𝐈𝐄𝐒* 〕
 ${list}
-╰━━━━━━━━━━━━━━━━━━━╯
+╰━━━━━━━━━━━━━
 
 👇 *Tap* *"📂 Categories"* *below to explore* ✨`);
 }
@@ -133,8 +133,8 @@ function buildCategoryChunks(key, pfx) {
     const lines = c.items.map(i =>
         `┃ ▫️ *${pfx}${i.name}*${i.desc ? `  ›  _${clip(i.desc, 30)}_` : ""}`
     );
-    const header = `${c.color}${c.color}${c.color} ${c.icon} *${c.title}* ${c.icon} ${c.color}${c.color}${c.color}\n\n╭━━━━━━━━━━━━━━━━━━━╮\n┃ 📦 *${c.items.length} commands*\n┣━━━━━━━━━━━━━━━━━━━┫`;
-    const footer = `╰━━━━━━━━━━━━━━━━━━━╯\n> ${FOOTER}`;
+    const header = `${c.color}${c.color}${c.color} ${c.icon} *${c.title}* ${c.icon} ${c.color}${c.color}${c.color}\n\n╭━━━━━━━━━━━━━━ \n┃ 📦 *${c.items.length} commands*\n┣━━━━━━━━━━━━━━━┫`;
+    const footer = `╰━━━━━━━━━━━━ \n> ${FOOTER}`;
     return chunkLines(header, lines.length ? lines : ["┃  (no commands here yet)"], footer);
 }
 
@@ -273,7 +273,7 @@ async (conn, mek, m, { from, prefix, reply }) => {
 // ── .menu ──
 cmd({
     pattern: "menu",
-    react: "🧬",
+    react: "🤍",
     desc: "ZETA MINI Menu",
     category: "main",
     filename: __filename
