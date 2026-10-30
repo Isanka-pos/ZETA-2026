@@ -173,28 +173,6 @@ function categoryListButton(pfx, cats, title = "📂 Categories") {
 const quick = (text, id) => ({ name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: text, id }) });
 const urlBtn = (text, url) => ({ name: "cta_url", buttonParamsJson: JSON.stringify({ display_text: text, url, merchant_url: url }) });
 
-// ── MENU_BUTTONS setting (.menubuttons on/off) ──
-// OFF → buttons/list nathuwa plain text menu eka yanawa. Default ON (field nathnam ON).
-async function menuButtonsOn(conn) {
-    try {
-        const raw = (conn && conn.user && conn.user.id) || "";
-        const jid = raw.split("@")[0].split(":")[0] + "@s.whatsapp.net";
-        let st = global.settingsCache && global.settingsCache.get ? global.settingsCache.get(jid) : null;
-        if (!st) {
-            const mongoose = require("mongoose");
-            const Model = mongoose.models.UserSettings;
-            if (Model) st = await Model.findOne({ jid }).lean();
-        }
-        return !(st && st.MENU_BUTTONS === false);
-    } catch (_) { return true; }
-}
-
-function plainMenuText(text, pfx, cats) {
-    return text.replace(/\n*👇 \*Tap\*[^\n]*$/, "") + "\n\n" +
-        SECTIONS.map(s => `${s.color} ${pfx}cat${s.key} ➜ ${s.icon} ${s.name}`).join("\n") +
-        `\n\n📜 ${pfx}allmenu ➜ All Commands\n> ${FOOTER}`;
-}
-
 // ── SENDERS (native → list → text) ──
 let baileysLib = null;
 function getBaileys() {
@@ -230,15 +208,6 @@ async function sendNative(conn, from, mek, { text, footer, image, buttons }) {
 }
 
 async function sendButtons(conn, from, mek, spec, pfx, cats) {
-    // 0) Menu Buttons OFF → plain text only (image + caption if image thiyenawa nam)
-    if (!(await menuButtonsOn(conn))) {
-        const plain = plainMenuText(spec.text, pfx, cats);
-        if (spec.image) {
-            try { return await conn.sendMessage(from, { image: { url: spec.image }, caption: plain }, { quoted: mek }); }
-            catch (e) { console.log("[MENU] plain image failed:", e.message); }
-        }
-        return conn.sendMessage(from, { text: plain }, { quoted: mek });
-    }
     // 1) native interactive buttons (image ekka, ethakota image nathuwa)
     try { return await sendNative(conn, from, mek, spec); }
     catch (e1) {
@@ -265,9 +234,6 @@ async function sendButtons(conn, from, mek, spec, pfx, cats) {
 }
 
 async function sendNavigation(conn, from, mek, pfx, label) {
-    if (!(await menuButtonsOn(conn))) {
-        return conn.sendMessage(from, { text: `${label}\n\n🏠 ${pfx}menu  •  📜 ${pfx}allmenu\n> ${FOOTER}` }, { quoted: mek });
-    }
     const cats = buildCategories();
     const buttons = [
         categoryListButton(pfx, cats, "📂 Other Categories"),

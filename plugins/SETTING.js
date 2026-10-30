@@ -113,7 +113,7 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false },
-    MENU_BUTTONS: { type: Boolean, default: true },
+    ALL_BUTTONS: { type: Boolean, default: true },
     BOT_SHUTDOWN: { type: Boolean, default: false },
     CSONG_MSG: { type: String, default: '' }
 }, { id: false, autoIndex: true });
@@ -288,7 +288,7 @@ const TOGGLES = {
     antiedit:     { field: 'ANTIEDIT',         label: 'Anti-Edit',         icon: '✏️', cat: 'rules'  ,  hint: 'Shows the original text when someone edits a message' },
     statushide:   { field: 'STATUS_HIDE_VIEW', label: 'Hide Status View', icon: '🙈', cat: 'protect',  hint: 'Statuses you view won\'t show "viewed" to the poster' },
     autocut:      { field: 'AUTO_CALL_CUT',     label: 'Auto Call Cut',     icon: '📵', cat: 'protect',  hint: 'Declines incoming calls + warns the caller' },
-    menubuttons:  { field: 'MENU_BUTTONS',      label: 'Menu Buttons',      icon: '🔘', cat: 'general',  hint: 'Buttons on .menu (OFF = plain text menu, no buttons)' },
+    buttons:      { field: 'ALL_BUTTONS',       label: 'All Buttons',       icon: '🔘', cat: 'general',  hint: 'Buttons in ALL plugins (OFF = every button/list becomes plain text commands)' },
     alwaysonline: { field: 'ALWAYS_ONLINE',     label: 'Always Online',     icon: '🌐', cat: 'general',  hint: 'Keeps you shown as online' },
     antilink:     { field: 'ANTILINK',          label: 'Anti-Link',         icon: '🔗', cat: 'protect',  hint: 'Deletes links in groups (bot must be admin)' },
     antidelete:   { field: 'ANTIDELETE',        label: 'Anti-Delete',       icon: '🗑️', cat: 'protect',  hint: 'Recovers deleted messages' },
@@ -442,7 +442,7 @@ const TEXT_BY_FIELD = Object.fromEntries(Object.values(TEXT_SETTINGS).map((t) =>
 const DEFAULTS = () => ({
     PREFIX: config.PREFIX || '.', BOT_NAME: config.BOT_NAME || 'ZETA-MD', WORK_MODE: 'public',
     AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS !== false, AUTO_TYPING: !!config.AUTO_TYPING,
-    ALWAYS_ONLINE: false, MENU_BUTTONS: true, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
+    ALWAYS_ONLINE: false, ALL_BUTTONS: true, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
     WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_CALL_CUT: false, STATUS_HIDE_VIEW: false, ANTIBADWORD: false, COUNTRY_FILTER: false, AUTO_CALL_BLOCK: false, ANTIEDIT: false,
     ALIVE_LOGO: DEFAULT_LOGO, ALIVE_MSG: '', CSONG_MSG: '',
     WELCOME_MSG: '👋 Welcome @user to *@group* !', GOODBYE_MSG: '👋 @user left *@group* . Goodbye!',
@@ -672,7 +672,7 @@ for (const [pattern, t] of Object.entries(TOGGLES)) {
 for (const [pattern, want] of [['enableall', true], ['disableall', false]]) {
     ownerCmd({ pattern, alias: [want ? 'allon' : 'alloff'], react: want ? '✅' : '⛔', desc: `Turn ALL features ${want ? 'ON' : 'OFF'}` }, async (sock, mek, m, ctx) => {
         const $set = {};
-        TOGGLE_FIELDS().filter((f) => f !== 'MENU_BUTTONS').forEach((f) => { $set[f] = want; });
+        TOGGLE_FIELDS().filter((f) => f !== 'ALL_BUTTONS').forEach((f) => { $set[f] = want; });
         const s = await updateSettings(sock, ctx, botJidOf(sock, ctx), { $set });
         return sendPage(sock, ctx, mek, s, 'tools', `✅ *All features* → ${onoff(want)}`);
     });
