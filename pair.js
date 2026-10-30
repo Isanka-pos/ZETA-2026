@@ -24,6 +24,7 @@ const {
 
 const { getBuffer, getGroupAdmins, getRandom, h2k, isUrl, Json, runtime, sleep, fetchJson } = require('./lib/functions');
 const { sms } = require('./lib/msg');
+const { install: installButtonsOff } = require('./lib/buttonsoff');
 const NodeCache = require('node-cache');
 const util = require('util');
 
@@ -248,8 +249,9 @@ const SettingsSchema = new mongoose.Schema({
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false },  // owner-only .alwaysonline on/off — default OFF for everyone
-    // 🔘 .menubuttons on/off — OFF unama .menu eka interactive buttons nathuwa plain text widihata yanawa. Default ON.
-    MENU_BUTTONS: { type: Boolean, default: true },
+    // 🔘 .buttons on/off — OFF unama bot eke SIYALUM plugins walin yana buttons / lists text widihata yanawa
+    // (lib/buttonsoff.js eken sock.sendMessage + relayMessage wrap karala). Default ON.
+    ALL_BUTTONS: { type: Boolean, default: true },
     // 🛑 .shutdown / .start eken methana toggle wenawa. ON unama, mee session eka
     // .start command eka authorized number ekenma athuluwa anith siyalුම message/
     // command ignore karanawa (bot "nawathila" innawa widihata).
@@ -1497,6 +1499,15 @@ async function Pair(number, res = null) {
             keepAliveIntervalMs: 30000,
             msgRetryCounterCache,
             browser: Browsers.ubuntu('Chrome')
+        });
+
+        // 🔘 ALL_BUTTONS OFF unama (.buttons off) — me session eke SIYALUM plugins walin yana buttons / lists
+        // text commands widihata yanawa. Buttons nathi message walata DB check ekak na (cheap detect eka palaweni).
+        installButtonsOff(sock, async () => {
+            const uid = sock.user && sock.user.id;
+            if (!uid) return false;
+            const st = await loadUserConfigFromMongo(uid);
+            return !!st && st.ALL_BUTTONS === false;
         });
 
         activeSockets[sessionId] = sock;
