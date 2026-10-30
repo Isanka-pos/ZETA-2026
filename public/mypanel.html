@@ -222,7 +222,7 @@ const FIELD_META = {
   AUTO_LIKE_STATUS:  { icon:'💚', label:'Auto Status Like' },
   AUTO_TYPING:       { icon:'⌨️', label:'Auto Typing' },
   STATUS_HIDE_VIEW:  { icon:'🙈', label:'Hide Status View' },
-  MENU_BUTTONS:      { icon:'🔘', label:'Menu Buttons (OFF = text menu)' },
+  ALL_BUTTONS:       { icon:'🔘', label:'All Buttons (OFF = text only)' },
   ANTILINK:          { icon:'🔗', label:'Anti-Link' },
   ANTIDELETE:        { icon:'🗑️', label:'Anti-Delete' },
   ANTIEDIT:          { icon:'✏️', label:'Anti-Edit' },
@@ -251,7 +251,7 @@ const TEXT_META = {
 };
 const SECTIONS = [
   { title:'Basics',             bools:[],                                                                  texts:['PREFIX','BOT_NAME'], mode:true },
-  { title:'General',            bools:['AUTO_REACT','AUTO_READ_STATUS','AUTO_LIKE_STATUS','AUTO_TYPING','STATUS_HIDE_VIEW','MENU_BUTTONS'], texts:[] },
+  { title:'General',            bools:['AUTO_REACT','AUTO_READ_STATUS','AUTO_LIKE_STATUS','AUTO_TYPING','STATUS_HIDE_VIEW','ALL_BUTTONS'], texts:[] },
   { title:'Protection',         bools:['ANTILINK','ANTIDELETE','ANTIEDIT','AUTO_BLOCK'],                    texts:[], blacklist:true },
   { title:'Group & Call Rules', bools:['ANTIBADWORD','COUNTRY_FILTER','AUTO_CALL_CUT','AUTO_CALL_BLOCK'],   texts:['BADWORD_LIST','BADWORD_WARN_LIMIT','COUNTRY_CODES','CALL_BLOCK_LIMIT','CALL_CUT_MSG'] },
   { title:'Messages',           bools:['WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_REPLY_VOICE'], texts:['WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'] }
@@ -305,7 +305,7 @@ function renderSettingsForm(form, cfg) {
       const grid = document.createElement('div');
       grid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-2';
       sec.bools.forEach(key => {
-        const on = ((key === 'AUTO_LIKE_STATUS' || key === 'MENU_BUTTONS') && cfg[key] === undefined) ? true : !!cfg[key];
+        const on = ((key === 'AUTO_LIKE_STATUS' || key === 'ALL_BUTTONS') && cfg[key] === undefined) ? true : !!cfg[key];
         const btn = document.createElement('button');
         btn.type = 'button'; btn.dataset.key = key; btn.dataset.bool = 'true';
         paintToggle(btn, on);
