@@ -872,62 +872,23 @@ global.syncStatusHide = async function syncStatusHide(sock, jid) {
     }
 };
 
-// ── 🤬 ANTI BAD WORDS ──
-// Built-in list + the user's own words (BADWORD_LIST, comma separated). Group messages that contain
-// one are deleted and the sender gets a warning; at BADWORD_WARN_LIMIT warnings the sender is kicked.
-// Needs the bot to be a group admin. Group admins and the owner are never touched.
-const DEFAULT_BAD_WORDS = [
-    'fuck', 'fucker', 'fucking', 'motherfucker', 'shit', 'bitch', 'asshole', 'bastard', 'dick', 'pussy', 'cunt', 'slut', 'whore',
-    'hutta', 'huththa', 'hutto', 'huththo', 'hukanna', 'hukapan', 'pakaya', 'pakayo', 'ponnaya', 'ponnayo', 'wesi', 'wesiyo',
-    'හුත්තා', 'හුත්ති', 'හුකනවා', 'හුකන්න', 'පකයා', 'පොන්නයා', 'වේසි'
-];
-const badWordWarns = new Map();               // `${session}:${group}:${sender}` -> { n, ts }
-const badWordRegexCache = new Map();          // BADWORD_LIST string -> RegExp
-const normBad = (t) => String(t || '').normalize('NFKC').toLowerCase()
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/(.)\1+/g, '$1');                // "fuuuck" -> "fuk" (the word list is collapsed the same way)
-function badWordRegex(customList) {
-    const key = String(customList || '');
-    if (badWordRegexCache.has(key)) return badWordRegexCache.get(key);
-    const custom = key.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
-    const words = [...new Set([...DEFAULT_BAD_WORDS, ...custom].map(normBad).filter(Boolean))]
-        .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const re = words.length
-        ? new RegExp('(^|[^\\p{L}\\p{N}\\p{M}])(' + words.join('|') + ')(?=$|[^\\p{L}\\p{N}\\p{M}])', 'u')
-        : null;
-    if (badWordRegexCache.size > 50) badWordRegexCache.clear();
-    badWordRegexCache.set(key, re);
-    return re;
+// ── 🛡️ ANTI BAD WORDS ──
+// Engine + per-group settings live in lib/antibad.js, commands in plugins/ANTIBAD.js (.antibad).
+// Bot-wide defaults still come from the panel: ANTIBADWORD / BADWORD_LIST / BADWORD_WARN_LIMIT.
+const antiBad = require('./lib/antibad').service;
+function isGroupEditMsg(mek) {
+    const j = mek && mek.key && mek.key.remoteJid;
+    if (!j || !j.endsWith('@g.us') || mek.key.fromMe) return false;
+    const m = mek.message || {};
+    return (m.protocolMessage && m.protocolMessage.type === 14) || !!(m.editedMessage && m.editedMessage.message && m.editedMessage.message.protocolMessage && m.editedMessage.message.protocolMessage.type === 14);
 }
-function findBadWord(text, customList) {
-    const re = badWordRegex(customList);
-    if (!re || !text) return null;
-    const m = re.exec(normBad(text));
-    return m ? m[2] : null;
-}
-async function handleBadWord(sock, mek, from, sender, num, settings) {
-    const limit = Math.min(10, Math.max(1, parseInt(settings.BADWORD_WARN_LIMIT, 10) || 3));
-    const key = `${num}:${from}:${idNum(sender)}`;
-    const now = Date.now();
-    let rec = badWordWarns.get(key);
-    if (!rec || now - rec.ts > 24 * 3600 * 1000) rec = { n: 0, ts: now };
-    rec.n++; rec.ts = now;
-    badWordWarns.set(key, rec);
-    if (badWordWarns.size > 2000) badWordWarns.delete(badWordWarns.keys().next().value);
-
-    try { await sock.sendMessage(from, { delete: mek.key }); } catch (_) {}
-    const tag = '@' + idNum(sender);
-    if (rec.n >= limit) {
-        badWordWarns.delete(key);
-        try {
-            await sock.groupParticipantsUpdate(from, [sender], 'remove');
-            await sock.sendMessage(from, { text: `🚫 ${tag} was removed — ${limit}/${limit} bad-word warnings.`, mentions: [sender] });
-        } catch (e) {
-            await sock.sendMessage(from, { text: `🚫 ${tag} reached ${limit}/${limit} warnings (could not remove: ${(e && e.message) || 'error'}).`, mentions: [sender] }).catch(() => {});
-        }
-    } else {
-        await sock.sendMessage(from, { text: `⚠️ ${tag} bad words are not allowed here!\nWarning *${rec.n}/${limit}* — message deleted.`, mentions: [sender] }).catch(() => {});
+async function antiBadMeta(sock, from, force) {
+    let meta = force ? null : groupMetaCache.get(from);
+    if (!meta) {
+        meta = await sock.groupMetadata(from).catch(() => null);
+        if (meta) groupMetaCache.set(from, meta);
     }
+    return meta;
 }
 
 // ── 🌍 COUNTRY FILTER ──
@@ -1921,6 +1882,22 @@ async function Pair(number, res = null) {
 
                 const ctypeNow = getContentType(mek.message);
 
+                // 🛡️ Anti Bad Words — a clean message edited into a bad one is removed as well
+                if (isGroupEditMsg(mek)) {
+                    const pmE = mek.message.protocolMessage?.type === 14 ? mek.message.protocolMessage : mek.message.editedMessage?.message?.protocolMessage;
+                    const editedText = antiBad.extractText(pmE.editedMessage || {});
+                    const editor = mek.key.participant || '';
+                    const removedEdit = editedText ? await antiBad.handle({
+                        sock, mek, from: mek.key.remoteJid, sender: editor, botId: idNum(botNumber2),
+                        isOwner: (idNum(editor) === xnumber) || (!!config.OWNER_NUMBER && idNum(editor) === onlyDigits(config.OWNER_NUMBER)) || (!!config.OWNER_LID && idNum(editor) === onlyDigits(config.OWNER_LID)),
+                        settings: currentSettings, text: editedText,
+                        deleteKey: { ...(pmE.key || {}), remoteJid: mek.key.remoteJid, participant: pmE.key?.participant || editor },
+                        participants: (groupMetaCache.get(mek.key.remoteJid) || {}).participants || [],
+                        refreshMeta: () => antiBadMeta(sock, mek.key.remoteJid, true)
+                    }).catch((e) => { console.log('[antibad] edit error:', (e && e.message) || e); return false; }) : false;
+                    if (removedEdit) return;
+                }
+
                 // ✏️ ANTI-EDIT — show what a message said before it was edited
                 const editPm = mek.message.protocolMessage?.type === 14 ? mek.message.protocolMessage
                     : (mek.message.editedMessage?.message?.protocolMessage?.type === 14 ? mek.message.editedMessage.message.protocolMessage : null);
@@ -2070,18 +2047,16 @@ async function Pair(number, res = null) {
                     }
                 }
 
-                // 🤬 Anti Bad Words
-                if (isGroup && currentSettings.ANTIBADWORD && !isOwner && !mek.key.fromMe && body && !isCmd) {
+                // 🛡️ Anti Bad Words (text, captions, polls, forwarded, commands) — see lib/antibad.js
+                if (isGroup && !mek.key.fromMe) {
                     try {
-                        const adminNums = adminNumberSet(participants);
-                        const senderIds = [mek.key.participant, mek.key.participantPn, mek.key.participant_pn, mek.key.participantAlt, sender].filter(Boolean).map(idNum);
-                        const senderIsAdmin = isAdmins || senderIds.some(n => adminNums.has(n));
-                        const botIsAdmin = isBotAdmins || [...botNumberSet(sock)].some(n => adminNums.has(n));
-                        if (!senderIsAdmin && botIsAdmin && findBadWord(body, currentSettings.BADWORD_LIST)) {
-                            await handleBadWord(sock, mek, from, sender, idNum(botNumber2), currentSettings);
-                            return;
-                        }
-                    } catch (e) { console.log('[antibadword] error:', (e && e.message) || e); }
+                        const removed = await antiBad.handle({
+                            sock, mek, from, sender, botId: idNum(botNumber2), isOwner,
+                            settings: currentSettings, participants,
+                            refreshMeta: () => antiBadMeta(sock, from, true)
+                        });
+                        if (removed) return;
+                    } catch (e) { console.log('[antibad] error:', (e && e.message) || e); }
                 }
 
                 if (!isGroup && !isCmd && !isMe && !isOwner && currentSettings.AUTO_STATUS_REPLY && body) {
