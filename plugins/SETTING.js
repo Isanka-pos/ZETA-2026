@@ -110,6 +110,7 @@ const SettingsSchema = new mongoose.Schema({
     CALL_CUT_MSG: { type: String, default: '' },
     AUTO_REPLY_LIST: { type: Array, default: [] },
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
+    AUTOCHAT: { type: Boolean, default: false },
     AUTO_BLOCK: { type: Boolean, default: false },
     BLACKLIST: { type: [String], default: [] },
     ALWAYS_ONLINE: { type: Boolean, default: false },
@@ -296,7 +297,9 @@ const TOGGLES = {
     welcome:      { field: 'WELCOME',           label: 'Welcome',           icon: '👋', cat: 'messages', hint: 'Greets new group members' },
     goodbye:      { field: 'GOODBYE',           label: 'Goodbye',           icon: '🚪', cat: 'messages', hint: 'Says bye when someone leaves' },
     statusreply:  { field: 'AUTO_STATUS_REPLY', label: 'Auto Status Reply', icon: '💭', cat: 'messages', hint: 'Auto-replies to new DMs' },
-    voicereply:   { field: 'AUTO_REPLY_VOICE',  label: 'Auto Reply Voice',  icon: '🔊', cat: 'messages', hint: 'Voice note for auto replies' }
+    voicereply:   { field: 'AUTO_REPLY_VOICE',  label: 'Auto Reply Voice',  icon: '🔊', cat: 'messages', hint: 'Voice note for auto replies' },
+    // 🤖 AI auto chat — command itself lives in plugins2/AUTOCHAT.js (.autochat on|off + options)
+    autochat:     { field: 'AUTOCHAT',          label: 'AI Auto Chat',      icon: '🤖', cat: 'messages', hint: 'AI replies to people who message you (.autochat for options)' }
 };
 const AUTOREPLY_FIELD = { field: 'AUTO_REPLY', label: 'Auto Reply', icon: '💬', cat: 'messages', hint: 'Keyword triggers (no prefix)' };
 const TOGGLE_FIELDS = () => [...Object.values(TOGGLES).map((t) => t.field), AUTOREPLY_FIELD.field];
@@ -443,7 +446,7 @@ const DEFAULTS = () => ({
     PREFIX: config.PREFIX || '.', BOT_NAME: config.BOT_NAME || 'ZETA-MD', WORK_MODE: 'public',
     AUTO_REACT: !!config.AUTO_REACT, AUTO_READ_STATUS: !!config.AUTO_READ_STATUS, AUTO_LIKE_STATUS: config.AUTO_LIKE_STATUS !== false, AUTO_TYPING: !!config.AUTO_TYPING,
     ALWAYS_ONLINE: false, ALL_BUTTONS: true, ANTILINK: false, ANTIDELETE: false, AUTO_BLOCK: false,
-    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTO_CALL_CUT: false, STATUS_HIDE_VIEW: false, ANTIBADWORD: false, COUNTRY_FILTER: false, AUTO_CALL_BLOCK: false, ANTIEDIT: false,
+    WELCOME: false, GOODBYE: false, AUTO_STATUS_REPLY: false, AUTO_REPLY: false, AUTO_REPLY_VOICE: false, AUTOCHAT: false, AUTO_CALL_CUT: false, STATUS_HIDE_VIEW: false, ANTIBADWORD: false, COUNTRY_FILTER: false, AUTO_CALL_BLOCK: false, ANTIEDIT: false,
     ALIVE_LOGO: DEFAULT_LOGO, ALIVE_MSG: '', CSONG_MSG: '',
     WELCOME_MSG: '👋 Welcome @user to *@group* !', GOODBYE_MSG: '👋 @user left *@group* . Goodbye!',
     AUTO_STATUS_REPLY_TEXT: 'Thanks for viewing my status! 🙏', CALL_CUT_MSG: '',
@@ -454,7 +457,7 @@ const PRESETS = {
     safe:   { label: '🛡️ Safe',   desc: 'Anti-link • Anti-delete • Auto-block ON',
               on: ['ANTILINK', 'ANTIDELETE', 'AUTO_BLOCK'], off: [] },
     silent: { label: '🤫 Silent', desc: 'All automatic actions OFF',
-              on: [], off: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'AUTO_STATUS_REPLY', 'AUTO_REPLY', 'AUTO_REPLY_VOICE', 'AUTO_CALL_CUT', 'WELCOME', 'GOODBYE'] },
+              on: [], off: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'AUTO_STATUS_REPLY', 'AUTO_REPLY', 'AUTO_REPLY_VOICE', 'AUTOCHAT', 'AUTO_CALL_CUT', 'WELCOME', 'GOODBYE'] },
     social: { label: '🎉 Social', desc: 'React • typing • online • status • welcome/bye ON',
               on: ['AUTO_REACT', 'AUTO_TYPING', 'ALWAYS_ONLINE', 'AUTO_READ_STATUS', 'WELCOME', 'GOODBYE'], off: [] },
     group:  { label: '👥 Group',  desc: 'Anti-link • Anti-delete • Welcome • Goodbye ON',
@@ -658,6 +661,7 @@ const parseSwitch = (v) => {
 };
 
 for (const [pattern, t] of Object.entries(TOGGLES)) {
+    if (pattern === 'autochat') continue; // handled by plugins2/AUTOCHAT.js (.autochat on|off|options)
     ownerCmd({ pattern, react: '⚙️', desc: `Toggle ${t.label} (on / off)` }, async (sock, mek, m, ctx) => {
         const jid = botJidOf(sock, ctx);
         let want = parseSwitch(ctx.args[0]);
@@ -672,7 +676,7 @@ for (const [pattern, t] of Object.entries(TOGGLES)) {
 for (const [pattern, want] of [['enableall', true], ['disableall', false]]) {
     ownerCmd({ pattern, alias: [want ? 'allon' : 'alloff'], react: want ? '✅' : '⛔', desc: `Turn ALL features ${want ? 'ON' : 'OFF'}` }, async (sock, mek, m, ctx) => {
         const $set = {};
-        TOGGLE_FIELDS().filter((f) => f !== 'ALL_BUTTONS').forEach((f) => { $set[f] = want; });
+        TOGGLE_FIELDS().filter((f) => f !== 'ALL_BUTTONS' && f !== 'AUTOCHAT').forEach((f) => { $set[f] = want; });
         const s = await updateSettings(sock, ctx, botJidOf(sock, ctx), { $set });
         return sendPage(sock, ctx, mek, s, 'tools', `✅ *All features* → ${onoff(want)}`);
     });
