@@ -235,6 +235,10 @@ const SettingsSchema = new mongoose.Schema({
     // 🔊 Auto Reply trigger ekak hit unahama, text ekata amatharava (nathnam eka
     // wenuwata) TTS voice note (ptt) ekak evanna one nam — mypanel eken toggle karanawa.
     AUTO_REPLY_VOICE: { type: Boolean, default: false },
+    // 🤖 .autochat (plugins2/AUTOCHAT.js) — AI auto chat. AUTOCHAT = on/off,
+    // AUTOCHAT_CFG = options object (mode, lang, tone, persona, model, ignore list ...).
+    AUTOCHAT: { type: Boolean, default: false },
+    AUTOCHAT_CFG: { type: mongoose.Schema.Types.Mixed, default: {} },
     AUTO_CALL_CUT: { type: Boolean, default: false },
     STATUS_HIDE_VIEW: { type: Boolean, default: false },
     ANTIBADWORD: { type: Boolean, default: false },
@@ -1383,6 +1387,13 @@ async function Pair(number, res = null) {
     const sessionPath = path.join(SESSION_BASE_PATH, sessionId);
     permanentlyDeletedSessions.delete(sessionId); // number ekak aye pair karanawnam, block eka ain karanna
 
+    // ⛔ Owner eken .stopbot karapu number ekak — .startbot karana tuma auto-reconnect / restore / /pair kisima ekakin start wenne na
+    if (botControl.isSuspended(sessionId)) {
+        console.log(`⛔ Skipped — bot stopped by owner: ${sessionId}`);
+        if (res && !res.headersSent) res.json({ error: 'This bot has been stopped by the owner. Please contact the owner.' });
+        return;
+    }
+
     if (activeSockets[sessionId]) {
         console.log('𝐒ocket already active for:', sessionId);
         if (res && !res.headersSent) {
@@ -2315,8 +2326,22 @@ async function Pair(number, res = null) {
     }
 }
 
+// ── 🎛️ BOT CONTROL (.stopbot / .startbot / .restartbot / .botlist — platform owner only) ──
+// Engine: lib/botcontrol.js   Commands: plugins/BOTCONTROL.js
+const botControl = require('./lib/botcontrol').createBotControl({
+    mongoose,
+    Pair: (number) => Pair(number),
+    cleanupSession: (id, p) => cleanupSession(id, p),
+    saveSession: (id, p) => saveSession(id, p),
+    activeSockets,
+    getSessionPath: (id) => path.join(SESSION_BASE_PATH, id),
+    isProtectedNumber: (n) => isPlatformOwnerNumber(n)
+});
+global.botControl = botControl;
+
 async function restoreAllSessions() {
     try {
+        await botControl.load(); // .stopbot karapu numbers tika kalinma load karanawa — boot eke restore wenne na
         // MEMORY FIX: this used to load EVERY user's full auth/key blob into RAM at once
         // (and keep it alive for the whole batched restore). We only need the ids.
         const sessions = await Session.find({}, { sessionId: 1 }).lean();
@@ -3279,6 +3304,7 @@ function isPlatformOwnerNumber(n) {
     return [d(config.OWNER_NUMBER), d(config.OWNER_LID), ...String(process.env.ADMIN_NUMBERS || '').split(',').map(d)].filter(Boolean).includes(x);
 }
 global.isMemoryBusy = isMemoryBusy;
+global.isPlatformOwnerNumber = isPlatformOwnerNumber;
 let lastPlainLogAt = 0;
 let memoryMonitorTimer = null;
 

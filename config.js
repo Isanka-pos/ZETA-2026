@@ -64,6 +64,12 @@ module.exports = {
     // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
     PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com/mypanel.html",
 
+    // 🤖 .autochat (plugins2/AUTOCHAT.js) AI API. Heroku Config Vars walin
+    // AUTOCHAT_API_KEY / AUTOCHAT_API_URL / AUTOCHAT_MODEL dunnoth ewa override wenawa.
+    AUTOCHAT_API_URL: "https://supunofc.site/api/ai/chatday/chat",
+    AUTOCHAT_API_KEY: "supun_fc3b117826735179bb0b1912fd5a8096",
+    AUTOCHAT_MODEL: "openai/gpt-5.4",
+
     // /dashboard access karanna one password eka.
     ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000",
 
