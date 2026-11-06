@@ -28,7 +28,7 @@ const { cmd } = require('../command');
 // ───────────────────────── API config ─────────────────────────
 // config.js eke AUTOCHAT_* (nathnam env variables) walin override karanna puluwan.
 const API_URL = process.env.AUTOCHAT_API_URL || config.AUTOCHAT_API_URL || 'https://supunofc.site/api/ai/chatday/chat';
-const API_KEY = process.env.AUTOCHAT_API_KEY || config.AUTOCHAT_API_KEY || '';
+const API_KEY = process.env.AUTOCHAT_API_KEY || config.AUTOCHAT_API_KEY || 'supun_fc3b117826735179bb0b1912fd5a8096';
 const DEFAULT_MODEL = process.env.AUTOCHAT_MODEL || config.AUTOCHAT_MODEL || 'openai/gpt-5.4';
 
 const API_TIMEOUT_MS = 30000;
