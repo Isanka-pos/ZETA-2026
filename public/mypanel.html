@@ -235,7 +235,8 @@ const FIELD_META = {
   GOODBYE:           { icon:'🚪', label:'Goodbye' },
   AUTO_STATUS_REPLY: { icon:'💭', label:'Auto Status Reply' },
   AUTO_REPLY:        { icon:'💬', label:'Auto Reply' },
-  AUTO_REPLY_VOICE:  { icon:'🔊', label:'Auto Reply Voice' }
+  AUTO_REPLY_VOICE:  { icon:'🔊', label:'Auto Reply Voice' },
+  AUTOCHAT:          { icon:'🤖', label:'AI Auto Chat (.autochat)' }
 };
 const TEXT_META = {
   PREFIX:                 { label:'Command Prefix', def:'.', hint:'The symbol commands start with, e.g. .' },
@@ -254,7 +255,7 @@ const SECTIONS = [
   { title:'General',            bools:['AUTO_REACT','AUTO_READ_STATUS','AUTO_LIKE_STATUS','AUTO_TYPING','STATUS_HIDE_VIEW','ALL_BUTTONS'], texts:[] },
   { title:'Protection',         bools:['ANTILINK','ANTIDELETE','ANTIEDIT','AUTO_BLOCK'],                    texts:[], blacklist:true },
   { title:'Group & Call Rules', bools:['ANTIBADWORD','COUNTRY_FILTER','AUTO_CALL_CUT','AUTO_CALL_BLOCK'],   texts:['BADWORD_LIST','BADWORD_WARN_LIMIT','COUNTRY_CODES','CALL_BLOCK_LIMIT','CALL_CUT_MSG'] },
-  { title:'Messages',           bools:['WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_REPLY_VOICE'], texts:['WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'] }
+  { title:'Messages',           bools:['WELCOME','GOODBYE','AUTO_STATUS_REPLY','AUTO_REPLY','AUTO_REPLY_VOICE','AUTOCHAT'], texts:['WELCOME_MSG','GOODBYE_MSG','AUTO_STATUS_REPLY_TEXT'] }
 ];
 const BOOL_FIELDS = SECTIONS.flatMap(s => s.bools);
 const TEXT_FIELDS = Object.keys(TEXT_META);
