@@ -45,7 +45,8 @@ _A stopped bot stays linked (no re-pairing) and stays stopped after server resta
 // ───────────── STOP ─────────────
 cmd({
     pattern: 'stopbot', alias: ['botstop', 'suspendbot'], react: '⛔', category: 'owner',
-    desc: 'Owner: stop a user\'s bot by number', filename: __filename
+    desc: 'Owner: stop a user\'s bot by number', filename: __filename,
+    dontAddCommandList: true   // ⬅ hidden from every menu
 }, guard(async (sock, mek, m, ctx, bc) => {
     const { args, prefix, reply } = ctx;
     if (!args[0]) return reply(USAGE(prefix));
@@ -78,7 +79,8 @@ cmd({
 // ───────────── START ─────────────
 cmd({
     pattern: 'startbot', alias: ['botstart', 'resumebot'], react: '▶️', category: 'owner',
-    desc: 'Owner: start a stopped bot by number (or "all")', filename: __filename
+    desc: 'Owner: start a stopped bot by number (or "all")', filename: __filename,
+    dontAddCommandList: true   // ⬅ hidden from every menu
 }, guard(async (sock, mek, m, ctx, bc) => {
     const { args, prefix, reply } = ctx;
     if (!args[0]) return reply(USAGE(prefix));
@@ -117,7 +119,8 @@ cmd({
 // ───────────── RESTART ─────────────
 cmd({
     pattern: 'restartbot', alias: ['botrestart'], react: '🔄', category: 'owner',
-    desc: 'Owner: restart a user\'s bot by number', filename: __filename
+    desc: 'Owner: restart a user\'s bot by number', filename: __filename,
+    dontAddCommandList: true   // ⬅ hidden from every menu
 }, guard(async (sock, mek, m, ctx, bc) => {
     const { args, prefix, reply } = ctx;
     if (!args[0]) return reply(USAGE(prefix));
@@ -133,7 +136,8 @@ cmd({
 // ───────────── STATUS ─────────────
 cmd({
     pattern: 'botstatus', alias: ['botstat'], react: '📊', category: 'owner',
-    desc: 'Owner: status of one bot by number', filename: __filename
+    desc: 'Owner: status of one bot by number', filename: __filename,
+    dontAddCommandList: true   // ⬅ hidden from every menu
 }, guard(async (sock, mek, m, ctx, bc) => {
     const { args, prefix, reply } = ctx;
     if (!args[0]) return reply(USAGE(prefix));
@@ -151,7 +155,8 @@ cmd({
 // ───────────── LIST ─────────────
 cmd({
     pattern: 'botlist', alias: ['bots', 'allbots'], react: '📋', category: 'owner',
-    desc: 'Owner: list all bots and their state', filename: __filename
+    desc: 'Owner: list all bots and their state', filename: __filename,
+    dontAddCommandList: true   // ⬅ hidden from every menu
 }, guard(async (sock, mek, m, ctx, bc) => {
     const { args, prefix, reply } = ctx;
     const rows = await bc.list();
