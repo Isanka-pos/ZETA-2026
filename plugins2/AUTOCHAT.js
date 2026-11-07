@@ -27,9 +27,13 @@ const { cmd } = require('../command');
 
 // ───────────────────────── API config ─────────────────────────
 // config.js eke AUTOCHAT_* (nathnam env variables) walin override karanna puluwan.
-const API_URL = process.env.AUTOCHAT_API_URL || config.AUTOCHAT_API_URL || 'https://supunofc.site/api/ai/chatday/chat';
-const API_KEY = process.env.AUTOCHAT_API_KEY || config.AUTOCHAT_API_KEY || 'supun_fc3b117826735179bb0b1912fd5a8096';
-const DEFAULT_MODEL = process.env.AUTOCHAT_MODEL || config.AUTOCHAT_MODEL || 'openai/gpt-5.4';
+const API_URL = process.env.AUTOCHAT_API_URL || config.AUTOCHAT_API_URL || 'https://supunofc.site/api/ai/qwen3';
+const API_KEY = process.env.AUTOCHAT_API_KEY || config.AUTOCHAT_API_KEY || '';
+const QUERY_PARAM = process.env.AUTOCHAT_QUERY_PARAM || config.AUTOCHAT_QUERY_PARAM || 'query';
+// Model switch support: API ekata model param ekak thiyenawa nam (e.g. 'model') methana nama danna.
+// Khali nam model eka API eke default (qwen3) ekama use wenawa.
+const MODEL_PARAM = process.env.AUTOCHAT_MODEL_PARAM || config.AUTOCHAT_MODEL_PARAM || '';
+const DEFAULT_MODEL = process.env.AUTOCHAT_MODEL || config.AUTOCHAT_MODEL || '';
 
 const API_TIMEOUT_MS = 30000;
 const MAX_URL_CHARS = 6500;     // GET URL eka (encoded) mekata wada waduna nam history kapanawa
@@ -211,7 +215,7 @@ async function callAI(prompt, model) {
     for (let attempt = 1; attempt <= 2; attempt++) {
         try {
             const res = await axios.get(API_URL, {
-                params: { prompt, model, apikey: API_KEY },
+                params: { [QUERY_PARAM]: prompt, ...(MODEL_PARAM && model ? { [MODEL_PARAM]: model } : {}), apikey: API_KEY },
                 timeout: API_TIMEOUT_MS,
                 validateStatus: () => true
             });
@@ -415,7 +419,7 @@ function panel(settings, p) {
 ▸ *Language:* ${c.lang}
 ▸ *Tone:* ${c.tone}
 ▸ *Persona:* ${c.persona ? c.persona.slice(0, 60) + (c.persona.length > 60 ? '…' : '') : 'default assistant'}
-▸ *Model:* ${c.model}
+▸ *Model:* ${MODEL_PARAM ? (c.model || 'API default') : 'API default (qwen3)'}
 ▸ *Memory:* ${onoff(c.memory)} (${c.memoryTurns} turns)
 ▸ *Typing:* ${onoff(c.typing)}  •  *Seen:* ${onoff(c.seen)}  •  *Voice:* ${onoff(c.voice)}
 ▸ *Cooldown:* ${c.cooldown}s  •  *Limit:* ${c.maxPerHour}/hour per chat
@@ -507,6 +511,7 @@ cmd({
             return reply(`✅ Persona saved:\n_${text}_`);
         }
         if (sub === 'model') {
+            if (!MODEL_PARAM) return reply('ℹ️ This API has no model switch — it always uses its default model (qwen3).');
             const text = q.slice(args[0].length).trim();
             if (!text) return reply(`Current model: *${cur.model}*\nUse: ${p}autochat model <model-id>  (e.g. openai/gpt-5.4)\nReset: ${p}autochat model reset`);
             const id = text.toLowerCase() === 'reset' ? DEFAULT_MODEL : text.split(/\s+/)[0];
@@ -590,7 +595,7 @@ cmd({
             try {
                 const prompt = buildPrompt(cur, { botName: settings && settings.BOT_NAME, ownerName: conn.user && conn.user.name, userName: '', isGroup }, [], text.slice(0, MAX_INPUT_CHARS));
                 const out = cleanReply(await callAI(prompt, cur.model));
-                return reply(`${out}\n\n_⏱ ${((Date.now() - t0) / 1000).toFixed(1)}s • ${cur.model}_`);
+                return reply(`${out}\n\n_⏱ ${((Date.now() - t0) / 1000).toFixed(1)}s • ${MODEL_PARAM ? cur.model : 'qwen3'}_`);
             } catch (e) {
                 return reply(`❌ *API test failed*\n${e.message}`);
             }
