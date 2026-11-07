@@ -66,9 +66,9 @@ module.exports = {
 
     // 🤖 .autochat (plugins2/AUTOCHAT.js) AI API. Heroku Config Vars walin
     // AUTOCHAT_API_KEY / AUTOCHAT_API_URL / AUTOCHAT_MODEL dunnoth ewa override wenawa.
-    AUTOCHAT_API_URL: "https://supunofc.site/api/ai/chatday/chat",
+    AUTOCHAT_API_URL: "https://supunofc.site/api/ai/qwen3",
     AUTOCHAT_API_KEY: "supun_fc3b117826735179bb0b1912fd5a8096",
-    AUTOCHAT_MODEL: "openai/gpt-5.4",
+    AUTOCHAT_QUERY_PARAM: "query",
 
     // /dashboard access karanna one password eka.
     ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000",
