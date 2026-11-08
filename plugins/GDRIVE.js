@@ -240,7 +240,7 @@ async function openFirstWorking(candidates) {
 // ============================================
 cmd({
     pattern: 'gdrive',
-    alias: ['gdl', 'gdown'],
+    alias: ['', ''],
     desc: '📁 Google Drive file එකක් download කරන්න',
     category: 'download',
     react: '📁',
