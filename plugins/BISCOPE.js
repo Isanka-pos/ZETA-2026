@@ -275,13 +275,26 @@ function collectFiles(data, pageUrl) {
 
 // ============================================
 // ===== FILE FETCH =====
+// baiscope.lk/download/... වගේ link එකක් real subtitle file එකක් වෙනකල් follow කරනවා:
+//   redirects (cookies + Referer එක්ක) → HTML page එකක් නම් ඇතුලේ තියෙන download link / form / JS redirect
 // ============================================
 const MIME = {
     zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
     srt: 'application/x-subrip', ass: 'text/x-ssa', ssa: 'text/x-ssa', vtt: 'text/vtt', sub: 'text/plain'
 };
+const MAX_HOPS = 8;        // එක request එකක redirect hops
+const FETCH_BUDGET = 10;   // එක file එකකට උපරිම requests
+const MAX_DEPTH = 3;
 
-// file extension එක magic bytes වලින් හොයනවා (name එකේ ext එකක් නැති වුණොත් වැදගත්)
+class FetchError extends Error {}
+
+const BROWSER_HEADERS = {
+    'User-Agent': UA,
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9,si;q=0.8'
+};
+
+// file extension එක magic bytes වලින් හොයනවා (Content-Type එක වැරදි වුණත් වැඩ කරන්න)
 function sniffExt(buf) {
     if (buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b) return 'zip';
     if (buf.length > 4 && buf.slice(0, 4).toString('latin1') === 'Rar!') return 'rar';
@@ -293,48 +306,206 @@ function sniffExt(buf) {
     return null;
 }
 
-const looksLikeHtml = (buf, ct) => /text\/html/i.test(ct) || /^\s*<(!doctype|html|head|body)/i.test(buf.slice(0, 200).toString('utf8'));
+const looksLikeHtml = (buf, ct) => /text\/html/i.test(ct) || /^\s*<(!doctype|html|head|body)/i.test(buf.slice(0, 300).toString('utf8'));
+const looksLikeJson = (buf, ct) => /json/i.test(ct) || /^\s*[{[]/.test(buf.slice(0, 5).toString('utf8'));
 
-// URL එකෙන් file එක ගන්නවා. HTML/JSON page එකක් ආවොත් ඇතුලේ තියෙන file link එකට hop එකක් (depth 2 දක්වා)
-async function fetchFile(url, depth = 0, visited = new Set()) {
-    if (depth > 2 || visited.has(url)) return null;
-    visited.add(url);
+function absorbCookies(jar, headers) {
+    for (const c of [].concat(headers['set-cookie'] || [])) {
+        const pair = String(c).split(';')[0];
+        const i = pair.indexOf('=');
+        if (i > 0) jar.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+    }
+}
+const cookieHeader = (jar) => [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
 
-    const resp = await axios.get(url, {
-        responseType: 'arraybuffer',
-        timeout: FILE_TIMEOUT_MS,
-        maxRedirects: 8,
-        maxContentLength: MAX_FILE_BYTES,
-        maxBodyLength: MAX_FILE_BYTES,
-        headers: { 'User-Agent': UA, Referer: REFERER, Accept: '*/*' },
-        validateStatus: (s) => s >= 200 && s < 400
-    });
-    const buf = Buffer.from(resp.data);
-    const ct = String(resp.headers['content-type'] || '');
-    if (!buf.length) return null;
+// redirects අතින් follow කරනවා — cookies සහ Referer හැම hop එකකම යවන්න
+async function request(url, { method = 'GET', body = null, referer, jar }) {
+    let current = url;
+    let ref = referer;
+    for (let hop = 0; hop < MAX_HOPS; hop++) {
+        const headers = { ...BROWSER_HEADERS };
+        if (ref) headers.Referer = ref;
+        const ck = cookieHeader(jar);
+        if (ck) headers.Cookie = ck;
+        if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
 
-    if (looksLikeHtml(buf, ct) || /json/i.test(ct)) {
-        const text = buf.toString('utf8');
-        let next = [];
-        try { next = collectFiles(JSON.parse(text), url).map((f) => f.url); } catch (_) {
-            const hrefs = [...text.matchAll(/(?:href|src)=["']([^"']+)["']/gi)].map((m) => m[1]);
-            next = hrefs.filter((h) => ARCHIVE_EXT.test(h) && isHttp(h)).concat(hrefs.filter((h) => /download/i.test(h) && isHttp(h)));
+        let resp;
+        try {
+            resp = await axios({
+                url: current, method, data: body, headers,
+                responseType: 'arraybuffer', maxRedirects: 0, validateStatus: () => true,
+                timeout: FILE_TIMEOUT_MS, maxContentLength: MAX_FILE_BYTES, maxBodyLength: MAX_FILE_BYTES
+            });
+        } catch (e) {
+            if (/maxContentLength/i.test(e.message)) throw new FetchError('File එක ලොකු වැඩියි');
+            throw new FetchError(e.code === 'ECONNABORTED' ? 'Site එක respond කළේ නෑ (timeout)' : `Network error: ${e.message}`);
         }
-        for (const n of next.slice(0, 4)) {
-            const r = await fetchFile(n, depth + 1, visited).catch(() => null);
-            if (r) return r;
+        absorbCookies(jar, resp.headers);
+
+        const loc = resp.headers.location;
+        if ([301, 302, 303, 307, 308].includes(resp.status) && loc) {
+            ref = current;
+            current = new URL(loc, current).href;
+            method = 'GET'; body = null;
+            continue;
         }
-        return null;
+        return { status: resp.status, headers: resp.headers, buf: Buffer.from(resp.data), url: current };
+    }
+    throw new FetchError('Redirects වැඩියි (loop එකක්)');
+}
+
+// ---- HTML page එකකින් download candidates (relative links ඇතුළුව)
+const attr = (s, name) => {
+    const m = String(s).match(new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
+    return m ? (m[1] ?? m[2] ?? m[3]) : null;
+};
+const JUNK_URL = /\.(css|js|jpe?g|png|gif|webp|svg|ico|woff2?|ttf|map)(\?|#|$)/i;
+
+function extractCandidates(html, base) {
+    const found = new Map();
+    const add = (raw, score, extra = {}) => {
+        if (!raw) return;
+        raw = decodeEntities(String(raw)).trim();
+        if (!raw || raw.startsWith('#') || /^(javascript|mailto|tel|data):/i.test(raw)) return;
+        let u;
+        try { u = new URL(raw, base).href; } catch (_) { return; }
+        if (!/^https?:/i.test(u) || JUNK_URL.test(u) || u === base) return;
+        const method = extra.method || 'GET';
+        const key = `${method} ${u} ${extra.body || ''}`;
+        if (ARCHIVE_EXT.test(u)) score += 30;
+        const prev = found.get(key);
+        if (!prev || score > prev.score) found.set(key, { method, url: u, body: extra.body || null, score });
+    };
+
+    // <meta http-equiv="refresh" content="0;url=...">
+    for (const m of html.matchAll(/<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*url=([^"'>\s]+)/gi)) add(m[1], 90);
+
+    // <a href> — file extension / "download" වචනය තියෙන ඒවා
+    for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+        const href = attr(m[1], 'href');
+        if (!href) continue;
+        let score = 0;
+        if (ARCHIVE_EXT.test(href)) score += 80;
+        if (/download/i.test(href)) score += 40;
+        if (/download|බාගත|dl/i.test(stripHtml(m[2])) || /download/i.test(m[1])) score += 30;
+        if (score > 0) add(href, score);
     }
 
-    const cd = String(resp.headers['content-disposition'] || '');
+    // data-href / data-url / data-link / data-download
+    for (const m of html.matchAll(/data-(?:href|url|link|download|file)\s*=\s*["']([^"']+)["']/gi)) add(m[1], 55);
+
+    // JS redirects: location.href = '...', window.open('...')
+    for (const m of html.matchAll(/(?:location(?:\.href)?\s*=|location\.(?:assign|replace)\(|window\.open\()\s*["'`]([^"'`]+)["'`]/gi)) add(m[1], 70);
+
+    // quote ඇතුලේ තියෙන ඕනම .zip/.rar/.7z/.srt path එකක් (absolute / protocol-relative / root-relative)
+    for (const m of html.matchAll(/["'`]((?:https?:)?\/[^"'`\s<>]+?\.(?:zip|rar|7z|srt)(?:\?[^"'`\s<>]*)?)["'`]/gi)) add(m[1], 85);
+
+    // <form> (POST / GET) — download button එක form submit එකක් නම්
+    for (const m of html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
+        const hit = /download|dl/i.test(m[1]) || /download|බාගත/i.test(stripHtml(m[2])) || /download/i.test(attr(m[1], 'action') || '');
+        if (!hit) continue;
+        const params = new URLSearchParams();
+        for (const inp of m[2].matchAll(/<input\b([^>]*)>/gi)) {
+            const name = attr(inp[1], 'name');
+            if (name) params.set(name, decodeEntities(attr(inp[1], 'value') || ''));
+        }
+        const method = String(attr(m[1], 'method') || 'GET').toUpperCase();
+        const action = attr(m[1], 'action') || base;
+        if (method === 'POST') add(action, 60, { method: 'POST', body: params.toString() });
+        else { try { const u = new URL(decodeEntities(action), base); params.forEach((v, k) => u.searchParams.set(k, v)); add(u.href, 55); } catch (_) { /* skip */ } }
+    }
+
+    return [...found.values()].sort((a, b) => b.score - a.score);
+}
+
+const pageTitle = (html) => stripHtml((String(html).match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '');
+const headerName = (headers) => {
+    const cd = String(headers['content-disposition'] || '');
     let name = (cd.match(/filename\*=(?:UTF-8'')?([^;]+)/i) || [])[1] || (cd.match(/filename="?([^";]+)"?/i) || [])[1] || '';
     try { name = decodeURIComponent(String(name)); } catch (_) { /* keep raw */ }
-    const urlName = decodeURIComponent(String(url).split(/[?#]/)[0].split('/').pop() || '');
+    return String(name).trim();
+};
 
+function toFile(r) {
+    const name = headerName(r.headers);
+    const urlName = decodeURIComponent(String(r.url).split(/[?#]/)[0].split('/').pop() || '');
     const nameExt = (String(name || urlName).match(/\.([a-z0-9]{2,4})$/i) || [])[1]?.toLowerCase();
-    const ext = MIME[nameExt] ? nameExt : (sniffExt(buf) || nameExt || 'zip');
-    return { buf, ext, name: String(name || '').replace(/\.[a-z0-9]{2,4}$/i, '') };
+    const ext = MIME[nameExt] ? nameExt : (sniffExt(r.buf) || nameExt || 'zip');
+    return { buf: r.buf, ext, name: name.replace(/\.[a-z0-9]{2,4}$/i, '') };
+}
+
+// candidate එකක් open කරලා: file එකක් නම් return, page එකක් නම් ඇතුලේ තියෙන links follow
+async function resolveFile(cand, ctx, depth = 0) {
+    const key = `${cand.method} ${cand.url} ${cand.body || ''}`;
+    if (depth > MAX_DEPTH || ctx.visited.has(key) || ctx.budget <= 0) return null;
+    ctx.visited.add(key);
+    ctx.budget--;
+
+    let r;
+    try { r = await request(cand.url, { method: cand.method, body: cand.body, referer: cand.referer || ctx.referer, jar: ctx.jar }); }
+    catch (e) { ctx.net = ctx.net || e.message; return null; }
+
+    const ct = String(r.headers['content-type'] || '');
+    const asText = () => r.buf.toString('utf8');
+
+    if (r.status >= 400) {
+        const text = asText();
+        if (!ctx.http) ctx.http = { status: r.status, cloudflare: /cloudflare|just a moment|attention required|cf-chl/i.test(text) || /cloudflare/i.test(String(r.headers.server || '')) };
+        return null;
+    }
+    if (!r.buf.length) return null;
+
+    // 1) magic bytes → ඒක file එකක් (Content-Type වැරදි වුණත්)
+    if (sniffExt(r.buf)) return toFile(r);
+
+    const html = looksLikeHtml(r.buf, ct);
+    const json = !html && looksLikeJson(r.buf, ct);
+
+    // 2) attachment / binary content-type → file එකක් ලෙස සලකනවා
+    if (!html && !json && (/attachment/i.test(String(r.headers['content-disposition'] || '')) || /^(application\/(octet-stream|zip|x-zip|x-rar|vnd\.rar|x-7z)|text\/plain)/i.test(ct))) {
+        return toFile(r);
+    }
+
+    // 3) page එකක් → ඇතුලේ තියෙන links
+    const text = asText();
+    ctx.page = { url: r.url, status: r.status, ct: ct.split(';')[0] || '?', title: html ? pageTitle(text) : '', snippet: stripHtml(text).slice(0, 300) };
+
+    let cands = [];
+    if (json) {
+        try { cands = collectFiles(JSON.parse(text), r.url).map((f) => ({ method: 'GET', url: f.url, body: null })); } catch (_) { /* not json */ }
+    } else {
+        cands = extractCandidates(text, r.url);
+    }
+    for (const c of cands.slice(0, 5)) {
+        const f = await resolveFile({ ...c, referer: r.url }, ctx, depth + 1);
+        if (f) return f;
+    }
+    return null;
+}
+
+function explainFailure(ctx) {
+    if (ctx.http?.cloudflare) return 'Site එක bot access block කරනවා (Cloudflare protection)';
+    if (ctx.http) return `Site එක HTTP ${ctx.http.status} දුන්නා`;
+    if (ctx.page) return `Download page එකේ file link එකක් හම්බුණේ නෑ (${ctx.page.status} • ${ctx.page.ct}${ctx.page.title ? ` • "${clip(ctx.page.title, 40)}"` : ''})`;
+    if (ctx.net) return ctx.net;
+    return 'File එක ගන්න බැරි වුණා';
+}
+
+// post page එක පළමුව open කරලා cookies ගන්නවා (සමහර WP download links වලට ඕන)
+async function seedCookies(jar, pageUrl) {
+    if (!pageUrl || !/^https?:/i.test(pageUrl)) return;
+    try { await request(pageUrl, { referer: REFERER, jar }); } catch (_) { /* optional */ }
+}
+
+async function fetchFile(url, referer) {
+    const ctx = { jar: new Map(), visited: new Set(), budget: FETCH_BUDGET, referer: referer || REFERER, http: null, page: null, net: '' };
+    await seedCookies(ctx.jar, referer);
+    const file = await resolveFile({ method: 'GET', url, referer: ctx.referer }, ctx, 0);
+    if (file) return file;
+
+    const reason = explainFailure(ctx);
+    console.error(`[BAISCOPE] fetch failed: ${url} — ${reason}${ctx.page?.snippet ? ` | page: ${ctx.page.snippet}` : ''}`);
+    throw new FetchError(reason);
 }
 
 // ============================================
@@ -376,30 +547,37 @@ function detailsCaption(d, item) {
 // ============================================
 // ===== DELIVERY (details + subtitle file) =====
 // ============================================
-async function sendOneFile(ctx, file, title) {
+async function sendOneFile(ctx, file, title, referer) {
     const { conn, from, quoted } = ctx;
-    const got = await fetchFile(file.url);
-    if (!got) throw new Error('File එක ගන්න බැරි වුණා');
+    const got = await fetchFile(file.url, referer);
 
     const base = safeFileName(file.label || got.name || title);
-    await conn.sendMessage(from, {
-        document: got.buf,
-        mimetype: MIME[got.ext] || 'application/octet-stream',
-        fileName: `${base}.${got.ext}`,
-        caption: `✅ *${clip(title, 60)}*\n\n${FOOTER}`
-    }, { quoted });
+    try {
+        await conn.sendMessage(from, {
+            document: got.buf,
+            mimetype: MIME[got.ext] || 'application/octet-stream',
+            fileName: `${base}.${got.ext}`,
+            caption: `✅ *${clip(title, 60)}*\n\n${FOOTER}`
+        }, { quoted });
+    } catch (e) {
+        throw new Error(`WhatsApp upload failed: ${e.message}`);
+    }
 }
 
-// files ලැයිස්තුවෙන් පළමු වැඩ කරන එක යවනවා
-async function sendFirstWorking(ctx, files, title) {
-    let lastErr = null;
+// files ලැයිස්තුවෙන් පළමු වැඩ කරන එක යවනවා. අසාර්ථක නම් අන්තිම හේතුව return කරනවා
+async function sendFirstWorking(ctx, files, title, referer) {
+    let reason = '';
     for (const f of files) {
-        try { await sendOneFile(ctx, f, title); return true; }
-        catch (e) { lastErr = e; console.error('[BAISCOPE] file failed:', f.url, '-', e.message); }
+        try { await sendOneFile(ctx, f, title, referer); return { ok: true }; }
+        catch (e) { reason = e.message; console.error('[BAISCOPE] file failed:', f.url, '-', e.message); }
     }
-    if (lastErr) console.error('[BAISCOPE] all candidates failed');
-    return false;
+    return { ok: false, reason };
 }
+
+const failText = (reason, urls) =>
+    `⚠️ File එක auto download කරන්න බැරි වුණා.\n\n` +
+    `🔎 ${clip(reason || 'Unknown error', 160)}\n\n` +
+    `💡 Browser එකෙන් link එක open කරලා ගන්න:\n${[].concat(urls).filter(Boolean).slice(0, 3).join('\n')}`;
 
 async function deliver(ctx, item) {
     const { conn, from, quoted, reply } = ctx;
@@ -444,10 +622,8 @@ async function deliver(ctx, item) {
             return;
         }
 
-        const ok = await sendFirstWorking(ctx, files, title);
-        if (!ok) {
-            await reply(`⚠️ File එක auto download කරන්න බැරි වුණා. Link එකෙන් ගන්න:\n\n${files.slice(0, 3).map((f) => f.url).join('\n')}`);
-        }
+        const res = await sendFirstWorking(ctx, files, title, item.url);
+        if (!res.ok) await reply(failText(res.reason, files.map((f) => f.url)));
     } catch (e) {
         console.error('[BAISCOPE] deliver:', e.message);
         await clear();
@@ -484,11 +660,12 @@ function registerListener(conn) {
                 busy.add(from);
                 try {
                     let sent = 0;
+                    let reason = '';
                     for (const f of state.files.slice(0, 8)) {
-                        try { await sendOneFile(ctx, f, state.title); sent++; }
-                        catch (e) { console.error('[BAISCOPE] all/file failed:', e.message); }
+                        try { await sendOneFile(ctx, f, state.title, state.url); sent++; }
+                        catch (e) { reason = e.message; console.error('[BAISCOPE] all/file failed:', e.message); }
                     }
-                    if (!sent) await ctx.reply(`⚠️ Files auto download කරන්න බැරි වුණා.\n\n🔗 ${state.url}`);
+                    if (!sent) await ctx.reply(failText(reason, state.files.map((f) => f.url)));
                 } finally { busy.delete(from); }
                 return;
             }
@@ -508,10 +685,10 @@ function registerListener(conn) {
                 if (busy.has(from)) return ctx.reply('⏳ තව request එකක් run වෙනවා.');
                 busy.add(from);
                 try {
-                    await sendOneFile(ctx, f, state.title);
+                    await sendOneFile(ctx, f, state.title, state.url);
                 } catch (e) {
                     console.error('[BAISCOPE] file pick failed:', e.message);
-                    await ctx.reply(`⚠️ File එක auto download කරන්න බැරි වුණා.\n\n🔗 ${f.url}`);
+                    await ctx.reply(failText(e.message, f.url));
                 } finally { busy.delete(from); }
             }
         } catch (err) {
