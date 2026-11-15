@@ -18,7 +18,7 @@ try { config = require('../config') || {}; } catch (_) { /* optional */ }
 // ============================================
 const HARDCODED_API_KEY = 'lsk_FPH2cd3FQW6YqKH6J0W3PnQD';
 const API_BASE = String(process.env.SUBVERSE_API_BASE || config.SUBVERSE_API_BASE || 'https://subverse-apis.vercel.app').replace(/\/+$/, '');
-const API_KEY = String(process.env.SUBVERSE_API_KEY || config.SUBVERSE_API_KEY || HARDCODED_API_KEY);
+const API_KEY = String(process.env.SUBVERSE_API_KEY || config.SUBVERSE_API_KEY || 'lsk_FPH2cd3FQW6YqKH6J0W3PnQD');
 const SITE = 'baiscope';
 
 const MAX_LIST = 20;                          // search / latest results
