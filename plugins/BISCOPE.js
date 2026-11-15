@@ -199,7 +199,6 @@ const FIELDS = [
     ['📅', 'Released', /^(year|release(d)?(_?date)?)$/i],
     ['⭐', 'Rating', /^(imdb_?rating|rating|imdb)$/i],
     ['🎭', 'Genre', /^(genres?|categories|category)$/i],
-    ['🎬', 'Type', /^type$/i],
     ['🗣', 'Language', /^language$/i],
     ['⏱', 'Runtime', /^(runtime|duration)$/i],
     ['✍️', 'Subtitle by', /^(sub(title)?_?by|translator|translated_?by|author|uploader)$/i],
@@ -273,6 +272,38 @@ function collectFiles(data, pageUrl) {
     return [...found.values()].sort((a, b) => b.score - a.score);
 }
 
+// API එකේ real shape එක: result.downloads[ { id, label, kind, host, type, url, select } ]
+//   select = API එකම file එක resolve කරලා දෙන link එක (&pick=N)  ← මුලින්ම මේක try කරනවා
+//   url    = baiscope.lk download page එක                         ← fallback
+function collectDownloads(data, pageUrl) {
+    const lists = [];
+    const walk = (node, key = '', depth = 0) => {
+        if (depth > 6 || node == null) return;
+        if (Array.isArray(node)) {
+            if (/^(downloads?|links|dl_links)$/i.test(key) && node.length && node.every(isObj) && node.some((x) => isHttp(x.url) || isHttp(x.select))) lists.push(node);
+            node.forEach((n) => walk(n, key, depth + 1));
+        } else if (isObj(node)) {
+            for (const [k, v] of Object.entries(node)) if (v && typeof v === 'object') walk(v, k, depth + 1);
+        }
+    };
+    walk(data);
+
+    if (lists.length) {
+        let items = lists[0].map((x, i) => ({
+            id: pick(x, 'id') ?? i + 1,
+            label: stripHtml(String(pick(x, 'label', 'name', 'title') || '')),
+            kind: String(pick(x, 'kind') || '').toLowerCase(),
+            size: String(pick(x, 'size', 'file_size') || ''),
+            sources: [...new Set([x.select, x.url].filter(isHttp).map((u) => u.trim()))],
+            structured: true
+        })).filter((x) => x.sources.length);
+        const subs = items.filter((x) => x.kind === 'subtitle');
+        return subs.length ? subs : items;
+    }
+    // shape එක නොහඳුනන වුණොත් generic scan එක
+    return collectFiles(data, pageUrl).map((f, i) => ({ id: i + 1, label: f.label, size: f.size, sources: [f.url], structured: false }));
+}
+
 // ============================================
 // ===== FILE FETCH =====
 // baiscope.lk/download/... වගේ link එකක් real subtitle file එකක් වෙනකල් follow කරනවා:
@@ -287,6 +318,7 @@ const FETCH_BUDGET = 10;   // එක file එකකට උපරිම requests
 const MAX_DEPTH = 3;
 
 class FetchError extends Error {}
+const isApiUrl = (u) => String(u).startsWith(API_BASE);
 
 const BROWSER_HEADERS = {
     'User-Agent': UA,
@@ -325,6 +357,7 @@ async function request(url, { method = 'GET', body = null, referer, jar }) {
     for (let hop = 0; hop < MAX_HOPS; hop++) {
         const headers = { ...BROWSER_HEADERS };
         if (ref) headers.Referer = ref;
+        if (isApiUrl(current)) { headers['x-api-key'] = API_KEY; headers.Accept = '*/*'; }
         const ck = cookieHeader(jar);
         if (ck) headers.Cookie = ck;
         if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -472,7 +505,11 @@ async function resolveFile(cand, ctx, depth = 0) {
 
     let cands = [];
     if (json) {
-        try { cands = collectFiles(JSON.parse(text), r.url).map((f) => ({ method: 'GET', url: f.url, body: null })); } catch (_) { /* not json */ }
+        try {
+            const j = JSON.parse(text);
+            if (j && (j.status === false || j.success === false || j.error)) ctx.apiError = errorText(j) || 'API error';
+            cands = collectFiles(j, r.url).map((f) => ({ method: 'GET', url: f.url, body: null }));
+        } catch (_) { /* not json */ }
     } else {
         cands = extractCandidates(text, r.url);
     }
@@ -484,6 +521,7 @@ async function resolveFile(cand, ctx, depth = 0) {
 }
 
 function explainFailure(ctx) {
+    if (ctx.apiError) return ctx.apiError;
     if (ctx.http?.cloudflare) return 'Site එක bot access block කරනවා (Cloudflare protection)';
     if (ctx.http) return `Site එක HTTP ${ctx.http.status} දුන්නා`;
     if (ctx.page) return `Download page එකේ file link එකක් හම්බුණේ නෑ (${ctx.page.status} • ${ctx.page.ct}${ctx.page.title ? ` • "${clip(ctx.page.title, 40)}"` : ''})`;
@@ -498,8 +536,9 @@ async function seedCookies(jar, pageUrl) {
 }
 
 async function fetchFile(url, referer) {
-    const ctx = { jar: new Map(), visited: new Set(), budget: FETCH_BUDGET, referer: referer || REFERER, http: null, page: null, net: '' };
-    await seedCookies(ctx.jar, referer);
+    const viaApi = isApiUrl(url);
+    const ctx = { jar: new Map(), visited: new Set(), budget: FETCH_BUDGET, referer: viaApi ? undefined : (referer || REFERER), http: null, page: null, net: '', apiError: '' };
+    if (!viaApi) await seedCookies(ctx.jar, referer);
     const file = await resolveFile({ method: 'GET', url, referer: ctx.referer }, ctx, 0);
     if (file) return file;
 
@@ -547,11 +586,23 @@ function detailsCaption(d, item) {
 // ============================================
 // ===== DELIVERY (details + subtitle file) =====
 // ============================================
-async function sendOneFile(ctx, file, title, referer) {
-    const { conn, from, quoted } = ctx;
-    const got = await fetchFile(file.url, referer);
+const GENERIC_LABEL = /^(download|file|link|subtitle)?\s*#?\d*$/i;
+const pageUrls = (files) => [...new Set([].concat(files).flatMap((f) => f.sources).filter((u) => !isApiUrl(u)))];
 
-    const base = safeFileName(file.label || got.name || title);
+// file එකකට sources කිහිපයක් තියෙන්න පුළුවන්: [API select link, baiscope.lk page] — පිළිවෙළට try කරනවා
+async function sendOneFile(ctx, file, title, referer, multi = false) {
+    const { conn, from, quoted } = ctx;
+    let got = null;
+    const reasons = [];
+    for (const src of file.sources) {
+        try { got = await fetchFile(src, referer); break; }
+        catch (e) { reasons.push(file.sources.length > 1 ? `${isApiUrl(src) ? 'API' : 'Site'}: ${e.message}` : e.message); }
+    }
+    if (!got) throw new Error(reasons.join('  •  ') || 'File එක ගන්න බැරි වුණා');
+
+    // "Download" වගේ generic label එකක් file name එකට දාන්නේ නෑ
+    const labelName = file.label && !GENERIC_LABEL.test(file.label) ? file.label : '';
+    const base = safeFileName(got.name || labelName || `${title}${multi ? `_${file.id}` : ''}`);
     try {
         await conn.sendMessage(from, {
             document: got.buf,
@@ -569,14 +620,14 @@ async function sendFirstWorking(ctx, files, title, referer) {
     let reason = '';
     for (const f of files) {
         try { await sendOneFile(ctx, f, title, referer); return { ok: true }; }
-        catch (e) { reason = e.message; console.error('[BAISCOPE] file failed:', f.url, '-', e.message); }
+        catch (e) { reason = e.message; console.error('[BAISCOPE] file failed:', f.sources.join(' | '), '-', e.message); }
     }
     return { ok: false, reason };
 }
 
 const failText = (reason, urls) =>
     `⚠️ File එක auto download කරන්න බැරි වුණා.\n\n` +
-    `🔎 ${clip(reason || 'Unknown error', 160)}\n\n` +
+    `🔎 ${clip(reason || 'Unknown error', 220)}\n\n` +
     `💡 Browser එකෙන් link එක open කරලා ගන්න:\n${[].concat(urls).filter(Boolean).slice(0, 3).join('\n')}`;
 
 async function deliver(ctx, item) {
@@ -595,9 +646,9 @@ async function deliver(ctx, item) {
 
         if (dlRes.status === 'rejected') throw dlRes.reason;
 
-        const details = normalizeDetails(detRes.status === 'fulfilled' ? detRes.value : null, item);
+        const details = normalizeDetails(detRes.status === 'fulfilled' ? detRes.value : dlRes.value, item);
         const title = details.title || item.title || 'Subtitle';
-        const files = collectFiles(dlRes.value, item.url);
+        const files = collectDownloads(dlRes.value, item.url);
 
         await clear();
         // details endpoint fail වුණාම හිස් card එකක් යවන්නේ නෑ — file එකේ caption එකේ title එක තියෙනවා
@@ -609,21 +660,25 @@ async function deliver(ctx, item) {
             return reply(`❌ මේකට subtitle file එකක් හම්බුණේ නැහැ.\n\n🔗 ${item.url}`);
         }
 
-        // labels හැම එකකටම වෙනස් නම් → තෝරන්න දෙනවා; නැත්නම් mirrors ලෙස සලකලා පිළිවෙළට try කරනවා
+        // API එක files කිහිපයක් (pick=1,2,…) දුන්නොත් → තෝරන්න දෙනවා.
+        // shape එක නොහඳුනන generic scan එකක් නම්: labels හැම එකකටම වෙනස් නම් විතරක් picker; නැත්නම් mirrors ලෙස පිළිවෙළට try කරනවා
         const distinct = new Set(files.map((f) => f.label).filter(Boolean)).size;
-        if (files.length > 1 && distinct === files.length) {
+        const askPick = files.length > 1 && (files[0].structured || distinct === files.length);
+        if (askPick) {
+            const shown = files.slice(0, 15);
+            const nameOf = (f) => (f.label && !GENERIC_LABEL.test(f.label) ? f.label : `${f.label || 'File'} #${f.id}`);
             let text = `╭━━〔 📥 *𝗙𝗜𝗟𝗘𝗦* 〕━━⬣\n┃\n`;
-            files.slice(0, 15).forEach((f, i) => {
-                text += `┃ ${String(i + 1).padStart(2, '0')} │ ${clip(f.label, 50)}${f.size ? `  •  ${f.size}` : ''}\n`;
+            shown.forEach((f, i) => {
+                text += `┃ ${String(i + 1).padStart(2, '0')} │ ${clip(nameOf(f), 50)}${f.size ? `  •  ${f.size}` : ''}\n`;
             });
             text += `┃\n╰${LINE}⬣\n👇 *Number එකට reply කරන්න* (සියල්ලම ඕන නම් *all*)\n\n${FOOTER}`;
             const sent = await conn.sendMessage(from, { text }, { quoted });
-            setPending(sent?.key?.id, { type: 'files', conn, files: files.slice(0, 15), title, url: item.url });
+            setPending(sent?.key?.id, { type: 'files', conn, files: shown, title, url: item.url });
             return;
         }
 
         const res = await sendFirstWorking(ctx, files, title, item.url);
-        if (!res.ok) await reply(failText(res.reason, files.map((f) => f.url)));
+        if (!res.ok) await reply(failText(res.reason, pageUrls(files)));
     } catch (e) {
         console.error('[BAISCOPE] deliver:', e.message);
         await clear();
@@ -662,10 +717,10 @@ function registerListener(conn) {
                     let sent = 0;
                     let reason = '';
                     for (const f of state.files.slice(0, 8)) {
-                        try { await sendOneFile(ctx, f, state.title, state.url); sent++; }
+                        try { await sendOneFile(ctx, f, state.title, state.url, true); sent++; }
                         catch (e) { reason = e.message; console.error('[BAISCOPE] all/file failed:', e.message); }
                     }
-                    if (!sent) await ctx.reply(failText(reason, state.files.map((f) => f.url)));
+                    if (!sent) await ctx.reply(failText(reason, pageUrls(state.files)));
                 } finally { busy.delete(from); }
                 return;
             }
@@ -685,10 +740,10 @@ function registerListener(conn) {
                 if (busy.has(from)) return ctx.reply('⏳ තව request එකක් run වෙනවා.');
                 busy.add(from);
                 try {
-                    await sendOneFile(ctx, f, state.title, state.url);
+                    await sendOneFile(ctx, f, state.title, state.url, state.files.length > 1);
                 } catch (e) {
                     console.error('[BAISCOPE] file pick failed:', e.message);
-                    await ctx.reply(failText(e.message, f.url));
+                    await ctx.reply(failText(e.message, pageUrls(f)));
                 } finally { busy.delete(from); }
             }
         } catch (err) {
