@@ -1,4 +1,4 @@
-// plugins/react.js — 💎 PRO COMMAND (v2)
+// plugins/react.js — 💎 PRO COMMAND (v3 - fixed)
 const { cmd } = require('../command');
 const axios = require('axios');
 const fs = require('fs');
@@ -16,13 +16,14 @@ const SITE_URL = 'https://wp-react-hub.vercel.app';
 const DEFAULT_COUNT = 350;
 const DEFAULT_EMOJIS = ['❤️', '🔥'];
 const MAX_COUNT = 5000;
-const MAX_EMOJIS = 5; // matches web UI max 5 emojis
+const MAX_EMOJIS = 5;
 
 // ===== PRO CONFIG =====
 const BOT_NUMBER = '94760610432';
 const ADMIN_NUMBER = '94765480861';
 const UNLIMITED_PRO_NUMBERS = ['94760610432', '94765480861'];
 const ADMIN_DM_ONLY = true;
+// ".react id" දීලා ඔයාගේ LID එක දැනගෙන මෙතනට දාන්න (උදා: ['123456789012345'])
 const ADMIN_LIDS = [];
 const PRO_PRICE = 'Rs. 100';
 const COOLDOWN_MS = 30 * 1000;
@@ -30,12 +31,14 @@ const DAILY_LIMIT = 20;
 const SWEEP_EVERY_MS = 30 * 60 * 1000;
 const LOG_KEEP = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const TZ = 'Asia/Colombo';
+const TZ_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 const DB_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DB_DIR, 'treact_pro.json');
-const CHANNEL_POST_REGEX = /^https?:\/\/(www\.)?whatsapp\.com\/channel\/[^/]+\/\d+\/?$/;
 
 let activeConn = null;
+const busy = new Set(); // per-user lock
 
 // ============================================
 // ===== STORAGE LAYER (Mongo → JSON fallback) =====
@@ -96,6 +99,7 @@ async function dbAll() {
 }
 
 async function dbGet(num) {
+    if (!num) return null;
     const M = getModel();
     if (M) {
         const d = await M.findOne({ number: num }).lean();
@@ -104,18 +108,15 @@ async function dbGet(num) {
     return fileRead()[num] || null;
 }
 
-async function dbSet(num, rec) {
+// Only updates the given fields (never overwrites the whole record)
+async function dbPatch(num, fields) {
     const M = getModel();
     if (M) {
-        await M.updateOne(
-            { number: num },
-            { $set: { number: num, ...rec } },
-            { upsert: true }
-        );
+        await M.updateOne({ number: num }, { $set: { number: num, ...fields } }, { upsert: true });
         return;
     }
     const db = fileRead();
-    db[num] = rec;
+    db[num] = { ...(db[num] || {}), ...fields };
     fileWrite(db);
 }
 
@@ -131,107 +132,172 @@ async function dbDelete(num) {
 }
 
 // ============================================
-// ===== HELPERS & ENDPOINT CLIENT =====
+// ===== HELPERS =====
 // ============================================
 function extractDigits(jidOrNum = '') {
-    return String(jidOrNum).split('@')[0].split(':')[0].replace(/\D/g, '');
+    return String(jidOrNum || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+
+// 0765480861 -> 94765480861
+function normalizeNumber(raw = '') {
+    let d = extractDigits(raw);
+    if (d.length === 10 && d.startsWith('0')) d = '94' + d.slice(1);
+    if (d.length === 9) d = '94' + d;
+    return d;
 }
 
 function addExactCalendarMonth(fromMs = Date.now()) {
     const d = new Date(fromMs);
-    const targetMonth = d.getMonth() + 1;
-    d.setMonth(targetMonth);
-    if (d.getMonth() !== ((targetMonth % 12) + 12) % 12) {
-        d.setDate(0);
-    }
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + 1);
+    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, lastDay));
     return d.getTime();
 }
 
-function normalizeChannelUrl(rawUrl) {
-    const trimmed = String(rawUrl || '').trim();
-    if (!CHANNEL_POST_REGEX.test(trimmed)) return null;
-    return trimmed.replace(/\/+$/, '');
+function fmtDate(ms) {
+    try { return new Date(ms).toLocaleString('en-GB', { timeZone: TZ }); }
+    catch (_) { return new Date(ms).toLocaleString(); }
 }
 
+// Sri Lanka day key (resets at 12:00 AM Colombo time)
+function getTodayKey() {
+    return new Date(Date.now() + TZ_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function normalizeChannelUrl(raw) {
+    const m = String(raw || '').match(
+        /https?:\/\/(?:www\.)?whatsapp\.com\/channel\/([^\s/?#]+)\/(\d+)/i
+    );
+    return m ? `https://whatsapp.com/channel/${m[1]}/${m[2]}` : null;
+}
+
+function splitEmojis(str = '') {
+    const out = [];
+    if (!str) return out;
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+        const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
+        for (const { segment } of seg.segment(str)) {
+            if (/\p{Extended_Pictographic}/u.test(segment)) out.push(segment);
+        }
+    } else {
+        const found = str.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu);
+        if (found) out.push(...found);
+    }
+    return out;
+}
+
+function parseOptions(tokens) {
+    let count = DEFAULT_COUNT;
+    const emojiParts = [];
+    for (const tok of tokens) {
+        if (/^\d+$/.test(tok)) count = Number(tok);
+        else emojiParts.push(tok);
+    }
+    const emojis = splitEmojis(emojiParts.join(' '));
+    return { count, emojis: emojis.length ? emojis : DEFAULT_EMOJIS };
+}
+
+// Collect every possible ID (phone number + LID) of the sender
+function collectIds(conn, mek, m, sender, isGroup) {
+    const key = mek?.key || m?.key || {};
+    const ids = new Set();
+    const add = v => { const d = extractDigits(v); if (d) ids.add(d); };
+
+    if (key.fromMe) {
+        add(conn?.user?.id);
+        add(conn?.user?.lid);
+        add(BOT_NUMBER);
+    } else {
+        add(sender);
+        if (isGroup) {
+            add(key.participant);
+            add(key.participantAlt);
+            add(key.participantPn);
+        } else {
+            add(key.remoteJid);
+            add(key.remoteJidAlt);
+            add(key.senderPn);
+        }
+        add(m?.senderLid);
+        add(m?.sender);
+    }
+    return [...ids];
+}
+
+function isAdminUser(ids, isGroup) {
+    if (ADMIN_DM_ONLY && isGroup) return false;
+    return ids.some(id => id === ADMIN_NUMBER || ADMIN_LIDS.includes(id));
+}
+
+function hasUnlimitedProAccess(ids) {
+    return ids.some(id => UNLIMITED_PRO_NUMBERS.includes(id) || ADMIN_LIDS.includes(id));
+}
+
+// ============================================
+// ===== API CLIENT =====
+// ============================================
 async function submitChannelReacts(postUrl, count = DEFAULT_COUNT, emojis = DEFAULT_EMOJIS) {
     const cleanUrl = normalizeChannelUrl(postUrl);
     if (!cleanUrl) {
-        return {
-            ok: false,
-            error: 'Invalid WhatsApp Channel post link. Format: https://whatsapp.com/channel/<id>/<post>'
-        };
+        return { ok: false, error: 'Invalid WhatsApp Channel post link. Format: https://whatsapp.com/channel/<id>/<post>' };
     }
 
     const numCount = Number(count);
     if (!Number.isInteger(numCount) || numCount < 1 || numCount > MAX_COUNT) {
-        return {
-            ok: false,
-            error: `Reaction count must be an integer between 1 and ${MAX_COUNT}.`
-        };
+        return { ok: false, error: `Reaction count must be an integer between 1 and ${MAX_COUNT}.` };
     }
 
-    const cleanEmojis = Array.isArray(emojis)
-        ? [...new Set(emojis.map(e => String(e).trim()).filter(Boolean))].slice(0, MAX_EMOJIS)
-        : [];
-
+    const cleanEmojis = [...new Set((Array.isArray(emojis) ? emojis : []).map(e => String(e).trim()).filter(Boolean))]
+        .slice(0, MAX_EMOJIS);
     if (!cleanEmojis.length) {
-        return {
-            ok: false,
-            error: `Select at least one emoji (max ${MAX_EMOJIS}).`
-        };
+        return { ok: false, error: `Select at least one emoji (max ${MAX_EMOJIS}).` };
     }
 
     try {
         const res = await axios.post(
             API_URL,
-            {
-                url: cleanUrl,
-                count: numCount,
-                emojis: cleanEmojis
-            },
+            { url: cleanUrl, count: numCount, emojis: cleanEmojis },
             {
                 headers: {
                     'Content-Type': 'application/json',
+                    'Accept': 'application/json',
                     'Referer': SITE_URL + '/',
-                    'Origin': SITE_URL
+                    'Origin': SITE_URL,
+                    'User-Agent': 'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36'
                 },
                 timeout: 25000
             }
         );
 
-        const data = res.data || {};
+        const data = (res.data && typeof res.data === 'object') ? res.data : {};
         return {
             ok: true,
             message: data.message || 'Your Request Has Been Submitted',
             url: cleanUrl,
             count: numCount,
-            emojis: cleanEmojis,
-            raw: data
+            emojis: cleanEmojis
         };
     } catch (err) {
-        const serverMsg = err?.response?.data?.error || err?.response?.data?.message;
-        return {
-            ok: false,
-            error: serverMsg || 'Could not reach WP React HUB server. Please try again later.'
-        };
+        const d = err?.response?.data;
+        let serverMsg = null;
+        if (d && typeof d === 'object') {
+            serverMsg = d.error || d.message;
+            if (serverMsg && typeof serverMsg !== 'string') serverMsg = JSON.stringify(serverMsg);
+        } else if (typeof d === 'string' && d.trim() && !d.trim().startsWith('<')) {
+            serverMsg = d;
+        }
+        if (serverMsg) serverMsg = serverMsg.slice(0, 200);
+
+        let fallback;
+        if (err?.response) fallback = `WP React HUB server error (HTTP ${err.response.status}).`;
+        else if (err?.code === 'ECONNABORTED') fallback = 'WP React HUB server timed out. Try again later.';
+        else fallback = 'Could not reach WP React HUB server. Please try again later.';
+
+        console.error('❌ React API error:', err?.response?.status, err?.message);
+        return { ok: false, error: serverMsg || fallback };
     }
-}
-
-function isAdminUser(senderNum, senderLidNum, isGroup) {
-    if (ADMIN_DM_ONLY && isGroup) return false;
-    if (senderNum && senderNum === ADMIN_NUMBER) return true;
-    if (senderLidNum && ADMIN_LIDS.includes(senderLidNum)) return true;
-    return false;
-}
-
-function hasUnlimitedProAccess(senderNum, senderLidNum) {
-    if (senderNum && UNLIMITED_PRO_NUMBERS.includes(senderNum)) return true;
-    if (senderLidNum && ADMIN_LIDS.includes(senderLidNum)) return true;
-    return false;
-}
-
-function getTodayKey() {
-    return new Date().toISOString().slice(0, 10);
 }
 
 // ============================================
@@ -243,67 +309,75 @@ cmd({
     desc: 'Send reactions to a WhatsApp Channel post (PRO)',
     category: 'tools',
     filename: __filename
-}, async (conn, mek, m, { from, sender, isGroup, args, q, reply }) => {
+}, async (conn, mek, m, { from, sender, isGroup, args = [], q = '', reply }) => {
     try {
-        if (conn && conn.sendMessage) {
-            activeConn = conn;
-        }
+        if (conn && conn.sendMessage) activeConn = conn;
 
-        const senderDigits = extractDigits(sender || m?.key?.participant || m?.key?.remoteJid || '');
-        const lidDigits = extractDigits(m?.key?.participantAlt || m?.senderLid || '');
-        const subCmd = (args[0] || '').toLowerCase();
+        const ids = collectIds(conn, mek, m, sender, isGroup);
+        const subCmd = String(args[0] || '').toLowerCase();
 
         if (subCmd === 'id') {
-            return reply(`🆔 Your Number: ${senderDigits || 'N/A'}\n🎭 Your LID: ${lidDigits || 'N/A'}`);
+            return reply(`🆔 Your IDs:\n${ids.length ? ids.map(i => `• ${i}`).join('\n') : 'N/A'}`);
         }
 
-        // Admin PRO management subcommands: .react add <num> | .react del <num> | .react list
+        // ===== Admin: .react add <num> | del <num> | list =====
         if (['add', 'del', 'remove', 'list'].includes(subCmd)) {
-            if (!isAdminUser(senderDigits, lidDigits, isGroup)) {
-                return reply('⛔ Admin only (via DM to bot).');
-            }
+            if (!isAdminUser(ids, isGroup)) return reply('⛔ Admin only (via DM to bot).');
 
             if (subCmd === 'list') {
                 const all = await dbAll();
                 const entries = Object.entries(all);
                 if (!entries.length) return reply('📭 No PRO users found.');
-                const lines = entries.map(([num, rec]) => {
-                    const exp = rec.expiresAt ? new Date(rec.expiresAt).toLocaleString() : 'No expiry';
-                    return `• ${num} → ${exp}`;
-                });
+                const lines = entries.map(([num, rec]) =>
+                    `• ${num} → ${rec.expiresAt ? fmtDate(rec.expiresAt) : 'No expiry'}`);
                 return reply(`💎 *PRO Users (${entries.length})*\n\n${lines.join('\n')}`);
             }
 
-            const targetNum = extractDigits(args[1] || '');
-            if (!targetNum) return reply('❌ Provide a valid phone number.');
+            const targetNum = normalizeNumber(args[1] || '');
+            if (!targetNum || targetNum.length < 8 || targetNum.length > 15) {
+                return reply('❌ Provide a valid phone number.\nExample: .react add 94771234567');
+            }
 
             if (subCmd === 'add') {
                 const existing = await dbGet(targetNum);
                 const baseTime = existing?.expiresAt && existing.expiresAt > Date.now()
-                    ? existing.expiresAt
-                    : Date.now();
+                    ? existing.expiresAt : Date.now();
                 const expiresAt = addExactCalendarMonth(baseTime);
-                await dbSet(targetNum, {
-                    ...(existing || {}),
+                await dbPatch(targetNum, {
                     active: true,
                     addedAt: existing?.addedAt || Date.now(),
                     expiresAt,
                     dailyDate: existing?.dailyDate || getTodayKey(),
                     dailyCount: existing?.dailyCount || 0,
-                    logs: existing?.logs || []
+                    logs: existing?.logs || [],
+                    // reset notification flags so reminders work again after renewal
+                    notified3d: false,
+                    notified1d: false,
+                    notifiedExpired: false
                 });
-                return reply(`✅ Added PRO for *${targetNum}*\n📅 Expires: ${new Date(expiresAt).toLocaleString()}`);
+                return reply(`✅ Added PRO for *${targetNum}*\n📅 Expires: ${fmtDate(expiresAt)}`);
             }
 
-            if (subCmd === 'del' || subCmd === 'remove') {
-                await dbDelete(targetNum);
-                return reply(`🗑️ Removed PRO for *${targetNum}*.`);
-            }
+            // del / remove
+            await dbDelete(targetNum);
+            return reply(`🗑️ Removed PRO for *${targetNum}*.`);
         }
 
-        // Unlimited PRO users bypass expiry, cooldown, and daily limits
-        const unlimitedPro = hasUnlimitedProAccess(senderDigits, lidDigits);
-        let rec = await dbGet(senderDigits);
+        // ===== Find sender's PRO record =====
+        const unlimitedPro = hasUnlimitedProAccess(ids);
+        let rec = null;
+        let recKey = ids[0] || '';
+        for (const id of ids) {
+            const r = await dbGet(id);
+            if (r) { rec = r; recKey = id; break; }
+        }
+
+        if (subCmd === 'status' || subCmd === 'me') {
+            if (unlimitedPro) return reply('👑 *Unlimited PRO*');
+            if (!rec?.expiresAt) return reply('❌ You do not have an active PRO plan.');
+            const left = Math.max(0, rec.expiresAt - Date.now());
+            return reply(`💎 *PRO Status*\n📅 Expires: ${fmtDate(rec.expiresAt)}\n⏳ Left: ${Math.ceil(left / DAY_MS)} day(s)`);
+        }
 
         if (!unlimitedPro) {
             if (!rec || !rec.expiresAt || Date.now() >= rec.expiresAt) {
@@ -315,76 +389,68 @@ cmd({
             }
         }
 
-        const now = Date.now();
-        if (!unlimitedPro && rec?.lastUsedAt && now - rec.lastUsedAt < COOLDOWN_MS) {
-            const waitSec = Math.ceil((COOLDOWN_MS - (now - rec.lastUsedAt)) / 1000);
-            return reply(`⏳ Please wait *${waitSec}s* before sending another request.`);
-        }
-
-        const todayKey = getTodayKey();
-        const usedToday = rec?.dailyDate === todayKey ? (rec.dailyCount || 0) : 0;
-        if (!unlimitedPro && usedToday >= DAILY_LIMIT) {
-            return reply(`🚫 Daily PRO limit reached (${DAILY_LIMIT}/${DAILY_LIMIT} today).`);
-        }
-
-        // Usage: .react https://whatsapp.com/channel/XXXX/123 [count] [emoji1,emoji2]
-        const urlMatch = String(q || '').match(/https?:\/\/(www\.)?whatsapp\.com\/channel\/[^\s/]+\/\d+\/?/i);
-        const postUrl = urlMatch ? urlMatch[0] : '';
+        // ===== Parse input =====
+        const tokens = String(q || '').split(/\s+/).filter(Boolean);
+        const urlToken = tokens.find(t => /whatsapp\.com\/channel\//i.test(t));
+        const postUrl = urlToken ? normalizeChannelUrl(urlToken) : null;
         if (!postUrl) {
             return reply(
                 `📌 *Usage:*\n` +
                 `.react <channel_post_link> [count] [emojis]\n\n` +
                 `Example:\n` +
-                `.react https://whatsapp.com/channel/0029VaXXXX/123 250 ❤️,🔥`
+                `.react https://whatsapp.com/channel/0029VaXXXX/123 250 ❤️ 🔥`
             );
         }
+        const restTokens = tokens.filter(t => t !== urlToken);
+        const { count, emojis } = parseOptions(restTokens);
 
-        const restText = String(q).replace(urlMatch[0], '').trim();
-        const restParts = restText ? restText.split(/\s+/) : [];
+        // ===== Per-user lock + limits =====
+        const lockKey = recKey || from;
+        if (busy.has(lockKey)) return reply('⏳ Your previous request is still processing.');
+        busy.add(lockKey);
 
-        let count = DEFAULT_COUNT;
-        let emojis = DEFAULT_EMOJIS;
-
-        if (restParts[0] && /^\d+$/.test(restParts[0])) {
-            count = Number(restParts[0]);
-            if (restParts[1]) {
-                emojis = restParts[1].split(/[,|]/).map(s => s.trim()).filter(Boolean);
+        try {
+            const now = Date.now();
+            if (!unlimitedPro && rec?.lastUsedAt && now - rec.lastUsedAt < COOLDOWN_MS) {
+                const waitSec = Math.ceil((COOLDOWN_MS - (now - rec.lastUsedAt)) / 1000);
+                return reply(`⏳ Please wait *${waitSec}s* before sending another request.`);
             }
-        } else if (restParts[0]) {
-            emojis = restParts[0].split(/[,|]/).map(s => s.trim()).filter(Boolean);
-            if (restParts[1] && /^\d+$/.test(restParts[1])) {
-                count = Number(restParts[1]);
+
+            const todayKey = getTodayKey();
+            const usedToday = rec?.dailyDate === todayKey ? (rec.dailyCount || 0) : 0;
+            if (!unlimitedPro && usedToday >= DAILY_LIMIT) {
+                return reply(`🚫 Daily PRO limit reached (${DAILY_LIMIT}/${DAILY_LIMIT} today).`);
             }
+
+            const result = await submitChannelReacts(postUrl, count, emojis);
+            if (!result.ok) return reply(`❌ ${result.error}`);
+
+            if (!unlimitedPro && recKey) {
+                const nextLogs = [
+                    { url: result.url, count: result.count, emojis: result.emojis, at: Date.now() },
+                    ...(rec?.logs || [])
+                ].slice(0, LOG_KEEP);
+
+                const patch = {
+                    lastUsedAt: Date.now(),
+                    dailyDate: todayKey,
+                    dailyCount: usedToday + 1,
+                    logs: nextLogs
+                };
+                if (!isGroup && from) patch.jid = from; // for sweeper notifications
+                await dbPatch(recKey, patch);
+            }
+
+            return reply(
+                `✅ *${result.message}*\n\n` +
+                `🔗 *Post:* ${result.url}\n` +
+                `🔢 *Count:* ${result.count}\n` +
+                `🎭 *Emojis:* ${result.emojis.join(' ')}\n` +
+                (!unlimitedPro ? `📊 *Today:* ${usedToday + 1}/${DAILY_LIMIT}` : `👑 *Mode:* Unlimited PRO`)
+            );
+        } finally {
+            busy.delete(lockKey);
         }
-
-        const result = await submitChannelReacts(postUrl, count, emojis);
-        if (!result.ok) {
-            return reply(`❌ ${result.error}`);
-        }
-
-        if (!unlimitedPro && senderDigits) {
-            const nextCount = usedToday + 1;
-            const nextLogs = [
-                { url: result.url, count: result.count, emojis: result.emojis, at: now },
-                ...(rec?.logs || [])
-            ].slice(0, LOG_KEEP);
-
-            await dbSet(senderDigits, {
-                ...rec,
-                lastUsedAt: now,
-                dailyDate: todayKey,
-                dailyCount: nextCount,
-                logs: nextLogs
-            });
-        }
-
-        return reply(
-            `✅ *${result.message}*\n\n` +
-            `🔗 *Post:* ${result.url}\n` +
-            `🔢 *Count:* ${result.count}\n` +
-            `🎭 *Emojis:* ${result.emojis.join(' ')}\n` +
-            (!unlimitedPro ? `📊 *Today:* ${usedToday + 1}/${DAILY_LIMIT}` : `👑 *Mode:* Unlimited PRO`)
-        );
     } catch (err) {
         console.error('❌ react command error:', err);
         return reply('❌ Unexpected error while processing `.react`.');
@@ -394,7 +460,9 @@ cmd({
 // ============================================
 // ===== BACKGROUND EXPIRY SWEEPER =====
 // ============================================
-setInterval(async () => {
+if (global.__treactSweeper) clearInterval(global.__treactSweeper);
+
+global.__treactSweeper = setInterval(async () => {
     try {
         if (!activeConn || !activeConn.sendMessage) return;
         const all = await dbAll();
@@ -403,27 +471,34 @@ setInterval(async () => {
         for (const [num, rec] of Object.entries(all)) {
             if (UNLIMITED_PRO_NUMBERS.includes(num)) continue;
             if (!rec?.expiresAt) continue;
-            const jid = `${num}@s.whatsapp.net`;
+
+            const jid = rec.jid || `${num}@s.whatsapp.net`;
             const remaining = rec.expiresAt - now;
 
-            if (remaining <= 0 && !rec.notifiedExpired) {
-                await activeConn.sendMessage(jid, {
-                    text: `⚠️ Your *WP React HUB PRO* subscription has expired.\nRenew for *${PRO_PRICE}/month* via *${ADMIN_NUMBER}*.`
-                });
-                await dbSet(num, { ...rec, notifiedExpired: true });
-            } else if (remaining > 0 && remaining <= DAY_MS && !rec.notified1d) {
-                await activeConn.sendMessage(jid, {
-                    text: `⏰ Reminder: Your *WP React HUB PRO* expires in *less than 24 hours*.`
-                });
-                await dbSet(num, { ...rec, notified1d: true });
-            } else if (remaining > DAY_MS && remaining <= 3 * DAY_MS && !rec.notified3d) {
-                await activeConn.sendMessage(jid, {
-                    text: `🔔 Reminder: Your *WP React HUB PRO* expires in *3 days*.`
-                });
-                await dbSet(num, { ...rec, notified3d: true });
+            try {
+                if (remaining <= 0 && !rec.notifiedExpired) {
+                    await activeConn.sendMessage(jid, {
+                        text: `⚠️ Your *WP React HUB PRO* subscription has expired.\nRenew for *${PRO_PRICE}/month* via *${ADMIN_NUMBER}*.`
+                    });
+                    await dbPatch(num, { notifiedExpired: true });
+                } else if (remaining > 0 && remaining <= DAY_MS && !rec.notified1d) {
+                    await activeConn.sendMessage(jid, {
+                        text: `⏰ Reminder: Your *WP React HUB PRO* expires in *less than 24 hours*.`
+                    });
+                    await dbPatch(num, { notified1d: true });
+                } else if (remaining > DAY_MS && remaining <= 3 * DAY_MS && !rec.notified3d) {
+                    await activeConn.sendMessage(jid, {
+                        text: `🔔 Reminder: Your *WP React HUB PRO* expires in *3 days*.`
+                    });
+                    await dbPatch(num, { notified3d: true });
+                }
+            } catch (e) {
+                console.error(`❌ React sweeper send error (${num}):`, e.message);
             }
         }
     } catch (e) {
         console.error('❌ React sweeper error:', e.message);
     }
 }, SWEEP_EVERY_MS);
+
+if (global.__treactSweeper.unref) global.__treactSweeper.unref();
