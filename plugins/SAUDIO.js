@@ -1,4 +1,4 @@
-// plugins/saudio.js — 🎵 Video → Sticker with Audio (v2)
+// plugins/saudio.js — 🎵 Video → Sticker with Audio (v4, auto-install ffmpeg)
 const { cmd } = require('../command');
 const fs = require('fs');
 const os = require('os');
@@ -18,17 +18,22 @@ const MAX_STICKER_BYTES = 500000;
 const SOUND_SECONDS = 5;
 const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
 const MAX_PARALLEL = 2;
+const ROOT = path.join(__dirname, '..');
 
 let ffmpegPath = null;
 let ffprobePath = null;
 let protoPatched = false;
 let running = 0;
+let installTried = false;
+let installPromise = null;
+let stickerEncoder = 'libwebp_anim'; // auto-switches to 'libwebp' if missing
 
 // ============================================
-// ===== BINARY HELPERS =====
+// ===== FFMPEG LOCATE + AUTO INSTALL =====
 // ============================================
-function resolveBinary(name, envKey) {
+function findBinary(name, envKey) {
     if (process.env[envKey]) return process.env[envKey];
+
     const candidates = [
         `/data/data/com.termux/files/usr/bin/${name}`,
         `/usr/bin/${name}`,
@@ -37,12 +42,66 @@ function resolveBinary(name, envKey) {
     for (const c of candidates) {
         try { if (fs.existsSync(c)) return c; } catch {}
     }
-    return name;
+
+    // npm packages (ffmpeg-static / ffprobe-static)
+    try {
+        const pkg = name === 'ffmpeg' ? 'ffmpeg-static' : 'ffprobe-static';
+        const resolved = require.resolve(pkg, { paths: [ROOT, __dirname, process.cwd()] });
+        const mod = require(resolved);
+        const p = name === 'ffmpeg' ? mod : mod?.path;
+        if (p && fs.existsSync(p)) return p;
+    } catch {}
+
+    return null;
 }
 
-const getFfmpeg = () => (ffmpegPath ||= resolveBinary('ffmpeg', 'FFMPEG_PATH'));
-const getFfprobe = () => (ffprobePath ||= resolveBinary('ffprobe', 'FFPROBE_PATH'));
+function installNpmFfmpeg() {
+    return new Promise((resolve) => {
+        const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+        const child = spawn(
+            npm,
+            ['install', 'ffmpeg-static', 'ffprobe-static', '--no-save', '--no-audit', '--no-fund'],
+            { cwd: ROOT, stdio: 'ignore' }
+        );
+        const timer = setTimeout(() => {
+            try { child.kill('SIGKILL'); } catch {}
+            resolve(false);
+        }, 180000);
+        child.on('error', () => { clearTimeout(timer); resolve(false); });
+        child.on('close', (code) => { clearTimeout(timer); resolve(code === 0); });
+    });
+}
 
+// Installs ffmpeg automatically (once) if it is missing
+async function ensureFfmpeg() {
+    if (ffmpegPath) return;
+
+    let found = findBinary('ffmpeg', 'FFMPEG_PATH');
+
+    if (!found && !installTried) {
+        installTried = true;
+        console.log('[saudio] ffmpeg not found, installing ffmpeg-static via npm...');
+        installPromise = installNpmFfmpeg();
+    }
+    if (!found && installPromise) {
+        await installPromise; // parallel requests wait for the same install
+        found = findBinary('ffmpeg', 'FFMPEG_PATH');
+    }
+
+    if (!found) {
+        throw new Error('ffmpeg could not be installed automatically. Add "ffmpeg-static" and "ffprobe-static" to package.json.');
+    }
+
+    ffmpegPath = found;
+    ffprobePath = findBinary('ffprobe', 'FFPROBE_PATH') || 'ffprobe';
+}
+
+const getFfmpeg = () => ffmpegPath || 'ffmpeg';
+const getFfprobe = () => ffprobePath || 'ffprobe';
+
+// ============================================
+// ===== PROCESS HELPERS =====
+// ============================================
 function run(bin, args, timeoutMs = 120000) {
     return new Promise((resolve, reject) => {
         let settled = false;
@@ -67,7 +126,7 @@ function run(bin, args, timeoutMs = 120000) {
         });
         child.on('error', (err) => {
             finish(err.code === 'ENOENT'
-                ? new Error(`${path.basename(bin)} not found. Install ffmpeg first.`)
+                ? new Error(`${path.basename(bin)} not found.`)
                 : err);
         });
         child.on('close', (code) => {
@@ -96,7 +155,7 @@ async function hasAudio(file) {
         '-show_entries', 'stream=codec_type',
         '-of', 'default=nw=1:nk=1'
     ]);
-    if (r === null) return null; // ffprobe unavailable → unknown
+    if (r === null) return null; // ffprobe unavailable → unknown, continue
     return r.split('\n').map(s => s.trim()).includes('audio');
 }
 
@@ -112,7 +171,7 @@ async function audioDuration(file) {
 // ============================================
 // ===== CONVERSION =====
 // ============================================
-function stickerArgs(input, output, quality, fps) {
+function stickerArgs(input, output, quality, fps, encoder) {
     return [
         '-y', '-hide_banner', '-loglevel', 'error',
         '-i', input,
@@ -121,7 +180,7 @@ function stickerArgs(input, output, quality, fps) {
         '-vf',
         `scale=512:512:force_original_aspect_ratio=decrease,format=rgba,` +
         `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,fps=${fps}`,
-        '-c:v', 'libwebp_anim',
+        '-c:v', encoder,
         '-lossless', '0',
         '-quality', String(quality),
         '-loop', '0',
@@ -144,11 +203,25 @@ function audioArgs(input, output) {
     ];
 }
 
+async function runStickerOnce(input, output, quality, fps) {
+    try {
+        await run(getFfmpeg(), stickerArgs(input, output, quality, fps, stickerEncoder));
+    } catch (err) {
+        // libwebp_anim missing in this ffmpeg build → fall back to libwebp
+        if (stickerEncoder === 'libwebp_anim' && /unknown encoder|encoder.*not found|libwebp_anim/i.test(err.message)) {
+            stickerEncoder = 'libwebp';
+            await run(getFfmpeg(), stickerArgs(input, output, quality, fps, stickerEncoder));
+            return;
+        }
+        throw err;
+    }
+}
+
 async function convertSticker(input, output) {
     const attempts = [[68, 12], [55, 12], [45, 10], [35, 10], [25, 8], [15, 8]];
     let lastSize = 0;
     for (const [quality, fps] of attempts) {
-        await run(getFfmpeg(), stickerArgs(input, output, quality, fps));
+        await runStickerOnce(input, output, quality, fps);
         lastSize = fs.statSync(output).size;
         if (lastSize <= MAX_STICKER_BYTES) return fs.readFileSync(output);
     }
@@ -404,6 +477,7 @@ cmd({
 
     try {
         await react('⏳');
+        await ensureFfmpeg(); // auto-installs ffmpeg on first use if missing
 
         const videoBuffer = await downloadMediaMessage(
             target,
