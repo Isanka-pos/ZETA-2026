@@ -21,6 +21,7 @@ const MAX_EMOJIS = 5; // matches web UI max 5 emojis
 // ===== PRO CONFIG =====
 const BOT_NUMBER = '94760610432';
 const ADMIN_NUMBER = '94765480861';
+const UNLIMITED_PRO_NUMBERS = ['94760610432', '94765480861'];
 const ADMIN_DM_ONLY = true;
 const ADMIN_LIDS = [];
 const PRO_PRICE = 'Rs. 100';
@@ -224,7 +225,7 @@ function isAdminUser(senderNum, senderLidNum, isGroup) {
 }
 
 function hasUnlimitedProAccess(senderNum, senderLidNum) {
-    if (senderNum && (senderNum === BOT_NUMBER || senderNum === ADMIN_NUMBER)) return true;
+    if (senderNum && UNLIMITED_PRO_NUMBERS.includes(senderNum)) return true;
     if (senderLidNum && ADMIN_LIDS.includes(senderLidNum)) return true;
     return false;
 }
@@ -300,7 +301,7 @@ cmd({
             }
         }
 
-        // Admin (94765480861) and bot number get unlimited PRO access without expiry/cooldown/daily blocks
+        // Unlimited PRO users bypass expiry, cooldown, and daily limits
         const unlimitedPro = hasUnlimitedProAccess(senderDigits, lidDigits);
         let rec = await dbGet(senderDigits);
 
@@ -382,7 +383,7 @@ cmd({
             `🔗 *Post:* ${result.url}\n` +
             `🔢 *Count:* ${result.count}\n` +
             `🎭 *Emojis:* ${result.emojis.join(' ')}\n` +
-            (!unlimitedPro ? `📊 *Today:* ${usedToday + 1}/${DAILY_LIMIT}` : `👑 *Mode:* Admin / Bot Unlimited PRO`)
+            (!unlimitedPro ? `📊 *Today:* ${usedToday + 1}/${DAILY_LIMIT}` : `👑 *Mode:* Unlimited PRO`)
         );
     } catch (err) {
         console.error('❌ react command error:', err);
@@ -400,7 +401,7 @@ setInterval(async () => {
         const now = Date.now();
 
         for (const [num, rec] of Object.entries(all)) {
-            if (num === ADMIN_NUMBER || num === BOT_NUMBER) continue;
+            if (UNLIMITED_PRO_NUMBERS.includes(num)) continue;
             if (!rec?.expiresAt) continue;
             const jid = `${num}@s.whatsapp.net`;
             const remaining = rec.expiresAt - now;
