@@ -880,6 +880,7 @@ global.syncStatusHide = async function syncStatusHide(sock, jid) {
 // Engine + per-group settings live in lib/antibad.js, commands in plugins/ANTIBAD.js (.antibad).
 // Bot-wide defaults still come from the panel: ANTIBADWORD / BADWORD_LIST / BADWORD_WARN_LIMIT.
 const antiBad = require('./lib/antibad').service;
+const antiGuard = require('./lib/antiguard').service;   // 🤖 Anti-Bot + ↪️ Anti-Forward (plugins/ANTIGUARD.js)
 function isGroupEditMsg(mek) {
     const j = mek && mek.key && mek.key.remoteJid;
     if (!j || !j.endsWith('@g.us') || mek.key.fromMe) return false;
@@ -2068,6 +2069,18 @@ async function Pair(number, res = null) {
                         });
                         if (removed) return;
                     } catch (e) { console.log('[antibad] error:', (e && e.message) || e); }
+                }
+
+                // 🤖 Anti-Bot + ↪️ Anti-Forward — see lib/antiguard.js
+                if (isGroup && !mek.key.fromMe) {
+                    try {
+                        const removed = await antiGuard.handle({
+                            sock, mek, from, sender, botId: idNum(botNumber2), isOwner,
+                            settings: currentSettings, participants,
+                            refreshMeta: () => antiBadMeta(sock, from, true)
+                        });
+                        if (removed) return;
+                    } catch (e) { console.log('[antiguard] error:', (e && e.message) || e); }
                 }
 
                 if (!isGroup && !isCmd && !isMe && !isOwner && currentSettings.AUTO_STATUS_REPLY && body) {
