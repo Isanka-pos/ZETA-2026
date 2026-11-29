@@ -2,7 +2,7 @@ const { cmd } = require('../command');
 const axios = require('axios');
 
 // ── Pairing server (change this one line if your server URL changes) ──
-const BASE_URL = 'https://zeta-mini-19721347bcd8.herokuapp.com';
+const BASE_URL = 'https://zeta-md.up.railway.app.com';
 const ENDPOINTS = ['/pair', '/code', '/api/pair'];
 
 // WhatsApp pairing codes are always 8 letters/numbers
