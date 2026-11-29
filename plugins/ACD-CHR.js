@@ -34,6 +34,8 @@ const DB_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DB_DIR, 'treact_pro.json');
 const CHANNEL_POST_REGEX = /^https?:\/\/(www\.)?whatsapp\.com\/channel\/[^/]+\/\d+\/?$/;
 
+let activeConn = null;
+
 // ============================================
 // ===== STORAGE LAYER (Mongo → JSON fallback) =====
 // ============================================
@@ -221,8 +223,10 @@ function isAdminUser(senderNum, senderLidNum, isGroup) {
     return false;
 }
 
-function isBotNumber(senderNum) {
-    return Boolean(senderNum && senderNum === BOT_NUMBER);
+function hasUnlimitedProAccess(senderNum, senderLidNum) {
+    if (senderNum && (senderNum === BOT_NUMBER || senderNum === ADMIN_NUMBER)) return true;
+    if (senderLidNum && ADMIN_LIDS.includes(senderLidNum)) return true;
+    return false;
 }
 
 function getTodayKey() {
@@ -240,6 +244,10 @@ cmd({
     filename: __filename
 }, async (conn, mek, m, { from, sender, isGroup, args, q, reply }) => {
     try {
+        if (conn && conn.sendMessage) {
+            activeConn = conn;
+        }
+
         const senderDigits = extractDigits(sender || m?.key?.participant || m?.key?.remoteJid || '');
         const lidDigits = extractDigits(m?.key?.participantAlt || m?.senderLid || '');
         const subCmd = (args[0] || '').toLowerCase();
@@ -292,11 +300,11 @@ cmd({
             }
         }
 
-        // Check PRO / Bot access
-        const botFree = isBotNumber(senderDigits);
+        // Admin (94765480861) and bot number get unlimited PRO access without expiry/cooldown/daily blocks
+        const unlimitedPro = hasUnlimitedProAccess(senderDigits, lidDigits);
         let rec = await dbGet(senderDigits);
 
-        if (!botFree) {
+        if (!unlimitedPro) {
             if (!rec || !rec.expiresAt || Date.now() >= rec.expiresAt) {
                 return reply(
                     `💎 *WP React HUB PRO Required*\n\n` +
@@ -306,17 +314,15 @@ cmd({
             }
         }
 
-        // Cooldown check
         const now = Date.now();
-        if (!botFree && rec?.lastUsedAt && now - rec.lastUsedAt < COOLDOWN_MS) {
+        if (!unlimitedPro && rec?.lastUsedAt && now - rec.lastUsedAt < COOLDOWN_MS) {
             const waitSec = Math.ceil((COOLDOWN_MS - (now - rec.lastUsedAt)) / 1000);
             return reply(`⏳ Please wait *${waitSec}s* before sending another request.`);
         }
 
-        // Daily limit check
         const todayKey = getTodayKey();
         const usedToday = rec?.dailyDate === todayKey ? (rec.dailyCount || 0) : 0;
-        if (!botFree && usedToday >= DAILY_LIMIT) {
+        if (!unlimitedPro && usedToday >= DAILY_LIMIT) {
             return reply(`🚫 Daily PRO limit reached (${DAILY_LIMIT}/${DAILY_LIMIT} today).`);
         }
 
@@ -355,7 +361,7 @@ cmd({
             return reply(`❌ ${result.error}`);
         }
 
-        if (!botFree && senderDigits) {
+        if (!unlimitedPro && senderDigits) {
             const nextCount = usedToday + 1;
             const nextLogs = [
                 { url: result.url, count: result.count, emojis: result.emojis, at: now },
@@ -376,7 +382,7 @@ cmd({
             `🔗 *Post:* ${result.url}\n` +
             `🔢 *Count:* ${result.count}\n` +
             `🎭 *Emojis:* ${result.emojis.join(' ')}\n` +
-            (!botFree ? `📊 *Today:* ${usedToday + 1}/${DAILY_LIMIT}` : `👑 *Mode:* Bot Free Access`)
+            (!unlimitedPro ? `📊 *Today:* ${usedToday + 1}/${DAILY_LIMIT}` : `👑 *Mode:* Admin / Bot Unlimited PRO`)
         );
     } catch (err) {
         console.error('❌ react command error:', err);
@@ -389,27 +395,28 @@ cmd({
 // ============================================
 setInterval(async () => {
     try {
-        if (typeof conn === 'undefined' || !conn || !conn.sendMessage) return;
+        if (!activeConn || !activeConn.sendMessage) return;
         const all = await dbAll();
         const now = Date.now();
 
         for (const [num, rec] of Object.entries(all)) {
+            if (num === ADMIN_NUMBER || num === BOT_NUMBER) continue;
             if (!rec?.expiresAt) continue;
             const jid = `${num}@s.whatsapp.net`;
             const remaining = rec.expiresAt - now;
 
             if (remaining <= 0 && !rec.notifiedExpired) {
-                await conn.sendMessage(jid, {
+                await activeConn.sendMessage(jid, {
                     text: `⚠️ Your *WP React HUB PRO* subscription has expired.\nRenew for *${PRO_PRICE}/month* via *${ADMIN_NUMBER}*.`
                 });
                 await dbSet(num, { ...rec, notifiedExpired: true });
             } else if (remaining > 0 && remaining <= DAY_MS && !rec.notified1d) {
-                await conn.sendMessage(jid, {
+                await activeConn.sendMessage(jid, {
                     text: `⏰ Reminder: Your *WP React HUB PRO* expires in *less than 24 hours*.`
                 });
                 await dbSet(num, { ...rec, notified1d: true });
             } else if (remaining > DAY_MS && remaining <= 3 * DAY_MS && !rec.notified3d) {
-                await conn.sendMessage(jid, {
+                await activeConn.sendMessage(jid, {
                     text: `🔔 Reminder: Your *WP React HUB PRO* expires in *3 days*.`
                 });
                 await dbSet(num, { ...rec, notified3d: true });
