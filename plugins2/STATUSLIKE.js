@@ -133,6 +133,8 @@ function statsText(key, cfg) {
         `🧮 ${sc('since restart')} : *${s.total}*`,
         `🕘 ${sc('last')} : ${s.last ? `${s.last.emoji} → +${s.last.poster} (${s.last.type}) · ${ago(s.last.at)}` : '—'}`,
         `⏭️ ${sc('skipped today')} : ${sk}`,
+        `📥 ${sc('statuses received')} : *${s.seen}*${s.lastSeen ? ` · ${sc('last')} ${ago(s.lastSeen.at)}` : ''}`,
+        `⚠️ ${sc('failed likes')} : *${s.failed}*${s.lastError ? `\n┃    _${s.lastError.msg}_ · ${ago(s.lastError.at)}` : ''}`,
         '',
         `_${sc('counters are kept in memory and reset on restart')}_`
     ]);

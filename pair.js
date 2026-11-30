@@ -993,6 +993,9 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         const poster = cand[0];
         if (!poster) { console.log('[STATUS] skip: no participant in key', JSON.stringify(mek.key)); return; }
 
+        const statsKey = String(botJid || '').split('@')[0].split(':')[0].replace(/\D/g, '') || sessionId;
+        statusLikeLib.recordSeen(cfg, statsKey, { type: statusLikeLib.typeOf(ct) });
+
         // 👀 view
         if (viewStatus) {
             try {
@@ -1002,18 +1005,18 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         }
         if (!likeStatus) return;
 
-        const statsKey = String(botJid || '').split('@')[0].split(':')[0].replace(/\D/g, '') || sessionId;
-
         // who posted it — phone numbers only (lists are phone numbers), @lid mapped through the signal repository
         const posterDigits = [];
+        let posterPn = cand.find(j => String(j).endsWith('@s.whatsapp.net')) || null;
         for (const j of cand) {
             if (String(j).endsWith('@lid')) {
-                if (cfg.only.length || cfg.skip.length) {
-                    try {
-                        const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(j);
-                        if (pn) posterDigits.push(String(pn).split('@')[0].split(':')[0].replace(/\D/g, ''));
-                    } catch (_) {}
-                }
+                try {
+                    const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(j);
+                    if (pn) {
+                        const d = String(pn).split('@')[0].split(':')[0].replace(/\D/g, '');
+                        if (d) { posterDigits.push(d); posterPn = posterPn || (d + '@s.whatsapp.net'); }
+                    }
+                } catch (_) {}
             } else posterDigits.push(String(j).split('@')[0].split(':')[0].replace(/\D/g, ''));
         }
 
@@ -1029,14 +1032,20 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
 
         const emoji = statusLikeLib.pickEmoji(cfg, statsKey);
 
-        // statusJidList: poster (lid + pn dekama) + bot ge own jid
-        const jidList = new Set();
-        for (const j of cand) jidList.add(j);
-        if (botJid) jidList.add(botJid);
+        // statusJidList: poster (lid + pn) + bot ge own jid(s)
         const myId = sock.user?.id ? jidNormalizedUser(sock.user.id) : null;
-        if (myId) jidList.add(myId);
-        if (sock.user?.lid) { try { jidList.add(jidNormalizedUser(sock.user.lid)); } catch (_) {} }
-        const statusJidList = [...jidList];
+        let myLid = null;
+        if (sock.user?.lid) { try { myLid = jidNormalizedUser(sock.user.lid); } catch (_) {} }
+        const norm = (j) => { try { return jidNormalizedUser(j); } catch (_) { return j; } };
+        const uniq = (a) => [...new Set(a.filter(Boolean))];
+        const posterAll = uniq(cand.map(norm).concat(posterPn ? [posterPn] : []));
+        const posterMain = posterPn || norm(poster);
+        // attempt 1: everything · attempt 2: poster + me (same address type) · attempt 3: phone numbers only
+        const ladder = [
+            uniq([...posterAll, botJid && norm(botJid), myId, myLid]),
+            uniq([norm(poster), myLid && String(poster).endsWith('@lid') ? myLid : myId]),
+            uniq([posterMain, myId])
+        ];
 
         await new Promise(r => setTimeout(r, statusLikeLib.delayMs(cfg))); // human-like delay
 
@@ -1045,15 +1054,17 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
             try {
                 await sock.sendMessage('status@broadcast', {
                     react: { text: emoji, key: mek.key }
-                }, { statusJidList });
+                }, { statusJidList: ladder[attempt - 1] });
                 statusLikeLib.recordLike(cfg, statsKey, { emoji, poster: posterDigits[0] || poster.split('@')[0], type: statusLikeLib.typeOf(ct) });
-                console.log(`💚 Status liked ${emoji} -> ${poster} (${sessionId})`);
+                console.log(`💚 Status liked ${emoji} -> ${poster} (${sessionId}) attempt=${attempt}`);
                 return;
             } catch (e) {
                 lastErr = e;
+                console.log(`[STATUS] like attempt ${attempt}/3 failed (${sessionId}):`, (e && e.message) || e);
                 await new Promise(r => setTimeout(r, 1500 * attempt));
             }
         }
+        statusLikeLib.recordFail(cfg, statsKey, (lastErr && lastErr.message) || lastErr);
         likedStatuses.delete(likedKey); // fail unoth aye try karanna denawa
         console.log('status like failed after retries:', lastErr?.message);
     } catch (e) {
