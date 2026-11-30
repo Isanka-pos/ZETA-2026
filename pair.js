@@ -26,6 +26,7 @@ const { getBuffer, getGroupAdmins, getRandom, h2k, isUrl, Json, runtime, sleep, 
 const { sms } = require('./lib/msg');
 const { install: installButtonsOff } = require('./lib/buttonsoff');
 const { install: installDnuziCompat } = require('./lib/dnuzi-compat');
+const statusLikeLib = require('./lib/statuslike');   // 💚 Auto Status Like engine (.statuslike)
 const NodeCache = require('node-cache');
 const util = require('util');
 
@@ -249,6 +250,8 @@ const SettingsSchema = new mongoose.Schema({
     // AUTOCHAT_CFG = options object (mode, lang, tone, persona, model, ignore list ...).
     AUTOCHAT: { type: Boolean, default: false },
     AUTOCHAT_CFG: { type: mongoose.Schema.Types.Mixed, default: {} },
+    // 💚 .statuslike — Auto Status Like options (emojis, delay, filters, daily limit ...). ON/OFF = AUTO_LIKE_STATUS
+    STATUSLIKE_CFG: { type: mongoose.Schema.Types.Mixed, default: {} },
     AUTO_CALL_CUT: { type: Boolean, default: false },
     STATUS_HIDE_VIEW: { type: Boolean, default: false },
     ANTIBADWORD: { type: Boolean, default: false },
@@ -959,16 +962,13 @@ const reconnectAttempts = {};
 const likedStatuses = new Set(); // sessionId:statusId — eka status ekak 2 parak like karanna epa
 
 // ───────────────────────────────────────────────────────────────────────────
-// STATUS AUTO VIEW + LIKE (FIXED)
-// Fixes:
-//  1) messages.upsert batch ekaka status godak awoth kalin eka witharai (messages[0])
-//     handle wuna — dan hama message ekakma loop karanawa.
-//  2) Status poster ge JID eka @lid widihata awoth (aluth WhatsApp), statusJidList
-//     ekata phone-number JID (participantPn / participantAlt) ekath danawa.
-//  3) Send fail unoth likedStatuses walin ain karala retry karanawa (3 parak).
-//  4) Freshness window 15min -> 6h (offline / reconnect welawata missed unu ewa).
-//  5) Like eka ONLY AUTO_LIKE_STATUS (default ON) / AUTO_REACT walin; view eka
-//     AUTO_READ_STATUS nathnam like ekath samaga.
+// STATUS AUTO VIEW + LIKE
+//  • ON/OFF = AUTO_LIKE_STATUS (dashboard / mypanel / .autolikestatus / .statuslike on|off)
+//  • options (emoji list, delay, types, only / skip numbers, daily limit, quiet hours, max age)
+//    = STATUSLIKE_CFG, edited with .statuslike (plugins2/STATUSLIKE.js), logic in lib/statuslike.js
+//  • every message of a messages.upsert batch is handled, @lid posters are mapped to phone numbers,
+//    a failed like is retried 3 times, one status is never liked twice
+//  • STATUS_HIDE_VIEW: view silently and never like (a reaction would reveal the view)
 // ───────────────────────────────────────────────────────────────────────────
 async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
     try {
@@ -980,10 +980,9 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         const ct = getContentType(mek.message);
         if (ct === 'protocolMessage' || ct === 'reactionMessage' || ct === 'senderKeyDistributionMessage') return;
 
-        // 🙈 STATUS_HIDE_VIEW: view silently (no "viewed" for the poster) and never like/react,
-        // because a reaction would reveal that the status was seen.
+        const cfg = statusLikeLib.getCfg(settings);
         const hideView = !!settings.STATUS_HIDE_VIEW;
-        const likeStatus = !hideView && (settings.AUTO_LIKE_STATUS !== false || !!settings.AUTO_REACT);
+        const likeStatus = !hideView && settings.AUTO_LIKE_STATUS !== false;
         const viewStatus = !!settings.AUTO_READ_STATUS || likeStatus;
         if (!viewStatus && !likeStatus) { console.log(`[STATUS] skip: like/view disabled | session=${sessionId}`); return; }
 
@@ -1003,17 +1002,32 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         }
         if (!likeStatus) return;
 
+        const statsKey = String(botJid || '').split('@')[0].split(':')[0].replace(/\D/g, '') || sessionId;
+
+        // who posted it — phone numbers only (lists are phone numbers), @lid mapped through the signal repository
+        const posterDigits = [];
+        for (const j of cand) {
+            if (String(j).endsWith('@lid')) {
+                if (cfg.only.length || cfg.skip.length) {
+                    try {
+                        const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(j);
+                        if (pn) posterDigits.push(String(pn).split('@')[0].split(':')[0].replace(/\D/g, ''));
+                    } catch (_) {}
+                }
+            } else posterDigits.push(String(j).split('@')[0].split(':')[0].replace(/\D/g, ''));
+        }
+
         const statusTs = Number(mek.messageTimestamp?.low ?? mek.messageTimestamp ?? 0);
-        const fresh = !statusTs || (Date.now() / 1000 - statusTs) < 6 * 60 * 60;
-        if (!fresh) return;
+        const ageSec = statusTs ? Math.max(0, Date.now() / 1000 - statusTs) : 0;
+        const why = statusLikeLib.check(cfg, statsKey, { contentType: ct, ageSec, posterDigits: posterDigits.filter(Boolean) });
+        if (why) { statusLikeLib.recordSkip(cfg, statsKey, why); console.log(`[STATUS] like skipped (${why}) | ${poster} | session=${sessionId}`); return; }
 
         const likedKey = `${sessionId}:${k.id}`;
         if (likedStatuses.has(likedKey)) return;
         likedStatuses.add(likedKey);
         if (likedStatuses.size > 3000) likedStatuses.delete(likedStatuses.values().next().value);
 
-        const emojis = ['💚']; // status like button eka = 💚 (green heart)
-        const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+        const emoji = statusLikeLib.pickEmoji(cfg, statsKey);
 
         // statusJidList: poster (lid + pn dekama) + bot ge own jid
         const jidList = new Set();
@@ -1024,7 +1038,7 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         if (sock.user?.lid) { try { jidList.add(jidNormalizedUser(sock.user.lid)); } catch (_) {} }
         const statusJidList = [...jidList];
 
-        await new Promise(r => setTimeout(r, 1000 + Math.random() * 2500)); // human-like delay
+        await new Promise(r => setTimeout(r, statusLikeLib.delayMs(cfg))); // human-like delay
 
         let lastErr;
         for (let attempt = 1; attempt <= 3; attempt++) {
@@ -1032,6 +1046,7 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
                 await sock.sendMessage('status@broadcast', {
                     react: { text: emoji, key: mek.key }
                 }, { statusJidList });
+                statusLikeLib.recordLike(cfg, statsKey, { emoji, poster: posterDigits[0] || poster.split('@')[0], type: statusLikeLib.typeOf(ct) });
                 console.log(`💚 Status liked ${emoji} -> ${poster} (${sessionId})`);
                 return;
             } catch (e) {
