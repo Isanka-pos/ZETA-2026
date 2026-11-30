@@ -1,5 +1,5 @@
 // ── ESM preloader ───────────────────────────────────────────────────────────
-// @sasa-dev/void-baileys (aliased as @whiskeysockets/baileys) is a pure-ESM package that uses top-level await.
+// @dnuzi/baileys (aliased as @whiskeysockets/baileys in package.json) may load as ESM or CJS.
 // On Node 22.12+/24 a plain `require('@whiskeysockets/baileys')` from CommonJS
 // code (pair.js + 20 plugins/libs) now throws ERR_REQUIRE_ASYNC_MODULE and the
 // dyno crash-loops. Fix: load baileys here with a real async import(), put the
@@ -11,7 +11,7 @@ const Module = require('module');
     const name = '@whiskeysockets/baileys';
     let ns = await import(name);
 
-    // @sasa-dev/void-baileys may ship as ESM or CJS. If it is CJS, Node wraps
+    // @dnuzi/baileys may ship as ESM or CJS. If it is CJS, Node wraps
     // module.exports as `default`; flatten so that both
     // `const { default: makeWASocket, useMultiFileAuthState } = require(...)`
     // and `require(...).proto` keep working in pair.js / plugins.

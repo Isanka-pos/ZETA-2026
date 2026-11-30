@@ -25,6 +25,7 @@ const {
 const { getBuffer, getGroupAdmins, getRandom, h2k, isUrl, Json, runtime, sleep, fetchJson } = require('./lib/functions');
 const { sms } = require('./lib/msg');
 const { install: installButtonsOff } = require('./lib/buttonsoff');
+const { install: installDnuziCompat } = require('./lib/dnuzi-compat');
 const NodeCache = require('node-cache');
 const util = require('util');
 
@@ -118,11 +119,22 @@ if (!MONGODB_URI) {
 // sessions okkoma wada ikman wenawa, aluත් pair karanna innaත් number
 // ekakට code eka ikmanට enawa (network fetch ekak wait karanna one na).
 let cachedBaileysVersion = null;
+
+// @dnuzi/baileys may not export fetchLatestBaileysVersion. If it is missing (or the fetch
+// fails) we return null and makeWASocket() simply uses the library's built-in default version.
+async function fetchVersionSafe() {
+    if (typeof fetchLatestBaileysVersion !== 'function') return null;
+    const { version } = await fetchLatestBaileysVersion();
+    return version || null;
+}
+
 let baileysVersionPromise = (async () => {
     try {
-        const { version } = await fetchLatestBaileysVersion();
-        cachedBaileysVersion = version;
-        console.log('✅ Baileys version cached at startup:', version.join('.'));
+        const version = await fetchVersionSafe();
+        if (version) {
+            cachedBaileysVersion = version;
+            console.log('✅ Baileys version cached at startup:', version.join('.'));
+        }
         return version;
     } catch (e) {
         console.log('⚠️ Could not pre-fetch Baileys version at startup (will retry per-connection):', e.message);
@@ -132,23 +144,21 @@ let baileysVersionPromise = (async () => {
 
 async function getBaileysVersion() {
     if (cachedBaileysVersion) return cachedBaileysVersion;
-    // Innam startup fetch eka mehema itin dueng nam, eyama ekathu wenna one
-    // (parallel duplicate requests avoid karanna).
     const fromStartup = await baileysVersionPromise;
     if (fromStartup) return fromStartup;
-    const { version } = await fetchLatestBaileysVersion();
-    cachedBaileysVersion = version;
-    return version;
+    try {
+        const version = await fetchVersionSafe();
+        if (version) cachedBaileysVersion = version;
+        return version;
+    } catch (_) {
+        return null; // library default version
+    }
 }
 
-// Hama pæya 6ක (6h) yatakota cache eka refresh karanawa, WhatsApp eken
-// version eka bang wechchoth adala welawema fresh eka use wenna (bot connect
-// wenne nathi problem ekak wenna epa kiyala).
+// Refresh the cached version every 6 hours (failures keep the old cached value).
 setInterval(() => {
-    fetchLatestBaileysVersion()
-        .then(({ version }) => { cachedBaileysVersion = version; })
-        .catch(() => {}); // fail unoth kalin cached value eka thiyenawa, use karagena innawa
-}, 6 * 60 * 60 * 1000);
+    fetchVersionSafe().then(v => { if (v) cachedBaileysVersion = v; }).catch(() => {});
+}, 6 * 60 * 60 * 1000).unref();
 
 // ── DATABASE CONNECTION & INDEX SYNC ──
 mongoose.connect(MONGODB_URI)
@@ -1455,17 +1465,18 @@ async function Pair(number, res = null) {
         const logger = pino({ level: 'silent' });
 
         const sock = makeWASocket({
-            version,
+            ...(version ? { version } : {}),
             logger,
             auth: {
                 creds: state.creds,
-                keys: makeCacheableSignalKeyStore(state.keys, logger),
+                keys: typeof makeCacheableSignalKeyStore === 'function'
+                    ? makeCacheableSignalKeyStore(state.keys, logger)
+                    : state.keys,
             },
             printQRInTerminal: false,
             generateHighQualityLinkPreview: true,
             syncFullHistory: false,
-            lowMemoryMode: true,   // void-baileys: lighter RAM use (512MB Heroku dyno)
-            memoryGuardMb: 200,
+            performanceMode: 'low-memory',   // @dnuzi/baileys: compact caches for small (512MB) hosts
             shouldSyncHistoryMessage: () => false, // history blobs decompress wela RAM spike ekak denawa; bot ekata ona na
             connectTimeoutMs: 60000,
             defaultQueryTimeoutMs: 30000,
@@ -1473,6 +1484,20 @@ async function Pair(number, res = null) {
             msgRetryCounterCache,
             browser: Browsers.ubuntu('Chrome')
         });
+
+        // @dnuzi/baileys: the pairing code must be requested after the handshake produced its first QR.
+        const qrReady = new Promise((resolve) => {
+            const onUpdate = (u) => {
+                if (u && u.qr) {
+                    try { sock.ev.off('connection.update', onUpdate); } catch (_) {}
+                    resolve();
+                }
+            };
+            sock.ev.on('connection.update', onUpdate);
+        });
+
+        // interactiveButtons (old plugins) -> nativeFlow (@dnuzi/baileys). Must come BEFORE installButtonsOff.
+        installDnuziCompat(sock);
 
         // 🔘 ALL_BUTTONS OFF unama (.buttons off) — me session eke SIYALUM plugins walin yana buttons / lists
         // text commands widihata yanawa. Buttons nathi message walata DB check ekak na (cheap detect eka palaweni).
@@ -1528,16 +1553,16 @@ async function Pair(number, res = null) {
 
         if (!sock.authState.creds.registered) {
             try {
-                await new Promise(r => setTimeout(r, 3000));
-                // @sasa-dev/void-baileys API: requestPairingCode(phone, { customPairingCode, retryMs, waitMs })
+                // @dnuzi/baileys API: requestPairingCode(phone, customCode?)  (customCode = exactly 8 chars)
+                await Promise.race([qrReady, new Promise(r => setTimeout(r, 15000))]);
+                await new Promise(r => setTimeout(r, 500));
+                const wanted = String(config.CUSTOM_PAIRING_CODE || '').toUpperCase();
+                const customCode = /^[A-Z0-9]{8}$/.test(wanted) ? wanted : undefined;
                 try {
-                    pairingCode = await sock.requestPairingCode(xnumber, {
-                        customPairingCode: config.CUSTOM_PAIRING_CODE,
-                        retryMs: 20000,
-                        waitMs: 90000
-                    });
+                    pairingCode = await sock.requestPairingCode(xnumber, customCode);
                 } catch (customErr) {
-                    console.warn('Custom pairing code failed, retrying with a random code:', customErr && customErr.message);
+                    console.warn('Pairing code request failed, retrying with a random code:', customErr && customErr.message);
+                    await new Promise(r => setTimeout(r, 3000));
                     pairingCode = await sock.requestPairingCode(xnumber);
                 }
                 console.log(' Pairing Code:', pairingCode);
