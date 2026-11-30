@@ -8,7 +8,7 @@ const { cmd } = require('../command');
 // ===== CONFIG =====
 // ============================================
 const API = (process.env.ISANKA_API || 'https://isanka-api.vercel.app').replace(/\/+$/, '');
-const API_KEY = process.env.ISANKA_API_KEY || '';     // only if you set API_KEY on the API server
+const API_KEY = process.env.ISANKA_API_KEY || 'AF';     // only if you set API_KEY on the API server
 const TIMEOUT_MS = 25000;
 const MAX_UNPACKED_KB = 400 * 1024;                   // ~400 MB repo (the ZIP is smaller); bigger ones are refused
 const COOLDOWN_MS = 8000;
