@@ -62,7 +62,7 @@ module.exports = {
     // Railway eke deployed app eke public URL eka (adminpanel/mypanel link WhatsApp
     // ekata evanna use wenne meka). Railway > Settings > Networking ekේ penena domain eka
     // https:// samaga methana danna (e.g. "https://dct-md-production.up.railway.app")
-    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com/mypanel.html",
+    PANEL_BASE_URL: process.env.PANEL_BASE_URL || "https://zeta-md-production.up.railway.app/mypanel.html",
 
     // 🤖 .autochat (plugins2/AUTOCHAT.js) AI API. Heroku Config Vars walin
     // AUTOCHAT_API_KEY / AUTOCHAT_API_URL / AUTOCHAT_MODEL dunnoth ewa override wenawa.
@@ -78,5 +78,5 @@ module.exports = {
     // Heroku router eka handapu "real" traffic widiyata evanna use wenne — eka wenama
     // eco dyno eka 30min traffic naethi welawaka sleep wenawa nawathinne me nisai.
     // Nathnam Heroku Config Vars walata APP_URL widiyata danna.
-    APP_URL: process.env.APP_URL || "https://zeta-mini-01-5c0ab02127ca.herokuapp.com"
+    APP_URL: process.env.APP_URL || "https://zeta-md-production.up.railway.app"
 };
