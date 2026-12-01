@@ -246,27 +246,11 @@ function getBaileys() {
 }
 
 async function sendNative(conn, from, mek, { text, footer, image, buttons }) {
-    const B = getBaileys();
-    if (!B || typeof conn.relayMessage !== "function") throw new Error("native unavailable");
-    const { generateWAMessageFromContent, proto, prepareWAMessageMedia } = B;
-    let header = { title: "", subtitle: "", hasMediaAttachment: false };
-    if (image) {
-        const media = await prepareWAMessageMedia({ image: { url: image } }, { upload: conn.waUploadToServer });
-        header = { title: "", subtitle: "", hasMediaAttachment: true, imageMessage: media.imageMessage };
-    }
-    const IM = proto.Message.InteractiveMessage;
-    const content = { viewOnceMessage: { message: {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-        interactiveMessage: IM.create({
-            body: IM.Body.create({ text }),
-            footer: IM.Footer.create({ text: footer || FOOTER }),
-            header: IM.Header.create(header),
-            nativeFlowMessage: IM.NativeFlowMessage.create({ buttons, messageParamsJson: "" })
-        })
-    } } };
-    const msg = generateWAMessageFromContent(from, content, { quoted: mek, userJid: conn.user?.id });
-    await conn.relayMessage(from, msg.message, { messageId: msg.key.id });
-    return msg;
+    // library eke OWN button path (dnuzi-compat → nativeFlow + <biz> node) — raw relayMessage wage
+    // godak WhatsApp version walata "doesn't support it" wenne na.
+    const base = { footer: footer || FOOTER, interactiveButtons: buttons };
+    if (image) return conn.sendMessage(from, { ...base, image: { url: image }, caption: text }, { quoted: mek });
+    return conn.sendMessage(from, { ...base, text }, { quoted: mek });
 }
 
 async function sendButtons(conn, from, mek, spec, pfx, cats) {
