@@ -45,7 +45,7 @@ module.exports = {
     AUTO_TYPING: true,
     REACT_EMOJIS: ['❤','💕','😻','🧡','💛','💚','💙','💜','🎉','👋'],
     // Owner ge message ekakට react karanna use wena emoji eka (👨‍💻 = "owner" badge widihata)
-    OWNER_REACT_EMOJI: "👨‍💻",
+    OWNER_REACT_EMOJI: "🤍",
 
     // ⚠️ Oyage decision eken methana hardcode kala (Railway Variables use karanne na
     // widiyata). Meka danna one: aye methana thibba eka mokuth GitHub ekata push
