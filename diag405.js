@@ -7,7 +7,11 @@
 const axios = require('axios');
 
 (async () => {
-    let ns = await import('@whiskeysockets/baileys');
+    // BAILEYS_PKG lets you test another library build, e.g.
+    //   npm i --no-save wa-latest@npm:@whiskeysockets/baileys@latest && BAILEYS_PKG=wa-latest node diag405.js
+    const PKG = process.env.BAILEYS_PKG || '@whiskeysockets/baileys';
+    console.log('Testing library:', PKG);
+    let ns = await import(PKG);
     if (typeof ns.default !== 'function' && ns.default && typeof ns.default === 'object') {
         const inner = ns.default;
         ns = { ...inner, ...ns, default: typeof inner.default === 'function' ? inner.default : inner.makeWASocket };
