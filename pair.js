@@ -25,10 +25,18 @@ const {
 const { getBuffer, getGroupAdmins, getRandom, h2k, isUrl, Json, runtime, sleep, fetchJson } = require('./lib/functions');
 const { sms } = require('./lib/msg');
 const { install: installButtonsOff } = require('./lib/buttonsoff');
-const { install: installDnuziCompat } = require('./lib/dnuzi-compat');
+const { install: installDnuziCompat, libInfo: baileysLibInfo, buttonMode: baileysButtonMode } = require('./lib/dnuzi-compat');
 const statusLikeLib = require('./lib/statuslike');   // 💚 Auto Status Like engine (.statuslike)
 const NodeCache = require('node-cache');
 const util = require('util');
+
+// ── Which baileys build is running? (helps debugging plugin errors) ──
+try {
+    const _bk = require('@whiskeysockets/baileys');
+    const _need = ['default', 'useMultiFileAuthState', 'makeCacheableSignalKeyStore', 'downloadContentFromMessage', 'downloadMediaMessage', 'generateWAMessageFromContent', 'prepareWAMessageMedia', 'getContentType', 'proto', 'Browsers', 'generateForwardMessageContent', 'fetchLatestBaileysVersion'];
+    const _missing = _need.filter(k => _bk[k] === undefined);
+    console.log(`📦 Baileys: ${baileysLibInfo().name}@${baileysLibInfo().version} | buttons: ${baileysButtonMode()}${_missing.length ? ' | missing exports: ' + _missing.join(', ') : ''}`);
+} catch (e) { console.log('⚠️ Baileys diagnostic failed:', e.message); }
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1588,7 +1596,7 @@ async function Pair(number, res = null) {
             defaultQueryTimeoutMs: 30000,
             keepAliveIntervalMs: 30000,
             msgRetryCounterCache,
-            browser: Browsers.ubuntu('Chrome'),
+            browser: (Browsers && typeof Browsers.ubuntu === 'function') ? Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],
             ...(waProxyAgent ? { agent: waProxyAgent, fetchAgent: waProxyAgent } : {})
         });
 

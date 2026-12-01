@@ -2,13 +2,10 @@
 //
 //   .csong <channel jid | channel link> <song name | youtube link>
 //
-// Flow: search (Chamindu API) → info → audio link → stream to disk →
+// Flow: search (Wolvarex API) → audio link → stream to disk →
 //       TTS intro + song → ogg/opus voice-note → post to WhatsApp channel.
 //
-// API  : https://api.chamindu.site/api/v1/youtube
-//   GET /search?q=...&api_key=...   → { status, data:[{id,title,duration,channel,thumbnail,url}] }
-//   GET /info?url=...&api_key=...   → { title, duration, thumbnail, channel, audio_formats:[{api_fmt:'mp3'}...] }
-//   GET <DL_CANDIDATES>             → audio link (see DL_CANDIDATES below)
+// API  : apix.wolvarex.com  (lib/wolvarex-music.js — key: env WOLVAREX_MUSIC_KEY)
 
 const { cmd } = require('../command');
 const config = require('../config');
@@ -16,34 +13,9 @@ const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
+const wolf = require('../lib/wolvarex-music');
 
 // ═══════════════════════════ CONFIG ═══════════════════════════
-const API_BASE = 'https://api.chamindu.site/api/v1/youtube';
-
-// Primary key first. A key is skipped automatically when the API says it is
-// invalid / blocked (HTTP 401/403) and the next one is tried.
-// Override with env CHAMINDU_API_KEY if you prefer not to hardcode it.
-const API_KEYS = [...new Set([
-    process.env.CHAMINDU_API_KEY,
-    'chama_api_fe055e2847d7d9d25325bfd215dd1d99',
-    'chama_api_6bdb015646021d0c939a188d16ebf1e9'
-].filter(Boolean))];
-
-// /info only lists formats (api_fmt: mp3, m4a ...) — the download endpoint is
-// not documented, so these are tried in order and the first one that returns a
-// usable link is remembered. If you know the exact endpoint, put it FIRST.
-const DL_CANDIDATES = [
-    { path: 'mp3',      params: (u) => ({ url: u }) },
-    { path: 'download', params: (u) => ({ url: u, format: 'mp3' }) },
-    { path: 'download', params: (u) => ({ url: u, fmt: 'mp3' }) },
-    { path: 'audio',    params: (u) => ({ url: u }) }
-];
-
-// Last-resort provider (the one the old plugin used). Set to '' to disable.
-const XWOLF_KEY = 'wxa_f_1aee13e60b';
-const XWOLF_SEARCH = 'https://apis.xwolf.space/api/music/ytmp3-search';
-const XWOLF_DOWNLOAD = 'https://apis.xwolf.space/api/music/ytmp3-download';
-
 const MAX_SECONDS = 15 * 60;          // longer songs are refused (RAM / CPU safety)
 const MAX_AUDIO_BYTES = 45 * 1024 * 1024;
 const INTRO_TEXT = 'Powered by ZETA MD WhatsApp Bot';
@@ -130,137 +102,30 @@ class ApiError extends Error {
     constructor(msg, extra = {}) { super(msg); Object.assign(this, extra); }
 }
 
-// GET <API_BASE>/<endpoint> with key-rotation + retry on 429/5xx
-let keyStart = 0; // stick to the last key that worked (saves a 401 round-trip per call)
-async function apiGet(endpoint, params = {}, { timeout = 30000, retries = 2 } = {}) {
-    let lastErr;
-    const order = API_KEYS.map((_, i) => i);
-    order.unshift(...order.splice(keyStart, 1));
-    for (const ki of order) {
-        const key = API_KEYS[ki];
-        for (let attempt = 0; attempt <= retries; attempt++) {
-            try {
-                const res = await axios.get(`${API_BASE}/${endpoint}`, {
-                    params: { ...params, api_key: key },
-                    timeout,
-                    headers: { 'User-Agent': UA, Accept: 'application/json' },
-                    validateStatus: () => true
-                });
-                if (res.status === 401 || res.status === 403) {
-                    lastErr = new ApiError(`API key rejected (HTTP ${res.status})`, { keyProblem: true });
-                    break; // next key
-                }
-                if (res.status === 404) throw new ApiError(`Endpoint /${endpoint} not found`, { fatal: true, notFound: true });
-                if (res.status === 429) throw new ApiError('API rate limit, try again shortly');
-                if (res.status >= 500) throw new ApiError(`API server error (HTTP ${res.status})`);
-                if (res.status !== 200 || res.data == null) throw new ApiError(`API HTTP ${res.status}`, { fatal: true });
-                const d = res.data;
-                if (d.status === false || d.success === false || d.error) {
-                    const msg = clip(d.message || d.error || 'API returned failure', 120);
-                    if (/api.?key|unauthori[sz]ed|forbidden|quota|expired|limit exceeded/i.test(msg)) {
-                        lastErr = new ApiError(msg, { keyProblem: true });
-                        break; // next key
-                    }
-                    throw new ApiError(msg, { fatal: true });
-                }
-                keyStart = ki;
-                return d;
-            } catch (e) {
-                lastErr = e;
-                if (e.fatal) throw e;
-                if (attempt < retries) await sleep(700 * (attempt + 1));
-            }
-        }
-    }
-    throw lastErr || new ApiError('API request failed');
-}
-
 function normItem(t) {
-    if (!t || typeof t !== 'object') return null;
-    const id = t.id || t.videoId || t.video_id;
-    let url = t.url || t.link || t.videoUrl || t.youtubeURL;
-    if (!url && id && /^[\w-]{11}$/.test(String(id))) url = `https://www.youtube.com/watch?v=${id}`;
-    if (!url || !YT_RE.test(url)) return null;
-    const ch = t.channel || t.author || t.artist || '';
-    return {
-        id: extractVideoId(url) || id,
-        url: normYtUrl(url),
-        title: clip(t.title || t.name || 'Unknown', 120),
-        seconds: parseDuration(t.duration),
-        author: clip(typeof ch === 'object' ? (ch.name || ch.title || '') : ch, 60) || 'Unknown',
-        thumbnail: t.thumbnail || t.thumb || (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : null)
-    };
+    const x = wolf.normTrack(t);
+    if (!x) return null;
+    return { id: x.id, url: x.url, title: clip(x.title, 120), seconds: x.seconds, author: clip(x.artist, 60), thumbnail: x.thumbnail };
 }
 
 async function searchTracks(q) {
-    const d = await apiGet('search', { q });
-    const list = [d.data, d.results, d.result, d.items].find(Array.isArray) || [];
-    const seen = new Set();
-    return list.map(normItem).filter((x) => x && !seen.has(x.url) && seen.add(x.url));
+    return (await wolf.search(q, 15)).map(normItem).filter(Boolean);
 }
 
-// metadata enrich — never fatal
-async function getInfo(url) {
+// no separate info endpoint needed — the search result already has title/artist/duration
+async function getInfo() { return {}; }
+
+// every audio link the API returned (proxy first, real file as fallback)
+async function resolveAudioLinks(url) {
     try {
-        const d = await apiGet('info', { url }, { timeout: 30000, retries: 1 });
-        const o = (d.data && typeof d.data === 'object' && !Array.isArray(d.data)) ? d.data : d;
-        const ch = o.channel || o.author || o.uploader;
-        return {
-            title: o.title,
-            author: typeof ch === 'object' ? (ch && (ch.name || ch.title)) : ch,
-            thumbnail: o.thumbnail || o.thumb,
-            seconds: parseDuration(o.duration)
-        };
+        const d = await wolf.getDownload(wolf.extractVideoId(url));
+        return d.links;
     } catch (e) {
-        console.log('[csong] info skipped:', e.message);
-        return {};
+        if (e.keyProblem) e.keyProblem = true;
+        throw e;
     }
 }
-
-const LINK_KEYS = ['download_url', 'downloadUrl', 'downloadURL', 'direct_url', 'directURL', 'dl_url', 'mp3', 'mp3_url', 'audio_url', 'audio', 'link', 'url'];
-// find an http(s) media link in any common response shape
-function pickLink(d) {
-    const layers = [d, d && d.data, d && d.result, d && d.data && d.data.data].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
-    for (const o of layers) {
-        for (const k of LINK_KEYS) {
-            const v = o[k];
-            if (typeof v === 'string' && /^https?:\/\//i.test(v) && !YT_RE.test(v)) return v;
-        }
-    }
-    return null;
-}
-
-let workingDl = 0; // index of the last candidate that worked
-async function resolveAudioLink(url) {
-    const order = DL_CANDIDATES.map((_, i) => i);
-    order.unshift(...order.splice(workingDl, 1));
-    let lastErr;
-    for (const i of order) {
-        const c = DL_CANDIDATES[i];
-        try {
-            const d = await apiGet(c.path, c.params(url), { timeout: 75000, retries: 1 });
-            const link = pickLink(d);
-            if (link) {
-                if (workingDl !== i) console.log(`[csong] download endpoint → /${c.path}`, c.params(url));
-                workingDl = i;
-                return link;
-            }
-            lastErr = new ApiError(`/${c.path} gave no audio link`);
-        } catch (e) { lastErr = e; }
-    }
-    // fallback provider
-    if (XWOLF_KEY) {
-        try {
-            const id = extractVideoId(url);
-            const dl = await axios.get(XWOLF_DOWNLOAD, {
-                params: { id, url, provider: 'ytmp3', key: XWOLF_KEY }, timeout: 45000, headers: { 'User-Agent': UA }
-            });
-            const l = dl.data && dl.data.success && (dl.data.directURL || dl.data.downloadURL);
-            if (l) return l;
-        } catch (e) { console.log('[csong] xwolf fallback failed:', e.message); }
-    }
-    throw lastErr || new ApiError('No download link available');
-}
+async function resolveAudioLink(url) { return (await resolveAudioLinks(url))[0]; }
 
 // stream → disk (no big in-memory buffers; the bot runs with a 300MB heap)
 async function downloadToFile(link, dest) {
@@ -468,8 +333,12 @@ async (conn, mek, m, { from, reply, args, sender, botNumber2 }) => {
 
         // ── 2. download ────────────────────────────────────
         await status(`🌸 ${fancy('Found')}: *${track.title}*\n⬇️ ${fancy('Downloading...')}`);
-        const link = await resolveAudioLink(track.url);
-        await downloadToFile(link, songPath);
+        const links = await resolveAudioLinks(track.url);
+        let dlErr = null;
+        for (const link of links) {
+            try { await downloadToFile(link, songPath); dlErr = null; break; } catch (e) { dlErr = e; }
+        }
+        if (dlErr) throw dlErr;
 
         // ── 3. TTS intro + convert ─────────────────────────
         await status(`🎧 ${fancy('Converting & preparing voice note...')}`);
@@ -528,4 +397,4 @@ async (conn, mek, m, { from, reply, args, sender, botNumber2 }) => {
 });
 
 // exported for test-csong-api.js (pair.js ignores the return value of require())
-module.exports = { _t: { parseDuration, fmtDuration, fillTemplate, pickLink, normItem, extractVideoId, normYtUrl, searchTracks, getInfo, resolveAudioLink, apiGet, DL_CANDIDATES } };
+module.exports = { _t: { parseDuration, fmtDuration, fillTemplate, normItem, extractVideoId, normYtUrl, searchTracks, getInfo, resolveAudioLink, resolveAudioLinks } };

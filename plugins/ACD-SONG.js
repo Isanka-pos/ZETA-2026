@@ -1,4 +1,4 @@
-// plugins/ACD-SONG.js — ZETA MINI song downloader (Chamindu API)
+// plugins/ACD-SONG.js — ZETA MINI song downloader (Wolvarex API — lib/wolvarex-music.js)
 // ─────────────────────────────────────────────────────────────────────────────
 //  .song <name | youtube url>   → search → pick (list / buttons / reply a number) → MP3
 //  Search : GET /api/v1/youtube/search?q=...&api_key=...
@@ -17,9 +17,7 @@ const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
 
-// API key: env CHAMA_API_KEY / config.CHAMA_API_KEY first, else the built-in one
-const API_KEY = process.env.CHAMA_API_KEY || config.CHAMA_API_KEY || 'chama_api_fe055e2847d7d9d25325bfd215dd1d99';
-const API_BASE = 'https://api.chamindu.site/api/v1/youtube';
+const wolf = require('../lib/wolvarex-music');   // search + download API (key: env WOLVAREX_MUSIC_KEY)
 const MAX_BYTES = 60 * 1024 * 1024;          // WhatsApp audio safe limit
 const SESSION_MS = 3 * 60 * 1000;            // search list valid for 3 min
 const MAX_RESULTS = 8;
@@ -67,86 +65,10 @@ async function safeEdit(conn, from, key, text) {
 }
 async function safeDelete(conn, from, key) { if (key) { try { await conn.sendMessage(from, { delete: key }); } catch (_) {} } }
 
-// ───────────── API layer (with retry + readable errors) ─────────────
-async function apiGet(path, params, { timeout = 45000, retries = 2 } = {}) {
-    let lastErr;
-    for (let i = 0; i <= retries; i++) {
-        try {
-            const res = await axios.get(`${API_BASE}/${path}`, {
-                params: { ...params, api_key: API_KEY },
-                timeout, headers: { 'User-Agent': UA, Accept: 'application/json' },
-                validateStatus: () => true
-            });
-            if (res.status === 401 || res.status === 403) throw Object.assign(new Error('API key invalid / expired (HTTP ' + res.status + ')'), { fatal: true });
-            if (res.status === 404 && path === 'mp3') throw Object.assign(new Error('mp3 endpoint not available on this API'), { fatal: true });
-            if (res.status === 429) throw new Error('API rate limit — try again in a moment');
-            if (res.status >= 500) throw new Error('API server error (HTTP ' + res.status + ')');
-            if (res.status !== 200 || res.data == null) throw new Error('API HTTP ' + res.status);
-            const d = res.data;
-            if (d.status === false || d.success === false || d.error) throw new Error(clip(d.message || d.error || 'API returned failure', 120));
-            return d;
-        } catch (e) {
-            lastErr = e;
-            if (e.fatal || i === retries) break;
-            await new Promise((r) => setTimeout(r, 800 * (i + 1)));
-        }
-    }
-    throw lastErr || new Error('API request failed');
-}
-
-// accept many response shapes: data[], data.results[], results[], result[], items[]
-function extractList(d) {
-    const cands = [d, d.data, d.result, d.results, d.items, d.videos, d.data && d.data.results, d.data && d.data.items, d.data && d.data.videos, d.result && d.result.results];
-    for (const c of cands) if (Array.isArray(c) && c.length) return c;
-    return [];
-}
-function normItem(t) {
-    if (!t || typeof t !== 'object') return null;
-    let url = pick(t, ['url', 'link', 'videoUrl', 'video_url', 'youtubeURL', 'webpage_url', 'watch_url']);
-    const id = pick(t, ['id', 'videoId', 'video_id']);
-    if (!url && id && /^[\w-]{11}$/.test(String(id))) url = `https://www.youtube.com/watch?v=${id}`;
-    if (!url || !isYtUrl(url)) return null;
-    const author = pick(t, ['channel', 'author', 'artist', 'uploader', 'channelTitle']);
-    return {
-        title: clip(pick(t, ['title', 'name']) || 'Untitled', 90),
-        url: normYtUrl(url),
-        duration: fmtDuration(pick(t, ['duration', 'timestamp', 'length', 'lengthSeconds', 'duration_string'])),
-        thumbnail: pick(t, ['thumbnail', 'thumb', 'image', 'thumbnail_url', 'cover']),
-        artist: clip(typeof author === 'object' ? (author.name || author.title || '') : (author || 'Unknown'), 40),
-        views: pick(t, ['views', 'view_count', 'viewCount'])
-    };
-}
+// ───────────── API layer (lib/wolvarex-music.js) ─────────────
 async function searchTracks(q) {
-    const d = await apiGet('search', { q }, { timeout: 30000 });
-    const seen = new Set();
-    return extractList(d).map(normItem).filter((x) => x && !seen.has(x.url) && seen.add(x.url)).slice(0, MAX_RESULTS);
-}
-
-// /info → metadata (+ maybe audio link); every field optional
-async function getInfo(url) {
-    const d = await apiGet('info', { url }, { timeout: 40000 });
-    const o = (d.data && typeof d.data === 'object' && !Array.isArray(d.data)) ? d.data : (d.result && typeof d.result === 'object' ? d.result : d);
-    const audioFromFormats = () => {
-        const f = pick(o, ['formats', 'audio_formats', 'audios']);
-        if (!Array.isArray(f)) return undefined;
-        const a = f.find((x) => x && (x.url || x.download_url) && /audio|mp3|m4a/i.test(JSON.stringify([x.type, x.mimeType, x.ext, x.format, x.quality, x.mime])));
-        return a && (a.url || a.download_url);
-    };
-    return {
-        title: pick(o, ['title', 'name']),
-        thumbnail: pick(o, ['thumbnail', 'thumb', 'image', 'thumbnail_url']),
-        duration: pick(o, ['duration', 'timestamp', 'length', 'lengthSeconds', 'duration_string']),
-        author: (() => { const a = pick(o, ['channel', 'author', 'uploader', 'artist']); return typeof a === 'object' ? (a.name || a.title) : a; })(),
-        audioUrl: pick(o, ['mp3', 'mp3_url', 'audio', 'audio_url', 'download_url', 'downloadUrl', 'direct_url']) || audioFromFormats()
-    };
-}
-// fallback endpoint (same API family as /youtube/mp4)
-async function getMp3Link(url) {
-    const d = await apiGet('mp3', { url }, { timeout: 70000 });
-    const o = (d.data && typeof d.data === 'object') ? d.data : d;
-    const link = pick(o, ['download_url', 'downloadUrl', 'direct_url', 'url', 'mp3', 'audio_url', 'link']);
-    if (!link || !/^https?:\/\//i.test(String(link))) throw new Error('API gave no audio link');
-    return { link, title: pick(o, ['title']) };
+    const items = await wolf.search(q, MAX_RESULTS);
+    return items.map((t) => ({ id: t.id, title: t.title, url: t.url, duration: t.duration, thumbnail: t.thumbnail, artist: t.artist }));
 }
 
 async function fetchAudio(link) {
@@ -197,25 +119,24 @@ async function downloadAndSend(conn, from, mek, item, prefix) {
     const status = await conn.sendMessage(from, { text: '🔎 *Song info ganimin...*' }, { quoted: mek }).catch(() => null);
     const skey = status && status.key;
     try {
-        // 1) info (non-fatal — search data is enough to continue)
-        let info = {};
-        try { info = await getInfo(item.url); } catch (e) { console.log('[SONG] info failed (continuing):', e.message); }
-        const title = info.title || item.title || 'Song';
-        const thumb = info.thumbnail || item.thumbnail;
-        const duration = fmtDuration(info.duration !== undefined ? info.duration : item.duration);
-        const artist = info.author || item.artist || 'Unknown';
+        const id = item.id || wolf.extractVideoId(item.url);
+        const title0 = item.title || 'Song';
 
-        // 2) audio link: /info first, then /mp3
+        // 1) download links from the API (proxyURL first, real file url as fallback)
         await safeEdit(conn, from, skey, '🔗 *Download link ganimin...*');
-        let link = info.audioUrl && /^https?:\/\//i.test(String(info.audioUrl)) ? info.audioUrl : null;
+        const dl = await wolf.getDownload(id);
+        const title = (item.title && item.title !== 'Song') ? item.title : (dl.title || title0);
+        const thumb = item.thumbnail || (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : undefined);
+        const duration = fmtDuration(item.duration);
+        const artist = item.artist || 'Unknown';
+
+        // 2) fetch the audio (try every link the API gave us)
+        await safeEdit(conn, from, skey, '⬇️ *MP3 download karamin...*');
         let buffer = null, lastErr;
-        const tryLink = async (l) => { try { buffer = await fetchAudio(l); return true; } catch (e) { lastErr = e; return false; } };
-        if (link) await safeEdit(conn, from, skey, '⬇️ *MP3 download karamin...*');
-        if (!(link && await tryLink(link))) {
-            const r = await getMp3Link(item.url);   // throws readable error if API fails
-            await safeEdit(conn, from, skey, '⬇️ *MP3 download karamin...*');
-            if (!(await tryLink(r.link))) throw lastErr || new Error('Download failed');
+        for (const l of dl.links) {
+            try { buffer = await fetchAudio(l); break; } catch (e) { lastErr = e; }
         }
+        if (!buffer) throw lastErr || new Error('Download failed');
 
         // 3) validate + size
         const kind = audioKind(buffer);
