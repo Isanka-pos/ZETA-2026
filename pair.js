@@ -1774,6 +1774,11 @@ async function Pair(number, res = null) {
                 const statusCode = lastDisconnect?.error?.output?.statusCode;
                 const isLoggedOut = statusCode === DisconnectReason.loggedOut;
                 console.log(`Disconnected: ${sessionId} | Code: ${statusCode}`);
+                if (statusCode !== 401) {
+                    const _e = lastDisconnect?.error;
+                    let _d = ''; try { _d = JSON.stringify(_e?.data || {}).slice(0, 200); } catch (_) {}
+                    console.log(`   ↳ reason: ${_e?.message || 'n/a'} ${_d}`);
+                }
 
                 // Pair wenna kalin (registered != true) socket eka close unoth, pairing code
                 // eka dan dead (WhatsApp eken code eka connection ekata bandila thiyenne).
