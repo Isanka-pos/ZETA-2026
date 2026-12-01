@@ -143,31 +143,45 @@ if (process.env.WA_PROXY) {
 // @dnuzi/baileys may not export fetchLatestBaileysVersion. If it is missing (or the fetch
 // fails) we return null and makeWASocket() simply uses the library's built-in default version.
 async function fetchVersionSafe() {
-    // 0) Manual override: WA_VERSION="2,3000,1023223821" (Railway Variables) - emergency fix without redeploy of code
+    // 0) Manual override: WA_VERSION="2,3000,1054623785" (Railway Variables)
     if (process.env.WA_VERSION) {
         const v = process.env.WA_VERSION.split(/[ ,.]+/).map(Number).filter(n => !isNaN(n));
         if (v.length === 3) return v;
     }
-    // 1) Library's own fetcher (only trusted when it says it is really the latest)
-    try {
-        if (typeof fetchLatestBaileysVersion === 'function') {
-            const r = await fetchLatestBaileysVersion();
-            if (r && r.version && r.isLatest !== false) return r.version;
-        }
-    } catch (_) {}
-    // 2) Baileys repo version file
-    try {
-        const r = await axios.get('https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json', { timeout: 10000 });
-        const v = r.data && r.data.version;
-        if (Array.isArray(v) && v.length === 3) return v;
-    } catch (_) {}
-    // 3) WhatsApp Web itself (client_revision)
-    try {
-        const r = await axios.get('https://web.whatsapp.com/sw.js', { timeout: 10000, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' } });
-        const m = String(r.data).match(/"client_revision":\s*(\d+)/) || String(r.data).match(/client_revision\\?":\s*(\d+)/);
-        if (m) return [2, 3000, parseInt(m[1], 10)];
-    } catch (_) {}
-    return null;
+    // Ask EVERY source and keep the HIGHEST revision. A library's own fetcher can return a stale,
+    // hard-coded version while still claiming isLatest=true (this caused the endless 405 with
+    // @hashu-baileys: it gave 2.3000.1043857760 while WhatsApp already wanted ~1054623785).
+    const found = [];
+    const add = (label, v) => { if (Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(n))) found.push({ label, v }); };
+    await Promise.all([
+        (async () => {
+            try {
+                if (typeof fetchLatestBaileysVersion === 'function') {
+                    const r = await fetchLatestBaileysVersion();
+                    if (r && r.version) add('library', r.version);
+                }
+            } catch (_) {}
+        })(),
+        (async () => {
+            try {
+                const r = await axios.get('https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json', { timeout: 10000 });
+                add('github', r.data && r.data.version);
+            } catch (_) {}
+        })(),
+        (async () => {
+            try {
+                const r = await axios.get('https://web.whatsapp.com/sw.js', { timeout: 10000, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' } });
+                const m = String(r.data).match(/"client_revision":\s*(\d+)/);
+                if (m) add('web.whatsapp.com', [2, 3000, parseInt(m[1], 10)]);
+            } catch (_) {}
+        })()
+    ]);
+    if (!found.length) return null;
+    found.sort((x, y) => y.v[2] - x.v[2]);
+    if (found.length > 1 && found[0].v.join('.') !== found[found.length - 1].v.join('.')) {
+        console.log('ℹ️ WA version sources differ:', found.map(f => `${f.label}=${f.v.join('.')}`).join(' | '), '→ using highest');
+    }
+    return found[0].v;
 }
 
 // Force a fresh version lookup (used when WhatsApp answers 405). Throttled to once / 2 min.
