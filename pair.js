@@ -121,12 +121,61 @@ if (!MONGODB_URI) {
 // ekakට code eka ikmanට enawa (network fetch ekak wait karanna one na).
 let cachedBaileysVersion = null;
 
+// Optional proxy (residential / non-datacenter) - set WA_PROXY=http://user:pass@host:port
+// Needs: npm i https-proxy-agent. Use this if Railway's IP is blocked by WhatsApp.
+let waProxyAgent = null;
+if (process.env.WA_PROXY) {
+    try {
+        const { HttpsProxyAgent } = require('https-proxy-agent');
+        waProxyAgent = new HttpsProxyAgent(process.env.WA_PROXY);
+        console.log('🌐 WhatsApp proxy enabled');
+    } catch (e) { console.log('⚠️ WA_PROXY set but https-proxy-agent missing:', e.message); }
+}
+
 // @dnuzi/baileys may not export fetchLatestBaileysVersion. If it is missing (or the fetch
 // fails) we return null and makeWASocket() simply uses the library's built-in default version.
 async function fetchVersionSafe() {
-    if (typeof fetchLatestBaileysVersion !== 'function') return null;
-    const { version } = await fetchLatestBaileysVersion();
-    return version || null;
+    // 0) Manual override: WA_VERSION="2,3000,1023223821" (Railway Variables) - emergency fix without redeploy of code
+    if (process.env.WA_VERSION) {
+        const v = process.env.WA_VERSION.split(/[ ,.]+/).map(Number).filter(n => !isNaN(n));
+        if (v.length === 3) return v;
+    }
+    // 1) Library's own fetcher (only trusted when it says it is really the latest)
+    try {
+        if (typeof fetchLatestBaileysVersion === 'function') {
+            const r = await fetchLatestBaileysVersion();
+            if (r && r.version && r.isLatest !== false) return r.version;
+        }
+    } catch (_) {}
+    // 2) Baileys repo version file
+    try {
+        const r = await axios.get('https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json', { timeout: 10000 });
+        const v = r.data && r.data.version;
+        if (Array.isArray(v) && v.length === 3) return v;
+    } catch (_) {}
+    // 3) WhatsApp Web itself (client_revision)
+    try {
+        const r = await axios.get('https://web.whatsapp.com/sw.js', { timeout: 10000, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' } });
+        const m = String(r.data).match(/"client_revision":\s*(\d+)/) || String(r.data).match(/client_revision\\?":\s*(\d+)/);
+        if (m) return [2, 3000, parseInt(m[1], 10)];
+    } catch (_) {}
+    return null;
+}
+
+// Force a fresh version lookup (used when WhatsApp answers 405). Throttled to once / 2 min.
+let lastForcedVersionRefresh = 0;
+async function forceRefreshVersion() {
+    if (Date.now() - lastForcedVersionRefresh < 120000) return;
+    lastForcedVersionRefresh = Date.now();
+    try {
+        const v = await fetchVersionSafe();
+        if (v) {
+            if (!cachedBaileysVersion || cachedBaileysVersion.join('.') !== v.join('.')) {
+                console.log('🔄 WA version refreshed after 405:', v.join('.'));
+            }
+            cachedBaileysVersion = v;
+        }
+    } catch (_) {}
 }
 
 let baileysVersionPromise = (async () => {
@@ -159,7 +208,7 @@ async function getBaileysVersion() {
 // Refresh the cached version every 6 hours (failures keep the old cached value).
 setInterval(() => {
     fetchVersionSafe().then(v => { if (v) cachedBaileysVersion = v; }).catch(() => {});
-}, 6 * 60 * 60 * 1000).unref();
+}, 60 * 60 * 1000).unref();
 
 // ── DATABASE CONNECTION & INDEX SYNC ──
 mongoose.connect(MONGODB_URI)
@@ -993,9 +1042,6 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         const poster = cand[0];
         if (!poster) { console.log('[STATUS] skip: no participant in key', JSON.stringify(mek.key)); return; }
 
-        const statsKey = String(botJid || '').split('@')[0].split(':')[0].replace(/\D/g, '') || sessionId;
-        statusLikeLib.recordSeen(cfg, statsKey, { type: statusLikeLib.typeOf(ct) });
-
         // 👀 view
         if (viewStatus) {
             try {
@@ -1005,18 +1051,18 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
         }
         if (!likeStatus) return;
 
+        const statsKey = String(botJid || '').split('@')[0].split(':')[0].replace(/\D/g, '') || sessionId;
+
         // who posted it — phone numbers only (lists are phone numbers), @lid mapped through the signal repository
         const posterDigits = [];
-        let posterPn = cand.find(j => String(j).endsWith('@s.whatsapp.net')) || null;
         for (const j of cand) {
             if (String(j).endsWith('@lid')) {
-                try {
-                    const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(j);
-                    if (pn) {
-                        const d = String(pn).split('@')[0].split(':')[0].replace(/\D/g, '');
-                        if (d) { posterDigits.push(d); posterPn = posterPn || (d + '@s.whatsapp.net'); }
-                    }
-                } catch (_) {}
+                if (cfg.only.length || cfg.skip.length) {
+                    try {
+                        const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(j);
+                        if (pn) posterDigits.push(String(pn).split('@')[0].split(':')[0].replace(/\D/g, ''));
+                    } catch (_) {}
+                }
             } else posterDigits.push(String(j).split('@')[0].split(':')[0].replace(/\D/g, ''));
         }
 
@@ -1032,20 +1078,14 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
 
         const emoji = statusLikeLib.pickEmoji(cfg, statsKey);
 
-        // statusJidList: poster (lid + pn) + bot ge own jid(s)
+        // statusJidList: poster (lid + pn dekama) + bot ge own jid
+        const jidList = new Set();
+        for (const j of cand) jidList.add(j);
+        if (botJid) jidList.add(botJid);
         const myId = sock.user?.id ? jidNormalizedUser(sock.user.id) : null;
-        let myLid = null;
-        if (sock.user?.lid) { try { myLid = jidNormalizedUser(sock.user.lid); } catch (_) {} }
-        const norm = (j) => { try { return jidNormalizedUser(j); } catch (_) { return j; } };
-        const uniq = (a) => [...new Set(a.filter(Boolean))];
-        const posterAll = uniq(cand.map(norm).concat(posterPn ? [posterPn] : []));
-        const posterMain = posterPn || norm(poster);
-        // attempt 1: everything · attempt 2: poster + me (same address type) · attempt 3: phone numbers only
-        const ladder = [
-            uniq([...posterAll, botJid && norm(botJid), myId, myLid]),
-            uniq([norm(poster), myLid && String(poster).endsWith('@lid') ? myLid : myId]),
-            uniq([posterMain, myId])
-        ];
+        if (myId) jidList.add(myId);
+        if (sock.user?.lid) { try { jidList.add(jidNormalizedUser(sock.user.lid)); } catch (_) {} }
+        const statusJidList = [...jidList];
 
         await new Promise(r => setTimeout(r, statusLikeLib.delayMs(cfg))); // human-like delay
 
@@ -1054,24 +1094,64 @@ async function handleStatusAutoLike(sock, mek, settings, sessionId, botJid) {
             try {
                 await sock.sendMessage('status@broadcast', {
                     react: { text: emoji, key: mek.key }
-                }, { statusJidList: ladder[attempt - 1] });
+                }, { statusJidList });
                 statusLikeLib.recordLike(cfg, statsKey, { emoji, poster: posterDigits[0] || poster.split('@')[0], type: statusLikeLib.typeOf(ct) });
-                console.log(`💚 Status liked ${emoji} -> ${poster} (${sessionId}) attempt=${attempt}`);
+                console.log(`💚 Status liked ${emoji} -> ${poster} (${sessionId})`);
                 return;
             } catch (e) {
                 lastErr = e;
-                console.log(`[STATUS] like attempt ${attempt}/3 failed (${sessionId}):`, (e && e.message) || e);
                 await new Promise(r => setTimeout(r, 1500 * attempt));
             }
         }
-        statusLikeLib.recordFail(cfg, statsKey, (lastErr && lastErr.message) || lastErr);
         likedStatuses.delete(likedKey); // fail unoth aye try karanna denawa
         console.log('status like failed after retries:', lastErr?.message);
     } catch (e) {
         console.log('status like handler error:', e.message);
     }
 }
-const MAX_RECONNECT_DELAY = 60000; // cap at 60s
+const MAX_RECONNECT_DELAY = 5 * 60 * 1000; // normal failures: cap at 5 min (was 60s)
+
+// ── 405 / MASS-FAILURE PROTECTION ──
+// 405 = WhatsApp rejects the handshake (old WA version or flagged IP). Retrying every 60s
+// forever from every session makes the IP flag WORSE. So:
+//  * refresh the WA version on every 405
+//  * if >=3 different sessions hit 405 within 2 min -> global pause for ALL reconnects
+//    (5, 10, 20, 40, max 60 min), then sessions come back spread out with random jitter
+//  * the pause level resets as soon as any session connects ('open')
+const recent405 = new Map();       // sessionId -> timestamp
+let globalPauseUntil = 0;
+let globalPauseLevel = 0;
+let globalPauseCount = 0;
+
+function noteConnectionOpen() { globalPauseLevel = 0; globalPauseUntil = 0; recent405.clear(); }
+
+function scheduleReconnect(sessionId, number, statusCode) {
+    const attempt = (reconnectAttempts[sessionId] || 0) + 1;
+    reconnectAttempts[sessionId] = attempt;
+    let delay = Math.min(8000 * Math.pow(2, attempt - 1), MAX_RECONNECT_DELAY);
+
+    if (statusCode === 405 || statusCode === 403) {
+        forceRefreshVersion();
+        recent405.set(sessionId, Date.now());
+        for (const [k, t] of recent405) if (Date.now() - t > 120000) recent405.delete(k);
+        if (recent405.size >= 3 && Date.now() > globalPauseUntil) {
+            const mins = Math.min(5 * Math.pow(2, globalPauseLevel), 60);
+            globalPauseLevel++;
+            globalPauseUntil = Date.now() + mins * 60000;
+            console.log(`⛔ 405 on ${recent405.size} sessions - pausing ALL reconnects for ${mins} min (WA version / IP block suspected)`);
+        }
+        delay = Math.max(delay, 60000);
+    }
+    if (Date.now() < globalPauseUntil) {
+        // spread the comeback of every session so they don't hit WhatsApp together
+        delay = Math.max(delay, globalPauseUntil - Date.now()) + (globalPauseCount++ % 20) * 4000;
+    }
+    delay += Math.floor(Math.random() * 5000); // jitter
+
+    console.log(`Reconnecting: ${sessionId} (attempt ${attempt}, code ${statusCode}, in ${Math.round(delay / 1000)}s)`);
+    if (reconnectTimers[sessionId]) clearTimeout(reconnectTimers[sessionId]);
+    reconnectTimers[sessionId] = setTimeout(() => Pair(number), delay);
+}
 // Kalin 5ක් witharak ekapara connect karala, ithuru ewa 4s gap ekakin
 // batch-by-batch connect karapu nisa "එකෙන් එක connect wela ivara unාට
 // passe thamai anith eka connect wenne" widiyata penuna. Dan 25ක් dakwala
@@ -1508,7 +1588,8 @@ async function Pair(number, res = null) {
             defaultQueryTimeoutMs: 30000,
             keepAliveIntervalMs: 30000,
             msgRetryCounterCache,
-            browser: Browsers.ubuntu('Chrome')
+            browser: Browsers.ubuntu('Chrome'),
+            ...(waProxyAgent ? { agent: waProxyAgent, fetchAgent: waProxyAgent } : {})
         });
 
         // @dnuzi/baileys: the pairing code must be requested after the handshake produced its first QR.
@@ -1618,7 +1699,7 @@ async function Pair(number, res = null) {
                 return;
             }
         } else {
-            console.log('Already registered:', sessionId);
+            console.log('ℹ️ Session already registered, reconnecting with saved creds:', sessionId);
             if (res && !res.headersSent) { res.json({ error: 'This number is already paired.' }); responded = true; }
         }
 
@@ -1700,18 +1781,7 @@ async function Pair(number, res = null) {
                 cleanupSession(sessionId, sessionPath);
                 
                 if (!isLoggedOut) {
-                    // Exponential backoff with a cap, instead of a fixed 8s retry.
-                    // A fixed short retry means if a session keeps failing
-                    // (e.g. banned / conflict / network issue) it retries every
-                    // 8s forever, which is what was spiking memory/CPU and
-                    // getting the whole process OOM-killed by Railway.
-                    const attempt = (reconnectAttempts[sessionId] || 0) + 1;
-                    reconnectAttempts[sessionId] = attempt;
-                    const delay = Math.min(8000 * Math.pow(2, attempt - 1), MAX_RECONNECT_DELAY);
-
-                    console.log(`Reconnecting: ${sessionId} (attempt ${attempt}, in ${delay}ms)`);
-                    if (reconnectTimers[sessionId]) clearTimeout(reconnectTimers[sessionId]);
-                    reconnectTimers[sessionId] = setTimeout(() => Pair(number), delay);
+                    scheduleReconnect(sessionId, number, statusCode);
                 } else {
                     console.log('Logged out:', sessionId);
                     delete reconnectAttempts[sessionId];
@@ -1721,6 +1791,7 @@ async function Pair(number, res = null) {
             } else if (connection === 'open') {
                 console.log('✅ 𝐂onnected:', sessionId);
                 delete reconnectAttempts[sessionId]; // back off resets once stable
+                noteConnectionOpen();
                 if (pairExpiryTimers[sessionId]) { clearTimeout(pairExpiryTimers[sessionId]); delete pairExpiryTimers[sessionId]; } // pair una nisa expiry eka ain karanawa
                 delete pairExpiresAt[sessionId];
 
@@ -1814,11 +1885,7 @@ async function Pair(number, res = null) {
                     sock.sendPresenceUpdate(showOnline ? 'available' : 'unavailable', sock.user.id).catch(() => {
                         console.log('Keep-alive failed:', sessionId);
                         cleanupSession(sessionId, sessionPath);
-                        const attempt = (reconnectAttempts[sessionId] || 0) + 1;
-                        reconnectAttempts[sessionId] = attempt;
-                        const delay = Math.min(8000 * Math.pow(2, attempt - 1), MAX_RECONNECT_DELAY);
-                        if (reconnectTimers[sessionId]) clearTimeout(reconnectTimers[sessionId]);
-                        reconnectTimers[sessionId] = setTimeout(() => Pair(number), delay);
+                        scheduleReconnect(sessionId, number, 'keepalive');
                     });
                 }, 45000);
 
