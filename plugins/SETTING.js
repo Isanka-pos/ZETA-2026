@@ -59,15 +59,46 @@ function fallbackText(payload) {
     return out;
 }
 
-async function sendInteractive(sock, jid, payload, quoted) {
-    const real = resolveInteractive();
-    if (real) {
-        try { return await real(sock, jid, payload, quoted); }
-        catch (e) { console.error('[SETTINGS] sendInteractive failed, using fallback:', e && e.message); }
+// payload button -> { name, buttonParamsJson }  (MENU.js eke button shape ekama)
+function toNativeButton(b) {
+    if (!b) return null;
+    if (b.type === 'list') {
+        const sections = (b.sections || []).map((sec) => ({
+            title: String(sec.title || ''),
+            rows: (sec.rows || []).map((r) => ({
+                header: '',
+                title: String(r.title || ''),
+                description: String(r.description || ''),
+                id: String(r.id || r.title || '')
+            }))
+        })).filter((sec) => sec.rows.length);
+        if (!sections.length) return null;
+        return { name: 'single_select', buttonParamsJson: JSON.stringify({ title: String(b.title || 'Select'), sections }) };
     }
+    const label = b.text || b.display || '';
+    if (b.url) return { name: 'cta_url', buttonParamsJson: JSON.stringify({ display_text: label, url: b.url, merchant_url: b.url }) };
+    return { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: label, id: b.id || label }) };
+}
+
+// ✅ .menu eke wagemai: sock.sendMessage + interactiveButtons (image + caption + footer).
+//    lib/dnuzi-compat.js eka nativeFlow walata convert karanawa; <biz> node eka library ekama hadanawa.
+//    (mentions interactive message ekata dala na — eka thamai "doesn't support it" wenna hethuwa wenna puluwan)
+async function sendInteractive(sock, jid, payload, quoted) {
+    const opts = quoted ? { quoted } : undefined;
+    const built = (payload.buttons || []).map(toNativeButton).filter(Boolean);
+
+    if (built.length) {
+        const base = { footer: payload.footer || undefined, interactiveButtons: built };
+        if (payload.image) {
+            try { return await sock.sendMessage(jid, { ...base, image: { url: payload.image }, caption: payload.text || '' }, opts); }
+            catch (e) { console.error('[SETTINGS] buttons+image failed, retry without image:', e && e.message); }
+        }
+        try { return await sock.sendMessage(jid, { ...base, text: payload.text || '' }, opts); }
+        catch (e) { console.error('[SETTINGS] buttons failed, using text fallback:', e && e.message); }
+    }
+
     const text = fallbackText(payload);
     const mentions = payload.mentions || [];
-    const opts = quoted ? { quoted } : undefined;
     if (payload.image) {
         try { return await sock.sendMessage(jid, { image: { url: payload.image }, caption: text, mentions }, opts); } catch (_) {}
     }
