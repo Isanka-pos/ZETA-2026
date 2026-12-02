@@ -146,7 +146,6 @@ async function execute(sock, from, mek, reply, num, order) {
             if (slotScope) await gems.releaseSlot(slotScope, kind);
             await gems.releaseSlot(`user:${num}`, 'orders');
             if (r.badOption) {
-                if (charged) await gems.refund(num, cost, `refund:${kind}:${jid}`);
                 return reply(`❌ Option not found. Options:\n${(r.pollOptions || []).map((o, i) => `${i + 1}. ${o}`).join('\n')}`);
             }
             const why = Object.entries(r.errors).map(([k, v]) => `• ${k} ×${v}`).join('\n');
@@ -273,9 +272,9 @@ cmd({ pattern: 'bfollow', alias: ['followboost'], desc: 'Channel follow boost (p
 (sock, mek, m, ctx) => handleBoost('follow', sock, mek, ctx));
 cmd({ pattern: 'breact', alias: ['reactboost'], desc: 'Channel react boost (free, limited)', ...base },
 (sock, mek, m, ctx) => handleBoost('react', sock, mek, ctx));
-cmd({ pattern: 'bpoll', alias: ['pollboost'], desc: 'Channel poll vote boost (free, limited)', ...base },
+cmd({ pattern: 'bpoll', alias: ['pollboost', 'bpool', 'poolboost', 'bvote'], desc: 'Channel poll vote boost (free, limited)', ...base },
 (sock, mek, m, ctx) => handleBoost('poll', sock, mek, ctx));
-cmd({ pattern: 'bquestion', alias: ['questionboost', 'bq'], desc: 'Channel question boost (paid)', ...base },
+cmd({ pattern: 'bquestion', alias: ['questionboost', 'bq', 'bquestions', 'bcomment'], desc: 'Channel question boost (paid)', ...base },
 (sock, mek, m, ctx) => handleBoost('question', sock, mek, ctx));
 
 cmd({ pattern: 'bok', desc: 'confirm boost order', dontAddCommandList: true, ...base },
@@ -331,7 +330,7 @@ cmd({ pattern: 'boostcaps', desc: 'owner: what the installed baileys supports', 
 async (sock, mek, m, { reply, senderNumber }) => {
     if (!isPlatformOwner(await whoIs(sock, mek)) && !isPlatformOwner(senderNumber)) return;
     const c = engine.capabilities();
-    return reply(`🧪 *Boost capabilities*\nSessions in pool: ${c.sessions}\nfollow: ${c.follow}\nreact: ${c.react}\npoll: ${c.poll}\nquestion: ${c.question}  (needs one of: ${engine.QUESTION_METHODS.join(', ')})`);
+    return reply(`🧪 *Boost capabilities*\nSessions in pool: ${c.sessions}\nfollow: ${c.follow}\nreact: ${c.react}\npoll: ${c.poll}\nquestion: ${c.question}  (native: ${engine.QUESTION_METHODS.join(', ')} | or proto.questionResponseMessage)`);
 });
 
 cmd({ pattern: 'pollcaps', desc: 'owner: poll/vote methods of the installed baileys', dontAddCommandList: true, ...base },
