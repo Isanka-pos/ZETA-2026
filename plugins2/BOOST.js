@@ -99,7 +99,7 @@ async function preflight(kind, link, needPost) {
     if (needPost && !link.postId) return { err: 'This boost needs a *post link* (ends with /123). Open the post → share → copy link.' };
     const caps = engine.capabilities();
     if (!caps.sessions) return { err: 'No bot sessions are online right now. Try again later.' };
-    if (!caps[kind]) return { err: `${KINDS[kind].name} is not supported by the installed WhatsApp library on this server. No gems were charged.` };
+    if (!caps[kind]) return { err: `${KINDS[kind].name} is not supported by the installed WhatsApp library on this server. No gems were charged.${kind === 'question' ? '\n\n(Admin: send .pollcaps and share the list.)' : ''}` };
     const ch = await engine.resolveChannel(link.code);
     if (!ch) return { err: 'Could not find that channel. Check the link.' };
     return { ch, caps };
@@ -150,7 +150,7 @@ async function execute(sock, from, mek, reply, num, order) {
                 return reply(`❌ Option not found. Options:\n${(r.pollOptions || []).map((o, i) => `${i + 1}. ${o}`).join('\n')}`);
             }
             const why = Object.entries(r.errors).map(([k, v]) => `• ${k} ×${v}`).join('\n');
-            return reply(`❌ Boost failed — nothing was delivered${charged ? ', gems refunded 💎' : ''}.${why ? `\n\n${why}` : ''}${r.requested === 0 ? '\n\nNo free sessions left for this post (all already used).' : ''}`);
+            return reply(`❌ Boost failed — nothing was delivered${charged ? ', gems refunded 💎' : ''}.${why ? `\n\n${why}` : ''}${r.requested === 0 ? (r.totalOnline ? `\n\nAll *${r.totalOnline}* online accounts that support this already boosted this post. Use a *different post*, or wait for more accounts to come online.` : '\n\nNo online account supports this action right now.') : ''}`);
         }
 
         await gems.logBoost({ number: num, kind, channel: jid, post: postId || '', requested: r.requested, ok: r.ok, failed: r.failed, cost: charged ? cost : 0 });
@@ -339,7 +339,7 @@ async (sock, mek, m, { reply, senderNumber }) => {
     if (!isPlatformOwner(await whoIs(sock, mek)) && !isPlatformOwner(senderNumber)) return;
     const names = new Set();
     for (let o = sock; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
-        Object.getOwnPropertyNames(o).forEach(k => { try { if (typeof sock[k] === 'function' && /poll|vote|newsletter/i.test(k)) names.add(k); } catch (_) {} });
+        Object.getOwnPropertyNames(o).forEach(k => { try { if (typeof sock[k] === 'function' && /poll|vote|newsletter|question|respond|answer|comment/i.test(k)) names.add(k); } catch (_) {} });
     }
     return reply(`🧪 *Poll / newsletter methods on this socket*\n${[...names].sort().join('\n') || '(none)'}`);
 });
