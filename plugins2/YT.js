@@ -28,11 +28,12 @@ const axios = require('axios');
 const API_BASE = 'https://api.kcey.online/api/yttools';
 const API_KEY = 'kcey_b1996245b13ef54fd0dc172be6b2177d1ab3';
 
-// ─── Download config ─────────────────────────────────────────────────────────
-const MP4_API_BASE = 'https://api.chamindu.site/api/v1/youtube/mp4';
-const MP4_API_KEY = 'chama_api_3daf60150f2638c85758346a13162706';
+// ─── Download config (sasa-dev-api.xyz  /api/yt/mp4-dl) ─────────────────────
+const MP4_API_BASE = 'https://sasa-dev-api.xyz/api/yt/mp4-dl';
+const MP4_API_KEY = process.env.SASA_API_KEY || 'Sasa_Dev_Api_db4dcfd0ece8446e18dc7f88257cd45e45c26e21';
 const QUALITIES = ['360p', '720p', '1080p'];
-const DEFAULT_QUALITY = '1080p';
+const DEFAULT_QUALITY = '720p';
+const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // bigger than this → sent as a document
 
 const FOOTER = '© 𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰';
 
@@ -65,34 +66,78 @@ async function callApi(endpoint, params = {}) {
     return data;
 }
 
-// ─── Helper: build buttons ───────────────────────────────────────────────────
+// ─── Languages (Sinhala / English / Tamil) ───────────────────────────────────
+const LANGS = { si: 'සිංහල', en: 'English', ta: 'தமிழ்' };
+const userLang = new Map(); // sender -> 'si' | 'en' | 'ta'   (resets when the bot restarts)
+
+const T = {
+    si: {
+        pick: '🌐 *භාෂාව තෝරන්න*\n\nඔබට අවශ්‍ය භාෂාව පහළින් තෝරන්න 👇',
+        langSet: (l) => `✅ භාෂාව *${l}* ලෙස සකස් කළා.`,
+        fetching: (q) => `🔎 වීඩියෝ එක සොයමින්... (${q}) 🎬`,
+        downloading: '📥 බාගත කරමින්... 🎬',
+        sending: '📤 යවමින්...',
+        sent: '✅ සාර්ථකව යැව්වා!',
+        failed: '❌ බාගත කිරීම අසාර්ථකයි',
+        noLink: '❌ API එකෙන් download link එකක් ලැබුණේ නැහැ',
+        tooSmall: '❌ බාගත කළ ෆයිල් එක හිස් හෝ ඉතා කුඩායි',
+        title: 'මාතෘකාව', quality: 'ගුණාත්මකභාවය', size: 'ප්‍රමාණය',
+        done: 'බාගත කළා', other: 'වෙනත් ගුණාත්මකභාවයක්', info: 'විස්තර', thumb: 'Thumbnail', change: 'භාෂාව',
+        usage: (p) => `📥 *භාවිතය*\n\n${p}yt <youtube_url> [360p|720p|1080p]\n${p}yt lang  → භාෂාව වෙනස් කරන්න\n${p}yt help  → සියලු විධාන`,
+        invalid: '❌ වලංගු YouTube link එකක් දෙන්න'
+    },
+    en: {
+        pick: '🌐 *Choose your language*\n\nSelect a language below 👇',
+        langSet: (l) => `✅ Language set to *${l}*.`,
+        fetching: (q) => `🔎 Fetching video... (${q}) 🎬`,
+        downloading: '📥 Downloading... 🎬',
+        sending: '📤 Sending...',
+        sent: '✅ Sent successfully!',
+        failed: '❌ Download failed',
+        noLink: '❌ No download link in the API response',
+        tooSmall: '❌ Downloaded file is empty or too small',
+        title: 'Title', quality: 'Quality', size: 'Size',
+        done: 'Downloaded', other: 'Other quality', info: 'Info', thumb: 'Thumbnail', change: 'Language',
+        usage: (p) => `📥 *Usage*\n\n${p}yt <youtube_url> [360p|720p|1080p]\n${p}yt lang  → change language\n${p}yt help  → all commands`,
+        invalid: '❌ Please send a valid YouTube link'
+    },
+    ta: {
+        pick: '🌐 *மொழியைத் தேர்ந்தெடுக்கவும்*\n\nகீழே உங்களுக்கு வேண்டிய மொழியைத் தேர்ந்தெடுக்கவும் 👇',
+        langSet: (l) => `✅ மொழி *${l}* ஆக அமைக்கப்பட்டது.`,
+        fetching: (q) => `🔎 வீடியோவைத் தேடுகிறது... (${q}) 🎬`,
+        downloading: '📥 பதிவிறக்குகிறது... 🎬',
+        sending: '📤 அனுப்புகிறது...',
+        sent: '✅ வெற்றிகரமாக அனுப்பப்பட்டது!',
+        failed: '❌ பதிவிறக்கம் தோல்வியடைந்தது',
+        noLink: '❌ API பதிலில் பதிவிறக்க இணைப்பு இல்லை',
+        tooSmall: '❌ பதிவிறக்கிய கோப்பு காலியாக அல்லது மிகச் சிறியதாக உள்ளது',
+        title: 'தலைப்பு', quality: 'தரம்', size: 'அளவு',
+        done: 'பதிவிறக்கப்பட்டது', other: 'வேறு தரம்', info: 'தகவல்', thumb: 'Thumbnail', change: 'மொழி',
+        usage: (p) => `📥 *பயன்பாடு*\n\n${p}yt <youtube_url> [360p|720p|1080p]\n${p}yt lang  → மொழியை மாற்ற\n${p}yt help  → அனைத்து கட்டளைகள்`,
+        invalid: '❌ சரியான YouTube இணைப்பைக் கொடுக்கவும்'
+    }
+};
+const tr = (conn, sender) => T[userLang.get(sender)] || T.en;
+const senderOf = (mek, m) => (m && m.sender) || mek?.key?.participant || mek?.key?.remoteJid || 'unknown';
+
+// ─── Helper: build buttons ({ id, text } → quick_reply interactive buttons) ──
 function buildButtons(items) {
     return items.map(it => ({
-        buttonId: it.id,
-        buttonText: { displayText: it.text },
-        type: 1
+        name: 'quick_reply',
+        buttonParamsJson: JSON.stringify({ display_text: it.text, id: it.id })
     }));
 }
 
-// ─── Helper: send content with buttons (fallback to plain text) ──────────────
+// ─── Helper: send content with buttons (fallback to plain content) ───────────
+// lib/dnuzi-compat.js converts `interactiveButtons` for the installed Baileys fork.
 async function sendWithButtons(conn, from, mek, content, buttons) {
     if (buttons && buttons.length) {
-        content.footer = FOOTER;
-        content.buttons = buttons;
-        if (content.image) content.headerType = 4;
-        else if (content.video) content.headerType = 4;
-        else content.headerType = 1;
-
         try {
-            return await conn.sendMessage(from, content, { quoted: mek });
+            return await conn.sendMessage(from, { ...content, footer: FOOTER, interactiveButtons: buttons }, { quoted: mek });
         } catch (e) {
             console.log('[yt] button send failed, falling back =>', e.message);
         }
     }
-    // fallback: strip buttons/header
-    delete content.buttons;
-    delete content.footer;
-    delete content.headerType;
     return conn.sendMessage(from, content, { quoted: mek });
 }
 
@@ -406,102 +451,152 @@ async function handleDescGen(conn, from, mek, args, prefix) {
     await replyText(conn, from, mek, `📝 ${bold('Generated Description')}\n\n${desc}`);
 }
 
-// ─── Download handler (original logic + quality buttons) ─────────────────────
-async function handleDownload(conn, from, mek, args, prefix) {
+// ─── Language picker ─────────────────────────────────────────────────────────
+async function sendLangPicker(conn, from, mek, prefix, url, quality) {
+    const tail = url ? ` ${url}${quality ? ' ' + quality : ''}` : '';
+    const buttons = buildButtons([
+        { text: '🇱🇰 සිංහල', id: `${prefix}yt lang si${tail}` },
+        { text: '🇬🇧 English', id: `${prefix}yt lang en${tail}` },
+        { text: '🇮🇳 தமிழ்', id: `${prefix}yt lang ta${tail}` }
+    ]);
+    return sendWithButtons(conn, from, mek, { text: `${T.si.pick}\n\n${T.en.pick}\n\n${T.ta.pick}` }, buttons);
+}
+
+// ─── Parse the sasa-dev-api reply (JSON with a link  OR  the raw video file) ──
+function pickFirst(obj, keys) {
+    for (const k of keys) if (obj && typeof obj[k] === 'string' && obj[k]) return obj[k];
+    return null;
+}
+function parseApiBody(res) {
+    const ct = String(res.headers['content-type'] || '').toLowerCase();
+    const buf = Buffer.from(res.data);
+    if (/video|octet-stream|mp4/.test(ct) && !/json/.test(ct) && buf.length > 5000) {
+        return { buffer: buf, raw: true };
+    }
+    let json = null;
+    try { json = JSON.parse(buf.toString('utf8')); } catch (_) {}
+    if (!json) return { error: `unexpected response (${ct || 'no content-type'}, ${buf.length} bytes)` };
+    if (json.status === false || json.success === false || json.error) {
+        return { error: json.error || json.message || JSON.stringify(json).slice(0, 300) };
+    }
+    const d = (json.result && typeof json.result === 'object' ? json.result : null)
+        || (json.data && typeof json.data === 'object' ? json.data : null) || json;
+    const link = pickFirst(d, ['download_url', 'downloadUrl', 'direct_url', 'dl_url', 'url', 'link', 'mp4', 'video'])
+        || pickFirst(json, ['download_url', 'downloadUrl', 'url', 'link']);
+    return {
+        link,
+        title: pickFirst(d, ['title', 'name']) || pickFirst(json, ['title']),
+        quality: pickFirst(d, ['quality', 'resolution']),
+        json
+    };
+}
+
+async function callMp4Api(videoUrl, quality) {
+    // some APIs want "720p", some "720" — try the given form first, then the other one
+    const forms = [quality, quality.replace(/p$/i, '')];
+    let lastErr = null;
+    for (const q of forms) {
+        try {
+            const res = await axios.get(MP4_API_BASE, {
+                params: { apikey: MP4_API_KEY, url: videoUrl, quality: q, raw: 1 },
+                timeout: 90000,
+                responseType: 'arraybuffer',
+                maxContentLength: Infinity,
+                maxBodyLength: Infinity,
+                validateStatus: () => true,
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' }
+            });
+            if (res.status >= 400) {
+                lastErr = `HTTP ${res.status}: ${Buffer.from(res.data).toString('utf8').slice(0, 200)}`;
+                continue;
+            }
+            const parsed = parseApiBody(res);
+            if (parsed.error) { lastErr = parsed.error; continue; }
+            if (!parsed.raw && !parsed.link) { lastErr = `no link: ${JSON.stringify(parsed.json).slice(0, 300)}`; continue; }
+            return parsed;
+        } catch (e) {
+            lastErr = e.code || e.message;
+        }
+    }
+    return { error: lastErr || 'unknown error' };
+}
+
+// ─── Download handler ────────────────────────────────────────────────────────
+async function handleDownload(conn, from, mek, args, prefix, m) {
+    const sender = senderOf(mek, m);
     const videoUrl = args[0];
     const quality = QUALITIES.includes((args[1] || '').toLowerCase())
         ? args[1].toLowerCase()
         : DEFAULT_QUALITY;
-    const alreadyTried = (args[2] || '').split(',').map(s => s.trim()).filter(Boolean);
+    const alreadyTried = (args[2] || '').split(',').map(x => x.trim()).filter(Boolean);
 
-    const statusMsg = await conn.sendMessage(from, { text: `🔎 ${bold('Fetching')} (${quality})... 🎬` }, { quoted: mek });
+    // first time → ask for the language, then continue with the same link
+    if (!userLang.has(sender)) return sendLangPicker(conn, from, mek, prefix, videoUrl, quality);
+    const L = tr(conn, sender);
+
+    const statusMsg = await conn.sendMessage(from, { text: L.fetching(quality) }, { quoted: mek });
     const editStatus = (text) => conn.sendMessage(from, { text, edit: statusMsg.key });
 
-    let apiData = null;
-    let apiDebug = null;
-    try {
-        const res = await axios.get(MP4_API_BASE, {
-            params: { url: videoUrl, quality, api_key: MP4_API_KEY },
-            timeout: 60000
-        });
-        apiData = res.data;
-        apiDebug = JSON.stringify(apiData).slice(0, 500);
-        console.log('[yt] API raw response:', apiDebug);
-    } catch (e) {
-        apiDebug = e.response
-            ? `HTTP ${e.response.status}: ${JSON.stringify(e.response.data).slice(0, 300)}`
-            : e.message;
-        console.log('[yt] API error:', apiDebug);
-        return editStatus(`❌ ${bold('Download failed')}\n\n_debug: ${apiDebug}_`);
+    const api = await callMp4Api(videoUrl, quality);
+    if (api.error) {
+        console.log('[yt] API error:', api.error);
+        return editStatus(`${L.failed}\n\n_${String(api.error).slice(0, 200)}_`);
     }
 
-    if (apiData?.status !== true || apiData?.data?.status !== true) {
-        return editStatus(`❌ ${bold('API returned a failure status')}\n\n_debug: ${apiDebug}_`);
+    let videoBuffer = api.buffer || null;
+    const title = api.title || 'YouTube Video';
+    const deliveredQuality = api.quality || quality;
+
+    if (!videoBuffer) {
+        if (!api.link) return editStatus(L.noLink);
+        await editStatus(L.downloading);
+        try {
+            const videoRes = await axios.get(api.link, {
+                responseType: 'arraybuffer',
+                timeout: 180000,
+                maxContentLength: Infinity,
+                maxBodyLength: Infinity
+            });
+            videoBuffer = Buffer.from(videoRes.data);
+        } catch (e) {
+            return editStatus(`${L.failed}\n\n_${e.message}_`);
+        }
     }
 
-    const result = apiData.data;
-    const downloadUrl = result.download_url || result.direct_url;
-    const title = result.title || 'YouTube Video';
-    const deliveredQuality = result.quality || quality;
+    if (!videoBuffer || videoBuffer.length < 1000) return editStatus(L.tooSmall);
 
-    if (!downloadUrl) {
-        return editStatus(`❌ ${bold('No download link in response')}\n\n_debug: ${apiDebug}_`);
-    }
+    await editStatus(L.sending);
 
-    await editStatus(`📥 ${bold('Downloading')}... 🎬`);
-
-    const videoRes = await axios.get(downloadUrl, {
-        responseType: 'arraybuffer',
-        timeout: 180000,
-        maxContentLength: Infinity,
-        maxBodyLength: Infinity
-    });
-    const videoBuffer = Buffer.from(videoRes.data);
-
-    if (!videoBuffer || videoBuffer.length < 1000) {
-        return editStatus(`❌ ${bold('Downloaded file is empty or too small')}`);
-    }
-
+    const sizeMb = (videoBuffer.length / 1048576).toFixed(1);
     const caption =
-        `🎬 ${bold('Now Downloaded')} 🎬\n\n` +
-        `🎶 ${bold('Title')}   : ${title}\n` +
-        `📶 ${bold('Quality')} : ${deliveredQuality}\n\n` +
+        `🎬 ${bold(L.done)} 🎬\n\n` +
+        `🎶 ${bold(L.title)}   : ${title}\n` +
+        `📶 ${bold(L.quality)} : ${deliveredQuality}\n` +
+        `📦 ${bold(L.size)}    : ${sizeMb} MB\n\n` +
         `🔗 ${videoUrl}`;
 
-    const triedSoFar = [...new Set([...alreadyTried, deliveredQuality])];
-    const remainingQualities = QUALITIES.filter(q => !triedSoFar.includes(q));
+    const triedSoFar = [...new Set([...alreadyTried, quality, deliveredQuality])];
+    const remaining = QUALITIES.filter(q => !triedSoFar.includes(q));
+    const buttons = buildButtons([
+        ...remaining.map(q => ({ text: `📶 ${q}`, id: `${prefix}yt ${videoUrl} ${q} ${triedSoFar.join(',')}` })),
+        { text: `📦 ${L.info}`, id: `${prefix}yt info ${videoUrl}` },
+        { text: `🖼️ ${L.thumb}`, id: `${prefix}yt thumbnail ${videoUrl}` },
+        { text: `🌐 ${L.change}`, id: `${prefix}yt lang` }
+    ]);
 
-    // Quality buttons + related navigation
-    const buttons = remainingQualities.map(q => ({
-        buttonId: `${prefix}yt ${videoUrl} ${q} ${triedSoFar.join(',')}`,
-        buttonText: { displayText: `📶 ${q}` },
-        type: 1
-    }));
-    // add info/thumbnail navigation
-    buttons.push(
-        { buttonId: `${prefix}yt info ${videoUrl}`, buttonText: { displayText: '📦 Info' }, type: 1 },
-        { buttonId: `${prefix}yt thumbnail ${videoUrl}`, buttonText: { displayText: '🖼️ Thumbnail' }, type: 1 }
-    );
-
-    const videoContent = {
-        video: videoBuffer,
-        mimetype: 'video/mp4',
-        caption
-    };
-    if (buttons.length) {
-        videoContent.footer = FOOTER;
-        videoContent.buttons = buttons;
-        videoContent.headerType = 4;
-    }
+    const asDoc = videoBuffer.length > MAX_VIDEO_BYTES;
+    const content = asDoc
+        ? { document: videoBuffer, mimetype: 'video/mp4', fileName: `${title.replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'video'}.mp4`, caption }
+        : { video: videoBuffer, mimetype: 'video/mp4', caption };
 
     try {
-        await conn.sendMessage(from, videoContent, { quoted: mek });
+        await sendWithButtons(conn, from, mek, content, buttons);
     } catch (sendErr) {
-        console.log('[yt] video+buttons send failed, falling back =>', sendErr.message);
-        await conn.sendMessage(from, { video: videoBuffer, mimetype: 'video/mp4', caption }, { quoted: mek });
+        console.log('[yt] send failed, retry plain =>', sendErr.message);
+        await conn.sendMessage(from, content, { quoted: mek });
     }
 
-    await editStatus(`✅ ${bold('Sent')}!`);
+    await editStatus(L.sent);
 }
 
 // ─── Subcommand Map ──────────────────────────────────────────────────────────
@@ -558,37 +653,47 @@ function helpText(prefix) {
 // ─── Main Command ────────────────────────────────────────────────────────────
 cmd({
     pattern: 'yt',
-    desc: 'YouTube Toolkit — download, thumbnails, metadata, channel info, generators & more',
+    desc: 'YouTube Toolkit — download (සිංහල / English / தமிழ்), thumbnails, metadata, channel info & more',
     category: 'download',
     react: '🎬',
     filename: __filename
 },
 async (conn, mek, m, { from, reply, args, prefix }) => {
     try {
+        const sender = senderOf(mek, m);
+
         if (!args || args.length === 0) {
-            return replyText(conn, from, mek, helpText(prefix));
+            if (!userLang.has(sender)) return sendLangPicker(conn, from, mek, prefix);
+            return replyText(conn, from, mek, tr(conn, sender).usage(prefix) + '\n\n' + helpText(prefix));
         }
 
         const first = args[0].toLowerCase();
+
+        // .yt lang [si|en|ta] [url] [quality]
+        if (first === 'lang' || first === 'language') {
+            const code = (args[1] || '').toLowerCase();
+            if (!LANGS[code]) return sendLangPicker(conn, from, mek, prefix);
+            userLang.set(sender, code);
+            await replyText(conn, from, mek, T[code].langSet(LANGS[code]));
+            if (args[2] && isYoutubeUrl(args[2])) {
+                return handleDownload(conn, from, mek, args.slice(2), prefix, m);
+            }
+            return;
+        }
 
         if (first === 'help' || first === 'menu') {
             return replyText(conn, from, mek, helpText(prefix));
         }
 
         if (SUBCOMMANDS[first]) {
-            const handler = SUBCOMMANDS[first];
-            const subArgs = args.slice(1);
-            return handler(conn, from, mek, subArgs, prefix);
+            return SUBCOMMANDS[first](conn, from, mek, args.slice(1), prefix);
         }
 
         if (isYoutubeUrl(args[0])) {
-            return handleDownload(conn, from, mek, args, prefix);
+            return handleDownload(conn, from, mek, args, prefix, m);
         }
 
-        return replyText(conn, from, mek,
-            `❌ ${bold('Unknown command')}\n\n` +
-            `Send ${prefix}yt help to see all available commands.`
-        );
+        return replyText(conn, from, mek, userLang.has(sender) ? tr(conn, sender).invalid : T.en.invalid);
 
     } catch (e) {
         console.error('[yt] Error:', e);
