@@ -2137,6 +2137,7 @@ async function Pair(number, res = null) {
                     if (type === 'documentMessage') return mek.message.documentMessage?.caption || '';
                     if (type === 'buttonsResponseMessage') return mek.message.buttonsResponseMessage?.selectedButtonId || '';
                     if (type === 'templateButtonReplyMessage') return mek.message.templateButtonReplyMessage?.selectedId || '';
+                    if (type === 'listResponseMessage') return mek.message.listResponseMessage?.singleSelectReply?.selectedRowId || '';
                     if (type === 'interactiveResponseMessage') {
                         try { return JSON.parse(mek.message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson)?.id || ''; }
                         catch { return ''; }
