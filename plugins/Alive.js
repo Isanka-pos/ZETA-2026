@@ -81,7 +81,7 @@ async (conn, mek, m, { from, reply }) => {
 ┃  🌐 *MODE*    : ${mode}
 ┃  ⏱️ *UPTIME*  : ${uptime}
 ┃  💾 *RAM*     : ${ram} MB
-┃  🚀 *STATUS*  : *𝑶𝒏𝒍𝒊𝒏𝒆 තමා බන් 🤌*
+┃  🚀 *STATUS*  : *𝑶𝒏𝒍𝒊𝒏𝒆 🤍*
 ┃
 ╰━━━━━━━━━━━━━━━━━━━━━━╯
 
@@ -91,7 +91,7 @@ async (conn, mek, m, { from, reply }) => {
 > ⚡ *ZETA MINI IS READY*
 > 💀 *FAST • SMART • POWERFUL*
 
-> *https://zeta-mod-9b8e39455dab.herokuapp.com/*
+> *https://zeta-md-production.up.railway.app*
 `.trim();
         }
 
@@ -106,7 +106,7 @@ async (conn, mek, m, { from, reply }) => {
                     isForwarded: true,
                     forwardedNewsletterMessageInfo: {
                         newsletterJid: '120363184478475541@newsletter',
-                        newsletterName: 'ZETA MINI',
+                        newsletterName: 'ᴢᴇᴛᴀ ᴍɪɴɪ 🤍',
                         serverMessageId: -1
                     }
                 }
