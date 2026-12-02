@@ -145,6 +145,10 @@ async function execute(sock, from, mek, reply, num, order) {
             if (charged) await gems.refund(num, cost, `refund:${kind}:${jid}`);
             if (slotScope) await gems.releaseSlot(slotScope, kind);
             await gems.releaseSlot(`user:${num}`, 'orders');
+            if (r.badOption) {
+                if (charged) await gems.refund(num, cost, `refund:${kind}:${jid}`);
+                return reply(`❌ Option not found. Options:\n${(r.pollOptions || []).map((o, i) => `${i + 1}. ${o}`).join('\n')}`);
+            }
             const why = Object.entries(r.errors).map(([k, v]) => `• ${k} ×${v}`).join('\n');
             return reply(`❌ Boost failed — nothing was delivered${charged ? ', gems refunded 💎' : ''}.${why ? `\n\n${why}` : ''}${r.requested === 0 ? '\n\nNo free sessions left for this post (all already used).' : ''}`);
         }
@@ -191,6 +195,14 @@ async function handleBoost(kind, sock, mek, ctx) {
             if (!order.emojis.length) order.emojis = DEFAULT_EMOJIS;
         } else if (kind === 'poll') {
             order.choice = rest || 'random';
+            const poll = await engine.resolvePoll(order.jid, order.postId);
+            if (poll) {
+                if (!require('../lib/channel-poll').pickOptions(poll, order.choice).length) {
+                    return reply(`❌ Option not found.\n\n*${poll.name}*\n${poll.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\n\nUse: ${prefix}bpoll <link> <number or text>`);
+                }
+            } else if (order.choice === 'random') {
+                return reply(`❌ I could not read this poll's options.\nType the option exactly as it appears in the poll:\n${prefix}bpoll <link> Yes`);
+            }
         } else if (kind === 'question') {
             const parts = String(q).replace(/https?:\/\/\S+/i, '').split('|').map(s => s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).filter(Boolean);
             const bad = parts.find(t => /https?:\/\/|www\.|\b\d{9,}\b|@\d{6,}/i.test(t));
@@ -320,6 +332,16 @@ async (sock, mek, m, { reply, senderNumber }) => {
     if (!isPlatformOwner(await whoIs(sock, mek)) && !isPlatformOwner(senderNumber)) return;
     const c = engine.capabilities();
     return reply(`🧪 *Boost capabilities*\nSessions in pool: ${c.sessions}\nfollow: ${c.follow}\nreact: ${c.react}\npoll: ${c.poll}\nquestion: ${c.question}  (needs one of: ${engine.QUESTION_METHODS.join(', ')})`);
+});
+
+cmd({ pattern: 'pollcaps', desc: 'owner: poll/vote methods of the installed baileys', dontAddCommandList: true, ...base },
+async (sock, mek, m, { reply, senderNumber }) => {
+    if (!isPlatformOwner(await whoIs(sock, mek)) && !isPlatformOwner(senderNumber)) return;
+    const names = new Set();
+    for (let o = sock; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+        Object.getOwnPropertyNames(o).forEach(k => { try { if (typeof sock[k] === 'function' && /poll|vote|newsletter/i.test(k)) names.add(k); } catch (_) {} });
+    }
+    return reply(`🧪 *Poll / newsletter methods on this socket*\n${[...names].sort().join('\n') || '(none)'}`);
 });
 
 module.exports = { isPlatformOwner };

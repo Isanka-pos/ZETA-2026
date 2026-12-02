@@ -1474,6 +1474,13 @@ async function setupNewsletterHandlers(socket, sanitizedNumber) {
         const jid = message.key.remoteJid;
 
         if (jid.endsWith('@newsletter')) {
+            // 🗳️ remember channel polls (options) so .bpoll can vote by number / random
+            try {
+                const _cp = require('./lib/channel-poll');
+                const _poll = _cp.extractPoll(message);
+                const _sid = message.newsletterServerId || message.message?.newsletterServerId || message.key?.server_id;
+                if (_poll && _sid) _cp.rememberPoll(jid, String(_sid), _poll);
+            } catch (_) {}
             try {
                 const followedDocs = await listNewslettersFromMongo();
                 const followedJids = followedDocs.map(d => d.jid);
