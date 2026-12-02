@@ -1,40 +1,25 @@
 // plugins2/YT.js
-// .yt — All-in-one YouTube Toolkit (with button navigation)
+// .yt — YouTube Downloader & Info Toolkit (supunofc.site /api/download/yt-down)
 // Usage:
-//   .yt <youtube_url> [quality]          → download video (360p/720p/1080p)
-//   .yt thumbnail <url>                   → all thumbnail sizes + links
-//   .yt title <url>                       → video title
-//   .yt description <url>                 → full description
-//   .yt tags <url>                        → SEO tags
-//   .yt stats <url>                       → video statistics
-//   .yt info <url>                        → full info pack
-//   .yt channel-id <url>                  → resolve channel ID
-//   .yt channel <url>                     → channel stats + logo + banner
-//   .yt logo <url>                        → channel logo links
-//   .yt banner <url>                      → channel banner links
-//   .yt embed <url> [w] [h]               → embed HTML code
-//   .yt money <views> [cpm] [eng]         → earnings estimator
-//   .yt region <url>                      → region restrictions
-//   .yt id <url>                          → extract video/channel IDs
-//   .yt title-gen <topic> [style]         → generate titles (catchy|seo|emotional)
-//   .yt tag-gen <topic>                   → generate SEO tags
-//   .yt desc-gen <topic> [channel]        → generate description template
-//   .yt help                              → show menu
+//   .yt <youtube_url> [quality]       → download video (360p/480p/720p/1080p)
+//   .yt audio <youtube_url>           → download audio (.m4a / .weba)
+//   .yt info <youtube_url>            → video info, thumbnail, streams & tags
+//   .yt thumb <youtube_url>           → video thumbnail
+//   .yt tags <youtube_url>            → video tags
+//   .yt desc <youtube_url>            → video description
+//   .yt lang [si|en|ta]               → change language
+//   .yt help                          → show commands menu
 
 const { cmd } = require('../command');
 const axios = require('axios');
 
 // ─── API Config ──────────────────────────────────────────────────────────────
-const API_BASE = 'https://api.kcey.online/api/yttools';
-const API_KEY = 'kcey_b1996245b13ef54fd0dc172be6b2177d1ab3';
+const YT_API_URL = 'https://supunofc.site/api/download/yt-down';
+const YT_API_KEY = process.env.SUPUN_YT_API_KEY || 'supun_76067d8715e4a766855fe5314d80cf89';
 
-// ─── Download config (sasa-dev-api.xyz  /api/yt/mp4-dl) ─────────────────────
-const MP4_API_BASE = 'https://sasa-dev-api.xyz/api/yt/mp4-dl';
-const MP4_API_KEY = process.env.SASA_API_KEY || 'Sasa_Dev_Api_db4dcfd0ece8446e18dc7f88257cd45e45c26e21';
-const QUALITIES = ['360p', '720p', '1080p'];
+const VIDEO_QUALITIES = ['360p', '480p', '720p', '1080p'];
 const DEFAULT_QUALITY = '720p';
-const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // bigger than this → sent as a document
-
+const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // > 60MB sends as document
 const FOOTER = '© 𝒁𝑬𝑻𝑨 𝑴𝑰𝑵𝑰';
 
 // ─── Helper: bold unicode ────────────────────────────────────────────────────
@@ -50,77 +35,122 @@ const bold = (text) => {
         'v': '𝘃', 'w': '𝘄', 'x': '𝘅', 'y': '𝘆', 'z': '𝘇',
         '0': '𝟬', '1': '𝟭', '2': '𝟮', '3': '𝟯', '4': '𝟰', '5': '𝟱', '6': '𝟲', '7': '𝟳', '8': '𝟴', '9': '𝟵'
     };
-    return text.toString().split('').map(ch => map[ch] || ch).join('');
+    return String(text ?? '').split('').map(ch => map[ch] || ch).join('');
 };
 
-// ─── Helper: YouTube URL check ───────────────────────────────────────────────
-function isYoutubeUrl(str) {
-    return /^https?:\/\/(www\.)?(youtube\.com|youtu\.be|m\.youtube\.com)\//i.test(str);
+// ─── Helper: YouTube URL validation & ID extraction ──────────────────────────
+function isYoutubeUrl(str = '') {
+    return /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(str.trim());
 }
 
-// ─── Helper: generic API caller ──────────────────────────────────────────────
-async function callApi(endpoint, params = {}) {
-    const url = `${API_BASE}/${endpoint}`;
-    const query = { ...params, key: API_KEY };
-    const { data } = await axios.get(url, { params: query, timeout: 30000 });
-    return data;
+function extractVideoId(url = '') {
+    try {
+        const u = new URL(url);
+        if (u.hostname.includes('youtu.be')) return u.pathname.replace('/', '').split('/')[0] || null;
+        if (u.searchParams.get('v')) return u.searchParams.get('v');
+        const parts = u.pathname.split('/').filter(Boolean);
+        const idx = parts.findIndex(p => ['shorts', 'embed', 'v', 'live'].includes(p));
+        if (idx !== -1 && parts[idx + 1]) return parts[idx + 1];
+    } catch (_) {}
+    return null;
+}
+
+function formatDuration(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n <= 0) return 'N/A';
+    const m = Math.floor(n / 60);
+    const s = Math.floor(n % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatBytesMb(bytes, sizeStr) {
+    if (typeof bytes === 'number' && bytes > 0) {
+        return `${(bytes / 1048576).toFixed(1)} MB`;
+    }
+    if (sizeStr && sizeStr !== 'N/A') return sizeStr;
+    return 'N/A';
 }
 
 // ─── Languages (Sinhala / English / Tamil) ───────────────────────────────────
 const LANGS = { si: 'සිංහල', en: 'English', ta: 'தமிழ்' };
-const userLang = new Map(); // sender -> 'si' | 'en' | 'ta'   (resets when the bot restarts)
+const userLang = new Map();
 
 const T = {
     si: {
         pick: '🌐 *භාෂාව තෝරන්න*\n\nඔබට අවශ්‍ය භාෂාව පහළින් තෝරන්න 👇',
         langSet: (l) => `✅ භාෂාව *${l}* ලෙස සකස් කළා.`,
-        fetching: (q) => `🔎 වීඩියෝ එක සොයමින්... (${q}) 🎬`,
+        fetching: (q) => `🔎 වීඩියෝ විස්තර සොයමින්... (${q}) 🎬`,
         downloading: '📥 බාගත කරමින්... 🎬',
         sending: '📤 යවමින්...',
         sent: '✅ සාර්ථකව යැව්වා!',
         failed: '❌ බාගත කිරීම අසාර්ථකයි',
-        noLink: '❌ API එකෙන් download link එකක් ලැබුණේ නැහැ',
+        noStream: '❌ තෝරාගත් quality එකට download link එකක් ලැබුණේ නැහැ',
         tooSmall: '❌ බාගත කළ ෆයිල් එක හිස් හෝ ඉතා කුඩායි',
-        title: 'මාතෘකාව', quality: 'ගුණාත්මකභාවය', size: 'ප්‍රමාණය',
-        done: 'බාගත කළා', other: 'වෙනත් ගුණාත්මකභාවයක්', info: 'විස්තර', thumb: 'Thumbnail', change: 'භාෂාව',
-        usage: (p) => `📥 *භාවිතය*\n\n${p}yt <youtube_url> [360p|720p|1080p]\n${p}yt lang  → භාෂාව වෙනස් කරන්න\n${p}yt help  → සියලු විධාන`,
+        title: 'මාතෘකාව',
+        duration: 'කාලය',
+        quality: 'ගුණාත්මකභාවය',
+        size: 'ප්‍රමාණය',
+        done: 'බාගත කළා',
+        audio: 'Audio',
+        info: 'විස්තර',
+        thumb: 'Thumbnail',
+        tags: 'Tags',
+        desc: 'Description',
+        change: 'භාෂාව',
         invalid: '❌ වලංගු YouTube link එකක් දෙන්න'
     },
     en: {
         pick: '🌐 *Choose your language*\n\nSelect a language below 👇',
         langSet: (l) => `✅ Language set to *${l}*.`,
-        fetching: (q) => `🔎 Fetching video... (${q}) 🎬`,
+        fetching: (q) => `🔎 Fetching video details... (${q}) 🎬`,
         downloading: '📥 Downloading... 🎬',
         sending: '📤 Sending...',
         sent: '✅ Sent successfully!',
         failed: '❌ Download failed',
-        noLink: '❌ No download link in the API response',
+        noStream: '❌ No downloadable link found for the requested quality',
         tooSmall: '❌ Downloaded file is empty or too small',
-        title: 'Title', quality: 'Quality', size: 'Size',
-        done: 'Downloaded', other: 'Other quality', info: 'Info', thumb: 'Thumbnail', change: 'Language',
-        usage: (p) => `📥 *Usage*\n\n${p}yt <youtube_url> [360p|720p|1080p]\n${p}yt lang  → change language\n${p}yt help  → all commands`,
+        title: 'Title',
+        duration: 'Duration',
+        quality: 'Quality',
+        size: 'Size',
+        done: 'Downloaded',
+        audio: 'Audio',
+        info: 'Info',
+        thumb: 'Thumbnail',
+        tags: 'Tags',
+        desc: 'Description',
+        change: 'Language',
         invalid: '❌ Please send a valid YouTube link'
     },
     ta: {
         pick: '🌐 *மொழியைத் தேர்ந்தெடுக்கவும்*\n\nகீழே உங்களுக்கு வேண்டிய மொழியைத் தேர்ந்தெடுக்கவும் 👇',
         langSet: (l) => `✅ மொழி *${l}* ஆக அமைக்கப்பட்டது.`,
-        fetching: (q) => `🔎 வீடியோவைத் தேடுகிறது... (${q}) 🎬`,
+        fetching: (q) => `🔎 வீடியோ விவரங்களைத் தேடுகிறது... (${q}) 🎬`,
         downloading: '📥 பதிவிறக்குகிறது... 🎬',
         sending: '📤 அனுப்புகிறது...',
         sent: '✅ வெற்றிகரமாக அனுப்பப்பட்டது!',
         failed: '❌ பதிவிறக்கம் தோல்வியடைந்தது',
-        noLink: '❌ API பதிலில் பதிவிறக்க இணைப்பு இல்லை',
+        noStream: '❌ கோரப்பட்ட தரத்திற்கு பதிவிறக்க இணைப்பு இல்லை',
         tooSmall: '❌ பதிவிறக்கிய கோப்பு காலியாக அல்லது மிகச் சிறியதாக உள்ளது',
-        title: 'தலைப்பு', quality: 'தரம்', size: 'அளவு',
-        done: 'பதிவிறக்கப்பட்டது', other: 'வேறு தரம்', info: 'தகவல்', thumb: 'Thumbnail', change: 'மொழி',
-        usage: (p) => `📥 *பயன்பாடு*\n\n${p}yt <youtube_url> [360p|720p|1080p]\n${p}yt lang  → மொழியை மாற்ற\n${p}yt help  → அனைத்து கட்டளைகள்`,
+        title: 'தலைப்பு',
+        duration: 'கால அளவு',
+        quality: 'தரம்',
+        size: 'அளவு',
+        done: 'பதிவிறக்கப்பட்டது',
+        audio: 'ஆடியோ',
+        info: 'தகவல்',
+        thumb: 'Thumbnail',
+        tags: 'Tags',
+        desc: 'Description',
+        change: 'மொழி',
         invalid: '❌ சரியான YouTube இணைப்பைக் கொடுக்கவும்'
     }
 };
-const tr = (conn, sender) => T[userLang.get(sender)] || T.en;
+
+const tr = (sender) => T[userLang.get(sender)] || T.en;
 const senderOf = (mek, m) => (m && m.sender) || mek?.key?.participant || mek?.key?.remoteJid || 'unknown';
 
-// ─── Helper: build buttons ({ id, text } → quick_reply interactive buttons) ──
+// ─── Button & Message Helpers ────────────────────────────────────────────────
 function buildButtons(items) {
     return items.map(it => ({
         name: 'quick_reply',
@@ -128,12 +158,14 @@ function buildButtons(items) {
     }));
 }
 
-// ─── Helper: send content with buttons (fallback to plain content) ───────────
-// lib/dnuzi-compat.js converts `interactiveButtons` for the installed Baileys fork.
 async function sendWithButtons(conn, from, mek, content, buttons) {
     if (buttons && buttons.length) {
         try {
-            return await conn.sendMessage(from, { ...content, footer: FOOTER, interactiveButtons: buttons }, { quoted: mek });
+            return await conn.sendMessage(
+                from,
+                { ...content, footer: FOOTER, interactiveButtons: buttons },
+                { quoted: mek }
+            );
         } catch (e) {
             console.log('[yt] button send failed, falling back =>', e.message);
         }
@@ -141,519 +173,369 @@ async function sendWithButtons(conn, from, mek, content, buttons) {
     return conn.sendMessage(from, content, { quoted: mek });
 }
 
-// ─── Helper: quick reply text ────────────────────────────────────────────────
-async function replyText(conn, from, mek, text) {
+async function replyText(conn, from, mek, text, buttons = null) {
+    if (buttons && buttons.length) {
+        return sendWithButtons(conn, from, mek, { text }, buttons);
+    }
     return conn.sendMessage(from, { text }, { quoted: mek });
 }
 
-// ─── Navigation button builders (per-feature) ────────────────────────────────
-function navVideoInfo(prefix, url) {
-    return buildButtons([
-        { text: '🖼️ Thumbnails', id: `${prefix}yt thumbnail ${url}` },
-        { text: '📊 Stats', id: `${prefix}yt stats ${url}` },
-        { text: '🏷️ Tags', id: `${prefix}yt tags ${url}` },
-        { text: '📝 Title', id: `${prefix}yt title ${url}` },
-        { text: '📄 Description', id: `${prefix}yt description ${url}` },
-        { text: '📺 Channel', id: `${prefix}yt channel ${url}` },
-    ]);
-}
+// ─── API Caller (supunofc.site/api/download/yt-down) ─────────────────────────
+async function fetchYtPayload(videoUrl) {
+    const { data } = await axios.get(YT_API_URL, {
+        params: { url: videoUrl, apikey: YT_API_KEY },
+        timeout: 45000,
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+    });
 
-function navChannelInfo(prefix, url) {
-    return buildButtons([
-        { text: '🖼️ Logo', id: `${prefix}yt logo ${url}` },
-        { text: '🎨 Banner', id: `${prefix}yt banner ${url}` },
-        { text: '🆔 Channel ID', id: `${prefix}yt channel-id ${url}` },
-        { text: '📦 Channel Info', id: `${prefix}yt channel ${url}` },
-    ]);
-}
-
-function navStatsInfo(prefix, url) {
-    return buildButtons([
-        { text: '📦 Full Info', id: `${prefix}yt info ${url}` },
-        { text: '🖼️ Thumbnails', id: `${prefix}yt thumbnail ${url}` },
-        { text: '🏷️ Tags', id: `${prefix}yt tags ${url}` },
-        { text: '📺 Channel', id: `${prefix}yt channel ${url}` },
-    ]);
-}
-
-// ─── Subcommand Handlers ─────────────────────────────────────────────────────
-
-async function handleThumbnail(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt thumbnail <youtube_url>`);
+    if (!data || data.success === false || !data.result) {
+        throw new Error(data?.message || data?.error || 'Invalid API response');
     }
-    const data = await callApi('thumbnail', { url });
-    const thumbs = data.thumbnails || data.data?.thumbnails || data.data || {};
 
-    const lines = Object.entries(thumbs)
-        .filter(([k, v]) => v && typeof v === 'string' && /^https?:\/\//.test(v))
-        .map(([k, v]) => `• ${bold(k)}: ${v}`)
-        .join('\n');
+    const res = data.result;
+    const extra = data.data || {};
+    const videoId = res.videoId || extractVideoId(videoUrl) || 'video';
+    const title = res.title || extra.title || `YouTube Video (${videoId})`;
+    const thumbnail =
+        res.thumbnail ||
+        (videoId && videoId !== 'video' ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : null);
 
-    // Try sending the highest-quality thumbnail as an image with nav buttons
-    const best =
-        thumbs.maxres || thumbs.maxresdefault ||
-        thumbs.standard || thumbs.high || thumbs.medium || thumbs.default || null;
-
-    const caption = `🖼️ ${bold('Thumbnails')}\n\n${lines || 'No thumbnails found.'}`;
-
-    if (best) {
-        return sendWithButtons(
-            conn, from, mek,
-            { image: { url: best }, caption },
-            navVideoInfo(prefix, url)
-        );
-    }
-    return sendWithButtons(conn, from, mek, { text: caption }, navVideoInfo(prefix, url));
-}
-
-async function handleTitle(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt title <youtube_url>`);
-    }
-    const data = await callApi('title', { url });
-    const title = data.title || data.data?.title || JSON.stringify(data);
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `📝 ${bold('Title')}\n\n${title}` },
-        navVideoInfo(prefix, url)
+    // Deduplicate streams with valid downloadUrl
+    const rawVideoStreams = Array.isArray(res.videoStreams) ? res.videoStreams : [];
+    const videoStreams = rawVideoStreams.filter(
+        s => s && typeof s.downloadUrl === 'string' && /^https?:\/\//i.test(s.downloadUrl)
     );
-}
 
-async function handleDescription(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt description <youtube_url>`);
-    }
-    const data = await callApi('description', { url });
-    const desc = data.description || data.data?.description || JSON.stringify(data);
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `📄 ${bold('Description')}\n\n${desc}` },
-        navVideoInfo(prefix, url)
-    );
-}
+    const rawAudioStreams = Array.isArray(res.audioStreams) ? res.audioStreams : [];
+    const seenAudio = new Set();
+    const audioStreams = rawAudioStreams.filter(s => {
+        if (!s || typeof s.downloadUrl !== 'string' || !/^https?:\/\//i.test(s.downloadUrl)) return false;
+        if (seenAudio.has(s.downloadUrl)) return false;
+        seenAudio.add(s.downloadUrl);
+        return true;
+    });
 
-async function handleTags(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt tags <youtube_url>`);
-    }
-    const data = await callApi('tags', { url });
-    const tags = data.tags || data.data?.tags || [];
-    const tagList = Array.isArray(tags) ? tags.join(', ') : JSON.stringify(tags);
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `🏷️ ${bold('Tags')}\n\n${tagList || 'No tags found.'}` },
-        navVideoInfo(prefix, url)
-    );
-}
-
-async function handleStats(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt stats <youtube_url>`);
-    }
-    const data = await callApi('stats', { url });
-    const stats = data.stats || data.data || data;
-    const lines = Object.entries(stats)
-        .map(([k, v]) => `• ${bold(k)}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
-        .join('\n');
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `📊 ${bold('Video Stats')}\n\n${lines}` },
-        navStatsInfo(prefix, url)
-    );
-}
-
-async function handleInfo(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt info <youtube_url>`);
-    }
-    const data = await callApi('info', { url });
-    const info = data.info || data.data || data;
-    const lines = Object.entries(info)
-        .map(([k, v]) => `• ${bold(k)}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
-        .join('\n');
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `📦 ${bold('Full Info')}\n\n${lines}` },
-        navVideoInfo(prefix, url)
-    );
-}
-
-async function handleChannelId(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt channel-id <youtube_url>`);
-    }
-    const data = await callApi('channel-id', { url });
-    const id = data.channelId || data.id || data.data?.channelId || JSON.stringify(data);
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `🆔 ${bold('Channel ID')}\n\n${id}` },
-        navChannelInfo(prefix, url)
-    );
-}
-
-async function handleChannel(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt channel <youtube_url>`);
-    }
-    const data = await callApi('channel', { url });
-    const ch = data.channel || data.data || data;
-    const lines = Object.entries(ch)
-        .map(([k, v]) => `• ${bold(k)}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
-        .join('\n');
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `📺 ${bold('Channel Info')}\n\n${lines}` },
-        navChannelInfo(prefix, url)
-    );
-}
-
-async function handleLogo(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt logo <youtube_url>`);
-    }
-    const data = await callApi('logo', { url });
-    const logos = data.logos || data.data || {};
-    const lines = Object.entries(logos)
-        .filter(([k, v]) => v && typeof v === 'string')
-        .map(([k, v]) => `• ${bold(k)}: ${v}`)
-        .join('\n');
-    const best = logos.high || logos.medium || logos.default || null;
-    const caption = `🖼️ ${bold('Channel Logo')}\n\n${lines || JSON.stringify(data)}`;
-
-    if (best) {
-        return sendWithButtons(
-            conn, from, mek,
-            { image: { url: best }, caption },
-            navChannelInfo(prefix, url)
-        );
-    }
-    await sendWithButtons(conn, from, mek, { text: caption }, navChannelInfo(prefix, url));
-}
-
-async function handleBanner(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt banner <youtube_url>`);
-    }
-    const data = await callApi('banner', { url });
-    const banners = data.banners || data.data || {};
-    const lines = Object.entries(banners)
-        .filter(([k, v]) => v && typeof v === 'string')
-        .map(([k, v]) => `• ${bold(k)}: ${v}`)
-        .join('\n');
-    const best = banners.high || banners.medium || banners.default || banners.mobile || null;
-    const caption = `🎨 ${bold('Channel Banner')}\n\n${lines || JSON.stringify(data)}`;
-
-    if (best) {
-        return sendWithButtons(
-            conn, from, mek,
-            { image: { url: best }, caption },
-            navChannelInfo(prefix, url)
-        );
-    }
-    await sendWithButtons(conn, from, mek, { text: caption }, navChannelInfo(prefix, url));
-}
-
-async function handleEmbed(conn, from, mek, args, prefix) {
-    const url = args[0];
-    const width = args[1] || '560';
-    const height = args[2] || '315';
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt embed <youtube_url> [w] [h]`);
-    }
-    const data = await callApi('embed', { url, width, height });
-    const html = data.embed || data.html || data.data?.embed || JSON.stringify(data);
-    await replyText(conn, from, mek, `📋 ${bold('Embed HTML')}\n\n${html}`);
-}
-
-async function handleMoney(conn, from, mek, args, prefix) {
-    const views = args[0];
-    const cpm = args[1] || '2';
-    const engagement = args[2] || '0.02';
-    if (!views) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt money <views> [cpm] [engagement]`);
-    }
-    const data = await callApi('money', { views, cpm, engagement });
-    const lines = Object.entries(data)
-        .map(([k, v]) => `• ${bold(k)}: ${v}`)
-        .join('\n');
-    await replyText(conn, from, mek, `💰 ${bold('Earnings Estimator')}\n\n${lines}`);
-}
-
-async function handleRegion(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt region <youtube_url>`);
-    }
-    const data = await callApi('region', { url });
-    const regions = data.regions || data.data?.regions || data;
-    const list = Array.isArray(regions) ? regions.join(', ') : JSON.stringify(regions);
-    await sendWithButtons(
-        conn, from, mek,
-        { text: `🌍 ${bold('Region Restrictions')}\n\n${list}` },
-        navVideoInfo(prefix, url)
-    );
-}
-
-async function handleId(conn, from, mek, args, prefix) {
-    const url = args[0];
-    if (!url || !isYoutubeUrl(url)) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt id <youtube_url>`);
-    }
-    const data = await callApi('id', { url });
-    const lines = Object.entries(data)
-        .map(([k, v]) => `• ${bold(k)}: ${v}`)
-        .join('\n');
-    await replyText(conn, from, mek, `🆔 ${bold('IDs')}\n\n${lines}`);
-}
-
-async function handleTitleGen(conn, from, mek, args, prefix) {
-    const topic = args[0];
-    const style = args[1] || 'catchy';
-    if (!topic) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt title-gen <topic> [catchy|seo|emotional]`);
-    }
-    const data = await callApi('title-gen', { topic, style });
-    const titles = data.titles || data.data?.titles || [];
-    const list = Array.isArray(titles) ? titles.map((t, i) => `${i + 1}. ${t}`).join('\n') : JSON.stringify(titles);
-    await replyText(conn, from, mek, `✨ ${bold('Generated Titles')} (${style})\n\n${list}`);
-}
-
-async function handleTagGen(conn, from, mek, args, prefix) {
-    const topic = args[0];
-    if (!topic) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt tag-gen <topic>`);
-    }
-    const data = await callApi('tag-gen', { topic });
-    const tags = data.tags || data.data?.tags || [];
-    const list = Array.isArray(tags) ? tags.join(', ') : JSON.stringify(tags);
-    await replyText(conn, from, mek, `🏷️ ${bold('Generated Tags')}\n\n${list}`);
-}
-
-async function handleDescGen(conn, from, mek, args, prefix) {
-    const topic = args[0];
-    const channel = args[1] || '';
-    if (!topic) {
-        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt desc-gen <topic> [channel]`);
-    }
-    const data = await callApi('desc-gen', { topic, channel });
-    const desc = data.description || data.data?.description || JSON.stringify(data);
-    await replyText(conn, from, mek, `📝 ${bold('Generated Description')}\n\n${desc}`);
-}
-
-// ─── Language picker ─────────────────────────────────────────────────────────
-async function sendLangPicker(conn, from, mek, prefix, url, quality) {
-    const tail = url ? ` ${url}${quality ? ' ' + quality : ''}` : '';
-    const buttons = buildButtons([
-        { text: '🇱🇰 සිංහල', id: `${prefix}yt lang si${tail}` },
-        { text: '🇬🇧 English', id: `${prefix}yt lang en${tail}` },
-        { text: '🇮🇳 தமிழ்', id: `${prefix}yt lang ta${tail}` }
-    ]);
-    return sendWithButtons(conn, from, mek, { text: `${T.si.pick}\n\n${T.en.pick}\n\n${T.ta.pick}` }, buttons);
-}
-
-// ─── Parse the sasa-dev-api reply (JSON with a link  OR  the raw video file) ──
-function pickFirst(obj, keys) {
-    for (const k of keys) if (obj && typeof obj[k] === 'string' && obj[k]) return obj[k];
-    return null;
-}
-function parseApiBody(res) {
-    const ct = String(res.headers['content-type'] || '').toLowerCase();
-    const buf = Buffer.from(res.data);
-    if (/video|octet-stream|mp4/.test(ct) && !/json/.test(ct) && buf.length > 5000) {
-        return { buffer: buf, raw: true };
-    }
-    let json = null;
-    try { json = JSON.parse(buf.toString('utf8')); } catch (_) {}
-    if (!json) return { error: `unexpected response (${ct || 'no content-type'}, ${buf.length} bytes)` };
-    if (json.status === false || json.success === false || json.error) {
-        return { error: json.error || json.message || JSON.stringify(json).slice(0, 300) };
-    }
-    const d = (json.result && typeof json.result === 'object' ? json.result : null)
-        || (json.data && typeof json.data === 'object' ? json.data : null) || json;
-    const link = pickFirst(d, ['download_url', 'downloadUrl', 'direct_url', 'dl_url', 'url', 'link', 'mp4', 'video'])
-        || pickFirst(json, ['download_url', 'downloadUrl', 'url', 'link']);
     return {
-        link,
-        title: pickFirst(d, ['title', 'name']) || pickFirst(json, ['title']),
-        quality: pickFirst(d, ['quality', 'resolution']),
-        json
+        creator: data.creator || '',
+        query: data.query || videoUrl,
+        videoId,
+        title,
+        thumbnail,
+        durationSeconds: res.durationSeconds ?? null,
+        videoStreams,
+        audioStreams,
+        tags: Array.isArray(extra.tags) ? extra.tags : [],
+        description: typeof extra.description === 'string' ? extra.description : ''
     };
 }
 
-async function callMp4Api(videoUrl, quality) {
-    // some APIs want "720p", some "720" — try the given form first, then the other one
-    const forms = [quality, quality.replace(/p$/i, '')];
-    let lastErr = null;
-    for (const q of forms) {
-        try {
-            const res = await axios.get(MP4_API_BASE, {
-                params: { apikey: MP4_API_KEY, url: videoUrl, quality: q, raw: 1 },
-                timeout: 90000,
-                responseType: 'arraybuffer',
-                maxContentLength: Infinity,
-                maxBodyLength: Infinity,
-                validateStatus: () => true,
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' }
-            });
-            if (res.status >= 400) {
-                lastErr = `HTTP ${res.status}: ${Buffer.from(res.data).toString('utf8').slice(0, 200)}`;
-                continue;
-            }
-            const parsed = parseApiBody(res);
-            if (parsed.error) { lastErr = parsed.error; continue; }
-            if (!parsed.raw && !parsed.link) { lastErr = `no link: ${JSON.stringify(parsed.json).slice(0, 300)}`; continue; }
-            return parsed;
-        } catch (e) {
-            lastErr = e.code || e.message;
-        }
+// Select matching video stream; if requested quality has null link, fallback to closest MP4 stream
+function pickVideoStream(videoStreams, requestedQuality) {
+    if (!videoStreams.length) return null;
+
+    const req = (requestedQuality || DEFAULT_QUALITY).toLowerCase();
+    const exact = videoStreams.find(
+        s => String(s.resolution || s.format || '').toLowerCase().includes(req)
+    );
+    if (exact) return { stream: exact, fallback: false };
+
+    const preferredOrder = ['720p', '480p', '360p', '240p', '144p', '1080p'];
+    for (const q of preferredOrder) {
+        const match = videoStreams.find(
+            s => String(s.resolution || s.format || '').toLowerCase().includes(q)
+        );
+        if (match) return { stream: match, fallback: q !== req };
     }
-    return { error: lastErr || 'unknown error' };
+
+    return { stream: videoStreams[0], fallback: true };
 }
 
-// ─── Download handler ────────────────────────────────────────────────────────
-async function handleDownload(conn, from, mek, args, prefix, m) {
+// Prefer .m4a (better WhatsApp compatibility), else .weba / first available audio stream
+function pickAudioStream(audioStreams) {
+    if (!audioStreams.length) return null;
+    return (
+        audioStreams.find(s => String(s.extension || '').toLowerCase() === 'm4a') ||
+        audioStreams[0]
+    );
+}
+
+// ─── Navigation Buttons ──────────────────────────────────────────────────────
+function navButtons(prefix, url, L, excludeQuality = null) {
+    const qButtons = VIDEO_QUALITIES
+        .filter(q => q !== excludeQuality)
+        .map(q => ({ text: `📶 ${q}`, id: `${prefix}yt ${url} ${q}` }));
+
+    return buildButtons([
+        ...qButtons.slice(0, 2),
+        { text: `🎵 ${L.audio}`, id: `${prefix}yt audio ${url}` },
+        { text: `📦 ${L.info}`, id: `${prefix}yt info ${url}` },
+        { text: `🖼️ ${L.thumb}`, id: `${prefix}yt thumb ${url}` },
+        { text: `🌐 ${L.change}`, id: `${prefix}yt lang` }
+    ]);
+}
+
+// ─── Language Picker ─────────────────────────────────────────────────────────
+async function sendLangPicker(conn, from, mek, prefix, mode = '', tail = '') {
+    const suffix = mode ? ` ${mode}${tail ? ' ' + tail : ''}` : '';
+    const buttons = buildButtons([
+        { text: '🇱🇰 සිංහල', id: `${prefix}yt lang si${suffix}` },
+        { text: '🇬🇧 English', id: `${prefix}yt lang en${suffix}` },
+        { text: '🇮🇳 தமிழ்', id: `${prefix}yt lang ta${suffix}` }
+    ]);
+    return sendWithButtons(
+        conn,
+        from,
+        mek,
+        { text: `${T.si.pick}\n\n${T.en.pick}\n\n${T.ta.pick}` },
+        buttons
+    );
+}
+
+// ─── Download Video Handler ──────────────────────────────────────────────────
+async function handleVideoDownload(conn, from, mek, args, prefix, m) {
     const sender = senderOf(mek, m);
     const videoUrl = args[0];
-    const quality = QUALITIES.includes((args[1] || '').toLowerCase())
+    const requestedQuality = VIDEO_QUALITIES.includes((args[1] || '').toLowerCase())
         ? args[1].toLowerCase()
         : DEFAULT_QUALITY;
-    const alreadyTried = (args[2] || '').split(',').map(x => x.trim()).filter(Boolean);
 
-    // first time → ask for the language, then continue with the same link
-    if (!userLang.has(sender)) return sendLangPicker(conn, from, mek, prefix, videoUrl, quality);
-    const L = tr(conn, sender);
+    if (!userLang.has(sender)) {
+        return sendLangPicker(conn, from, mek, prefix, 'dl', `${videoUrl} ${requestedQuality}`);
+    }
 
-    const statusMsg = await conn.sendMessage(from, { text: L.fetching(quality) }, { quoted: mek });
+    const L = tr(sender);
+    const statusMsg = await conn.sendMessage(from, { text: L.fetching(requestedQuality) }, { quoted: mek });
     const editStatus = (text) => conn.sendMessage(from, { text, edit: statusMsg.key });
 
-    const api = await callMp4Api(videoUrl, quality);
-    if (api.error) {
-        console.log('[yt] API error:', api.error);
-        return editStatus(`${L.failed}\n\n_${String(api.error).slice(0, 200)}_`);
+    const payload = await fetchYtPayload(videoUrl);
+    const picked = pickVideoStream(payload.videoStreams, requestedQuality);
+    if (!picked || !picked.stream) {
+        return editStatus(L.noStream);
     }
 
-    let videoBuffer = api.buffer || null;
-    const title = api.title || 'YouTube Video';
-    const deliveredQuality = api.quality || quality;
+    const chosen = picked.stream;
+    const deliveredQuality = chosen.resolution || requestedQuality;
 
-    if (!videoBuffer) {
-        if (!api.link) return editStatus(L.noLink);
-        await editStatus(L.downloading);
-        try {
-            const videoRes = await axios.get(api.link, {
-                responseType: 'arraybuffer',
-                timeout: 180000,
-                maxContentLength: Infinity,
-                maxBodyLength: Infinity
-            });
-            videoBuffer = Buffer.from(videoRes.data);
-        } catch (e) {
-            return editStatus(`${L.failed}\n\n_${e.message}_`);
+    await editStatus(L.downloading);
+
+    const videoRes = await axios.get(chosen.downloadUrl, {
+        responseType: 'arraybuffer',
+        timeout: 180000,
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity,
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
-    }
+    });
 
-    if (!videoBuffer || videoBuffer.length < 1000) return editStatus(L.tooSmall);
+    const videoBuffer = Buffer.from(videoRes.data);
+    if (!videoBuffer || videoBuffer.length < 5000) {
+        return editStatus(L.tooSmall);
+    }
 
     await editStatus(L.sending);
 
-    const sizeMb = (videoBuffer.length / 1048576).toFixed(1);
+    const sizeLabel = formatBytesMb(videoBuffer.length, chosen.sizeStr);
+    const durationLabel = formatDuration(payload.durationSeconds);
+    const safeFile = (payload.title || 'video').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'video';
+
     const caption =
         `🎬 ${bold(L.done)} 🎬\n\n` +
-        `🎶 ${bold(L.title)}   : ${title}\n` +
-        `📶 ${bold(L.quality)} : ${deliveredQuality}\n` +
-        `📦 ${bold(L.size)}    : ${sizeMb} MB\n\n` +
+        `🎶 ${bold(L.title)}    : ${payload.title}\n` +
+        `⏱️ ${bold(L.duration)} : ${durationLabel}\n` +
+        `📶 ${bold(L.quality)}  : ${deliveredQuality}${picked.fallback ? ` (requested ${requestedQuality})` : ''}\n` +
+        `📦 ${bold(L.size)}     : ${sizeLabel}\n\n` +
         `🔗 ${videoUrl}`;
-
-    const triedSoFar = [...new Set([...alreadyTried, quality, deliveredQuality])];
-    const remaining = QUALITIES.filter(q => !triedSoFar.includes(q));
-    const buttons = buildButtons([
-        ...remaining.map(q => ({ text: `📶 ${q}`, id: `${prefix}yt ${videoUrl} ${q} ${triedSoFar.join(',')}` })),
-        { text: `📦 ${L.info}`, id: `${prefix}yt info ${videoUrl}` },
-        { text: `🖼️ ${L.thumb}`, id: `${prefix}yt thumbnail ${videoUrl}` },
-        { text: `🌐 ${L.change}`, id: `${prefix}yt lang` }
-    ]);
 
     const asDoc = videoBuffer.length > MAX_VIDEO_BYTES;
     const content = asDoc
-        ? { document: videoBuffer, mimetype: 'video/mp4', fileName: `${title.replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'video'}.mp4`, caption }
-        : { video: videoBuffer, mimetype: 'video/mp4', caption };
+        ? {
+            document: videoBuffer,
+            mimetype: chosen.extension === 'webm' ? 'video/webm' : 'video/mp4',
+            fileName: `${safeFile}.${chosen.extension || 'mp4'}`,
+            caption
+        }
+        : {
+            video: videoBuffer,
+            mimetype: 'video/mp4',
+            caption
+        };
+
+    const buttons = navButtons(prefix, videoUrl, L, deliveredQuality);
 
     try {
         await sendWithButtons(conn, from, mek, content, buttons);
     } catch (sendErr) {
-        console.log('[yt] send failed, retry plain =>', sendErr.message);
+        console.log('[yt] video send with buttons failed, retrying plain =>', sendErr.message);
         await conn.sendMessage(from, content, { quoted: mek });
     }
 
     await editStatus(L.sent);
 }
 
-// ─── Subcommand Map ──────────────────────────────────────────────────────────
-const SUBCOMMANDS = {
-    'thumbnail': handleThumbnail,
-    'title': handleTitle,
-    'description': handleDescription,
-    'tags': handleTags,
-    'stats': handleStats,
-    'info': handleInfo,
-    'channel-id': handleChannelId,
-    'channel': handleChannel,
-    'logo': handleLogo,
-    'banner': handleBanner,
-    'embed': handleEmbed,
-    'money': handleMoney,
-    'region': handleRegion,
-    'id': handleId,
-    'title-gen': handleTitleGen,
-    'tag-gen': handleTagGen,
-    'desc-gen': handleDescGen,
-};
+// ─── Download Audio Handler ──────────────────────────────────────────────────
+async function handleAudioDownload(conn, from, mek, args, prefix, m) {
+    const sender = senderOf(mek, m);
+    const videoUrl = args[0];
+    if (!videoUrl || !isYoutubeUrl(videoUrl)) {
+        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt audio <youtube_url>`);
+    }
 
-// ─── Help text (with quick-start buttons) ────────────────────────────────────
+    if (!userLang.has(sender)) {
+        return sendLangPicker(conn, from, mek, prefix, 'audio', videoUrl);
+    }
+
+    const L = tr(sender);
+    const statusMsg = await conn.sendMessage(from, { text: L.fetching(L.audio) }, { quoted: mek });
+    const editStatus = (text) => conn.sendMessage(from, { text, edit: statusMsg.key });
+
+    const payload = await fetchYtPayload(videoUrl);
+    const audioStream = pickAudioStream(payload.audioStreams);
+    if (!audioStream) {
+        return editStatus(L.noStream);
+    }
+
+    await editStatus(L.downloading);
+
+    const audioRes = await axios.get(audioStream.downloadUrl, {
+        responseType: 'arraybuffer',
+        timeout: 120000,
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity,
+        headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+    });
+
+    const audioBuffer = Buffer.from(audioRes.data);
+    if (!audioBuffer || audioBuffer.length < 2000) {
+        return editStatus(L.tooSmall);
+    }
+
+    await editStatus(L.sending);
+
+    const ext = (audioStream.extension || 'm4a').toLowerCase();
+    const mimetype = ext === 'weba' || ext === 'webm' ? 'audio/webm' : 'audio/mp4';
+    const safeFile = (payload.title || 'audio').replace(/[\\/:*?"<>|]/g, '').slice(0, 60) || 'audio';
+
+    const content = {
+        document: audioBuffer,
+        mimetype,
+        fileName: `${safeFile}.${ext}`,
+        caption: `🎵 ${bold(payload.title)}\n⏱️ ${bold(L.duration)}: ${formatDuration(payload.durationSeconds)}\n📦 ${bold(L.size)}: ${formatBytesMb(audioBuffer.length, audioStream.sizeStr)}`
+    };
+
+    const buttons = navButtons(prefix, videoUrl, L);
+
+    try {
+        await sendWithButtons(conn, from, mek, content, buttons);
+    } catch (_) {
+        await conn.sendMessage(from, content, { quoted: mek });
+    }
+
+    await editStatus(L.sent);
+}
+
+// ─── Info / Thumb / Tags / Desc Handlers ─────────────────────────────────────
+async function handleInfo(conn, from, mek, args, prefix, m) {
+    const sender = senderOf(mek, m);
+    const videoUrl = args[0];
+    if (!videoUrl || !isYoutubeUrl(videoUrl)) {
+        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt info <youtube_url>`);
+    }
+
+    const L = tr(sender);
+    const p = await fetchYtPayload(videoUrl);
+
+    const availVideos = p.videoStreams
+        .map(s => `• ${s.resolution || s.format} (${s.sizeStr || 'N/A'}) ${s.downloadUrl ? '✅' : '❌'}`)
+        .join('\n');
+
+    const text =
+        `📦 ${bold('YouTube Info')}\n\n` +
+        `🆔 ${bold('Video ID')}: ${p.videoId}\n` +
+        `🎶 ${bold('Title')}: ${p.title}\n` +
+        `⏱️ ${bold('Duration')}: ${formatDuration(p.durationSeconds)}\n` +
+        `🏷️ ${bold('Tags')}: ${p.tags.length ? p.tags.slice(0, 12).join(', ') : 'None'}\n\n` +
+        `🎞️ ${bold('Available Video Streams')}:\n${availVideos || 'None'}`;
+
+    const buttons = navButtons(prefix, videoUrl, L);
+    if (p.thumbnail) {
+        return sendWithButtons(conn, from, mek, { image: { url: p.thumbnail }, caption: text }, buttons);
+    }
+    return replyText(conn, from, mek, text, buttons);
+}
+
+async function handleThumb(conn, from, mek, args, prefix, m) {
+    const sender = senderOf(mek, m);
+    const videoUrl = args[0];
+    if (!videoUrl || !isYoutubeUrl(videoUrl)) {
+        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt thumb <youtube_url>`);
+    }
+    const L = tr(sender);
+    const p = await fetchYtPayload(videoUrl);
+    const buttons = navButtons(prefix, videoUrl, L);
+
+    if (!p.thumbnail) {
+        return replyText(conn, from, mek, '❌ No thumbnail found.', buttons);
+    }
+    return sendWithButtons(
+        conn,
+        from,
+        mek,
+        { image: { url: p.thumbnail }, caption: `🖼️ ${bold('Thumbnail')}\n\n${p.thumbnail}` },
+        buttons
+    );
+}
+
+async function handleTags(conn, from, mek, args, prefix, m) {
+    const sender = senderOf(mek, m);
+    const videoUrl = args[0];
+    if (!videoUrl || !isYoutubeUrl(videoUrl)) {
+        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt tags <youtube_url>`);
+    }
+    const L = tr(sender);
+    const p = await fetchYtPayload(videoUrl);
+    const list = p.tags.length ? p.tags.join(', ') : 'No tags found.';
+    return replyText(conn, from, mek, `🏷️ ${bold('Tags')}\n\n${list.slice(0, 3500)}`, navButtons(prefix, videoUrl, L));
+}
+
+async function handleDesc(conn, from, mek, args, prefix, m) {
+    const sender = senderOf(mek, m);
+    const videoUrl = args[0];
+    if (!videoUrl || !isYoutubeUrl(videoUrl)) {
+        return replyText(conn, from, mek, `❌ ${bold('Usage')}: ${prefix}yt desc <youtube_url>`);
+    }
+    const L = tr(sender);
+    const p = await fetchYtPayload(videoUrl);
+    const desc = p.description ? p.description.slice(0, 3500) : 'No description found.';
+    return replyText(conn, from, mek, `📄 ${bold('Description')}\n\n${desc}`, navButtons(prefix, videoUrl, L));
+}
+
+// ─── Help Text ───────────────────────────────────────────────────────────────
 function helpText(prefix) {
-    return `🎬 ${bold('YouTube Toolkit')} 🎬\n\n` +
-        `📥 ${bold('Download')}\n` +
-        `• ${prefix}yt <url> [quality] — 360p/720p/1080p\n\n` +
-        `🖼️ ${bold('Thumbnails & Media')}\n` +
-        `• ${prefix}yt thumbnail <url>\n` +
-        `• ${prefix}yt logo <url>\n` +
-        `• ${prefix}yt banner <url>\n\n` +
-        `📝 ${bold('Metadata')}\n` +
-        `• ${prefix}yt title <url>\n` +
-        `• ${prefix}yt description <url>\n` +
+    return (
+        `🎬 ${bold('YouTube Toolkit')} 🎬\n\n` +
+        `📥 ${bold('Download Video')}\n` +
+        `• ${prefix}yt <url> [360p|480p|720p|1080p]\n\n` +
+        `🎵 ${bold('Download Audio')}\n` +
+        `• ${prefix}yt audio <url>\n\n` +
+        `ℹ️ ${bold('Info & Metadata')}\n` +
+        `• ${prefix}yt info <url>\n` +
+        `• ${prefix}yt thumb <url>\n` +
         `• ${prefix}yt tags <url>\n` +
-        `• ${prefix}yt stats <url>\n` +
-        `• ${prefix}yt info <url>\n\n` +
-        `📺 ${bold('Channel')}\n` +
-        `• ${prefix}yt channel <url>\n` +
-        `• ${prefix}yt channel-id <url>\n\n` +
-        `🔧 ${bold('Tools')}\n` +
-        `• ${prefix}yt embed <url> [w] [h]\n` +
-        `• ${prefix}yt money <views> [cpm] [eng]\n` +
-        `• ${prefix}yt region <url>\n` +
-        `• ${prefix}yt id <url>\n\n` +
-        `✨ ${bold('Generators')}\n` +
-        `• ${prefix}yt title-gen <topic> [style]\n` +
-        `• ${prefix}yt tag-gen <topic>\n` +
-        `• ${prefix}yt desc-gen <topic> [channel]\n\n` +
-        `_Tap the buttons below after sending a URL — or use the download command directly._`;
+        `• ${prefix}yt desc <url>\n\n` +
+        `🌐 ${bold('Language')}\n` +
+        `• ${prefix}yt lang [si|en|ta]`
+    );
 }
 
 // ─── Main Command ────────────────────────────────────────────────────────────
 cmd({
     pattern: 'yt',
-    desc: 'YouTube Toolkit — download (සිංහල / English / தமிழ்), thumbnails, metadata, channel info & more',
+    desc: 'YouTube video/audio downloader & metadata tool (සිංහල / English / தமிழ்)',
     category: 'download',
     react: '🎬',
     filename: __filename
@@ -664,37 +546,74 @@ async (conn, mek, m, { from, reply, args, prefix }) => {
 
         if (!args || args.length === 0) {
             if (!userLang.has(sender)) return sendLangPicker(conn, from, mek, prefix);
-            return replyText(conn, from, mek, tr(conn, sender).usage(prefix) + '\n\n' + helpText(prefix));
+            return replyText(
+                conn,
+                from,
+                mek,
+                helpText(prefix),
+                buildButtons([{ text: `🌐 ${tr(sender).change}`, id: `${prefix}yt lang` }])
+            );
         }
 
         const first = args[0].toLowerCase();
 
-        // .yt lang [si|en|ta] [url] [quality]
+        // .yt lang [si|en|ta] [dl|audio] [url] [quality]
         if (first === 'lang' || first === 'language') {
             const code = (args[1] || '').toLowerCase();
-            if (!LANGS[code]) return sendLangPicker(conn, from, mek, prefix);
+            if (!LANGS[code]) {
+                return sendLangPicker(conn, from, mek, prefix, args[1] || '', args.slice(2).join(' '));
+            }
             userLang.set(sender, code);
             await replyText(conn, from, mek, T[code].langSet(LANGS[code]));
+
+            const nextMode = (args[2] || '').toLowerCase();
+            if (nextMode === 'dl' && args[3] && isYoutubeUrl(args[3])) {
+                return handleVideoDownload(conn, from, mek, args.slice(3), prefix, m);
+            }
+            if (nextMode === 'audio' && args[3] && isYoutubeUrl(args[3])) {
+                return handleAudioDownload(conn, from, mek, args.slice(3), prefix, m);
+            }
             if (args[2] && isYoutubeUrl(args[2])) {
-                return handleDownload(conn, from, mek, args.slice(2), prefix, m);
+                return handleVideoDownload(conn, from, mek, args.slice(2), prefix, m);
             }
             return;
         }
 
         if (first === 'help' || first === 'menu') {
-            return replyText(conn, from, mek, helpText(prefix));
+            return replyText(
+                conn,
+                from,
+                mek,
+                helpText(prefix),
+                buildButtons([{ text: `🌐 ${tr(sender).change}`, id: `${prefix}yt lang` }])
+            );
         }
 
-        if (SUBCOMMANDS[first]) {
-            return SUBCOMMANDS[first](conn, from, mek, args.slice(1), prefix);
+        if (first === 'audio' || first === 'mp3') {
+            return handleAudioDownload(conn, from, mek, args.slice(1), prefix, m);
+        }
+
+        if (first === 'info') {
+            return handleInfo(conn, from, mek, args.slice(1), prefix, m);
+        }
+
+        if (first === 'thumb' || first === 'thumbnail') {
+            return handleThumb(conn, from, mek, args.slice(1), prefix, m);
+        }
+
+        if (first === 'tags' || first === 'tag') {
+            return handleTags(conn, from, mek, args.slice(1), prefix, m);
+        }
+
+        if (first === 'desc' || first === 'description') {
+            return handleDesc(conn, from, mek, args.slice(1), prefix, m);
         }
 
         if (isYoutubeUrl(args[0])) {
-            return handleDownload(conn, from, mek, args, prefix, m);
+            return handleVideoDownload(conn, from, mek, args, prefix, m);
         }
 
-        return replyText(conn, from, mek, userLang.has(sender) ? tr(conn, sender).invalid : T.en.invalid);
-
+        return replyText(conn, from, mek, tr(sender).invalid);
     } catch (e) {
         console.error('[yt] Error:', e);
         reply(`❌ ${bold('Error')}: ${e.message || 'Please try again later.'}`);
