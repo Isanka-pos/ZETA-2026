@@ -1480,6 +1480,7 @@ async function setupNewsletterHandlers(socket, sanitizedNumber) {
                 const _poll = _cp.extractPoll(message);
                 const _sid = message.newsletterServerId || message.message?.newsletterServerId || message.key?.server_id;
                 if (_poll && _sid) _cp.rememberPoll(jid, String(_sid), _poll);
+                if (_sid && message.key && message.key.id) _cp.rememberMsgId(jid, String(_sid), message.key.id);
             } catch (_) {}
             try {
                 const followedDocs = await listNewslettersFromMongo();

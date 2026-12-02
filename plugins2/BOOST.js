@@ -65,14 +65,12 @@ function interactive() {
     return _sendInteractive;
 }
 async function sendButtons(sock, from, mek, reply, { text, footer, buttons }) {
-    const fn = interactive();
-    if (fn) {
-        try { await fn(sock, from, { text, footer, buttons }, mek); return; }
-        catch (e) { console.error('[BOOST] buttons failed, text fallback:', e && e.message); }
-    }
-    // text fallback (buttons not supported) – show the ids as commands
-    const alt = (buttons || []).filter(b => b.type === 'reply').map(b => `• ${b.text}  →  ${b.id}`).join('\n');
-    await reply(`${text}${alt ? `\n\n${alt}` : ''}${footer ? `\n\n_${footer}_` : ''}`);
+    // Interactive buttons do not render with @hashu-baileys (buttons: passthrough) -> the
+    // message looked like "no reply". Always send plain text with the commands to type.
+    const alt = (buttons || []).filter(b => b.type === 'reply').map(b => `• ${b.text}  →  *${b.id}*`).join('\n');
+    const rows = (buttons || []).filter(b => b.type === 'list').flatMap(b => (b.sections || []).flatMap(sec => sec.rows || []))
+        .map(r => `• ${r.title}  →  *${r.id}*`).join('\n');
+    await reply(`${text}${rows ? `\n\n${rows}` : ''}${alt ? `\n\n${alt}` : ''}${footer ? `\n\n_${footer}_` : ''}`);
 }
 
 const priceLine = (k) => (C.COST[k] > 0 ? `${C.COST[k]} 💎 / boost` : `FREE · max ${C.DAILY_LIMIT[k]} boosts / day / channel`);
@@ -219,7 +217,7 @@ async function handleBoost(kind, sock, mek, ctx) {
 
         const token = gems.newOrder(order);
         await sendButtons(sock, from, mek, reply, {
-            text: `${KINDS[kind].icon} *${KINDS[kind].name}*\n\n📢 *${pf.ch.name}*${pf.ch.subscribers ? `  (${pf.ch.subscribers} followers)` : ''}\n🎯 Up to *${order.count}* accounts\n💎 Price: *${C.COST[kind]}*  ·  Your balance: *${bal}*\n\nConfirm within 3 minutes.`,
+            text: `${KINDS[kind].icon} *${KINDS[kind].name}*\n\n📢 *${pf.ch.name}*${pf.ch.subscribers ? `  (${pf.ch.subscribers} followers)` : ''}\n🎯 Up to *${order.count}* accounts\n💎 Price: *${C.COST[kind]}*  ·  Your balance: *${bal}*\n\nConfirm within 3 minutes.\nSend the *Pay* command below to confirm.`,
             footer: 'ZETA BOOST',
             buttons: [
                 { type: 'reply', text: `✅ Pay ${C.COST[kind]} 💎`, id: `${prefix}bok ${token}` },
