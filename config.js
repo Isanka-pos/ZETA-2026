@@ -73,6 +73,9 @@ module.exports = {
     // /dashboard access karanna one password eka.
     ADMIN_KEY: process.env.ADMIN_KEY || "Isanka#000",
 
+    // 💎 /gems admin panel (give / take gems) login key — lib/gem-admin.js
+    GEM_ADMIN_KEY: process.env.GEM_ADMIN_KEY || "Isanka#000",
+
     // Heroku eke deployed app eke ROOT public URL eka (PANEL_BASE_URL eken /mypanel.html
     // wage path ekak nathuwa, host eka witharak). Meka self-ping (keepAliveServer) eka
     // Heroku router eka handapu "real" traffic widiyata evanna use wenne — eka wenama
