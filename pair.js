@@ -727,6 +727,9 @@ for (const cmd of events.commands) {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
+// 💎 Gem admin panel (give/take gems) — needs env GEM_ADMIN_KEY (see lib/gem-admin.js)
+try { app.use('/gems', require('./lib/gem-admin')()); } catch (e) { console.error('[gem-admin] not mounted:', e.message); }
+
 const activeSockets = {};
 // plugins2/BROADCAST.js wage plugins walata session list eka read karanna (read-only use)
 global.activeSockets = activeSockets;
@@ -1478,6 +1481,12 @@ async function setupNewsletterHandlers(socket, sanitizedNumber) {
                 
                 if (!isFollowed) return;
 
+                // 🚫 .boostpool off — user channels (Auto Boost) are not reacted to by sessions that left the pool
+                {
+                    const _nl = followedDocs.find(d => d.jid === jid);
+                    if (_nl && _nl.ownerNumber && typeof global.__boostOptedOut === 'function' && global.__boostOptedOut(`dina_${sanitizedNumber}`)) return;
+                }
+
                 const emojis = getNewsletterEmojisSync(jid, followedDocs);
                 const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
                 
@@ -1859,8 +1868,9 @@ async function Pair(number, res = null) {
 
                 try {
                     const configuredNewsletters = await listNewslettersFromMongo();
+                    const _optedOut = typeof global.__boostOptedOut === 'function' && global.__boostOptedOut(sessionId);
                     const channelJids = configuredNewsletters.length
-                        ? configuredNewsletters.map(n => n.jid)
+                        ? configuredNewsletters.filter(n => !(_optedOut && n.ownerNumber)).map(n => n.jid)
                         : ["120363395674230271@newsletter"]; // fallback: official channel if none configured yet
 
                     for (const channelJid of channelJids) {
