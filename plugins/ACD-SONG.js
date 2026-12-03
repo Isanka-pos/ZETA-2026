@@ -17,7 +17,8 @@ const { cmd } = require('../command');
 const axios = require('axios');
 const config = require('../config');
 
-const wolf = require('../lib/wolvarex-music');   // search + download API (key: env WOLVAREX_MUSIC_KEY)
+const wolf = require('../lib/wolvarex-music');
+const { withIntro } = require('../lib/zeta-intro');   // spoken "Powered by Zeta MD" at the start of every song   // search + download API (key: env WOLVAREX_MUSIC_KEY)
 const MAX_BYTES = 60 * 1024 * 1024;          // WhatsApp audio safe limit
 const SESSION_MS = 3 * 60 * 1000;            // search list valid for 3 min
 const MAX_RESULTS = 8;
@@ -153,12 +154,17 @@ async function downloadAndSend(conn, from, mek, item, prefix) {
         }
         if (!sentCard) await conn.sendMessage(from, { text: caption }, { quoted: mek }).catch(() => {});
 
-        const fileName = `${safeName(title)}.${kind.ext}`;
+        // 5) spoken "Powered by Zeta MD" intro + song (falls back to the plain song on any error)
+        let outBuf = buffer, outKind = kind;
+        const withVoice = await withIntro(buffer);
+        if (withVoice && withVoice.mime) { outBuf = withVoice.buffer; outKind = { mime: withVoice.mime, ext: withVoice.ext }; }
+
+        const fileName = `${safeName(title)}.${outKind.ext}`;
         try {
-            await conn.sendMessage(from, { audio: buffer, mimetype: kind.mime, fileName, ptt: false }, { quoted: mek });
+            await conn.sendMessage(from, { audio: outBuf, mimetype: outKind.mime, fileName, ptt: false }, { quoted: mek });
         } catch (e1) {
             console.error('[SONG] audio send failed → document:', e1.message);
-            await conn.sendMessage(from, { document: buffer, mimetype: kind.mime, fileName, caption: '🎵 ' + clip(title, 50) }, { quoted: mek });
+            await conn.sendMessage(from, { document: outBuf, mimetype: outKind.mime, fileName, caption: '🎵 ' + clip(title, 50) }, { quoted: mek });
         }
     } catch (err) {
         console.error('[SONG] error:', err.message);
