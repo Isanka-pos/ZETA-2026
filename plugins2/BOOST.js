@@ -7,7 +7,6 @@
 //   .bfollow   <channel link> [n]  → follow boost            (💎 paid)
 //   .breact    <post link> [emojis]→ reaction boost          (free, limited / day / channel)
 //   .bpoll     <poll link> [option]→ poll vote boost         (free, limited / day / channel)
-//   .bquestion <post link> | text1 | text2 …  → question / comment boost (💎 paid)
 //   .bok <token> / .bno <token>    → confirm / cancel a paid order (buttons do this)
 //   .boostpool on|off              → (session owner) join / leave the boost pool
 //
@@ -29,11 +28,9 @@ const { CONFIG: C, digits, fmtLeft } = gems;
 const KINDS = {
     follow:   { icon: '👥', name: 'Follow Boost',   paid: true  },
     react:    { icon: '😍', name: 'React Boost',    paid: false },
-    poll:     { icon: '🗳️', name: 'Poll Vote Boost', paid: false },
-    question: { icon: '💬', name: 'Question Boost', paid: true  }
+    poll:     { icon: '🗳️', name: 'Poll Vote Boost', paid: false }
 };
 const DEFAULT_EMOJIS = ['❤️', '🔥', '😍', '👏', '💯'];
-const DEFAULT_COMMENTS = ['🔥🔥', 'Nice one!', 'Love this ❤️', 'Great 👏', 'Superb!'];
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 function isPlatformOwner(n) {
@@ -65,13 +62,39 @@ function interactive() {
     return _sendInteractive;
 }
 async function sendButtons(sock, from, mek, reply, { text, footer, buttons }) {
-    // Interactive buttons do not render with @hashu-baileys (buttons: passthrough) -> the
-    // message looked like "no reply". Always send plain text with the commands to type.
+    // real buttons (lib/buttons.js -> lib/dnuzi-compat.js). If they cannot be sent, plain text with the commands to type.
     const alt = (buttons || []).filter(b => b.type === 'reply').map(b => `• ${b.text}  →  *${b.id}*`).join('\n');
     const rows = (buttons || []).filter(b => b.type === 'list').flatMap(b => (b.sections || []).flatMap(sec => sec.rows || []))
         .map(r => `• ${r.title}  →  *${r.id}*`).join('\n');
-    await reply(`${text}${rows ? `\n\n${rows}` : ''}${alt ? `\n\n${alt}` : ''}${footer ? `\n\n_${footer}_` : ''}`);
+    const plain = `${text}${rows ? `\n\n${rows}` : ''}${alt ? `\n\n${alt}` : ''}${footer ? `\n\n_${footer}_` : ''}`;
+    const send = interactive();
+    if (send && (buttons || []).length) {
+        try { return await send(sock, from, { text: stylize(text), footer, buttons }, mek); }
+        catch (e) { console.log('[BOOST] buttons failed -> text:', e && e.message); }
+    }
+    return reply(plain);
 }
+
+
+// ── bold font for everything the bot users read ──────────────────────────────
+// WhatsApp *bold* segments become a real bold font (𝗟𝗶𝗸𝗲 𝘁𝗵𝗶𝘀). Segments that hold a command / link / id
+// (start with the prefix, or contain . / : @ _) stay normal so they can still be copied and typed.
+const _bold = (t) => [...t].map((ch) => {
+    const c = ch.codePointAt(0);
+    if (c >= 65 && c <= 90) return String.fromCodePoint(0x1d5d4 + c - 65);
+    if (c >= 97 && c <= 122) return String.fromCodePoint(0x1d5ee + c - 97);
+    if (c >= 48 && c <= 57) return String.fromCodePoint(0x1d7ec + c - 48);
+    return ch;
+}).join('');
+function stylize(text) {
+    if (typeof text !== 'string') return text;
+    const prefix = String(config.PREFIX || '.');
+    return text.replace(/\*([^*\n]{1,80})\*/g, (all, inner) => {
+        if (/[.\/:@_#]/.test(inner.replace(/:\s*$/, '')) || inner.startsWith(prefix)) return all;
+        return _bold(inner);
+    });
+}
+const wrapCtx = (ctx) => ({ ...ctx, reply: (t, ...a) => ctx.reply(stylize(t), ...a) });
 
 // real error text for the chat (so the user sees WHY a boost failed, not just "Error")
 function errText(e) {
@@ -81,7 +104,8 @@ function errText(e) {
     return m.replace(/\s+/g, ' ').slice(0, 220);
 }
 // any crash in a command handler is sent to the chat instead of disappearing
-const guard = (fn) => async (sock, mek, m, ctx) => {
+const guard = (fn) => async (sock, mek, m, ctx0) => {
+    const ctx = wrapCtx(ctx0);
     try { return await fn(sock, mek, m, ctx); }
     catch (e) {
         console.error('[BOOST] command error:', e);
@@ -96,8 +120,7 @@ function usage(prefix, kind) {
     const lines = {
         follow:   `${prefix}bfollow https://whatsapp.com/channel/XXXXXXXX [count]`,
         react:    `${prefix}breact https://whatsapp.com/channel/XXXXXXXX/123 ❤️ 🔥 😍`,
-        poll:     `${prefix}bpoll https://whatsapp.com/channel/XXXXXXXX/123 [option text | number | random]`,
-        question: `${prefix}bquestion https://whatsapp.com/channel/XXXXXXXX/123 | comment one | comment two`
+        poll:     `${prefix}bpoll https://whatsapp.com/channel/XXXXXXXX/123 [option text | number | random]`
     };
     return `${k.icon} *${k.name}*\n💰 ${priceLine(kind)}\n👥 up to ${C.SIZE[kind]} accounts per boost\n\n*Use:*\n${lines[kind]}`;
 }
@@ -113,7 +136,7 @@ async function preflight(kind, link, needPost) {
     if (needPost && !link.postId) return { err: 'This boost needs a *post link* (ends with /123). Open the post → share → copy link.' };
     const caps = engine.capabilities();
     if (!caps.sessions) return { err: 'No bot sessions are online right now. Try again later.' };
-    if (!caps[kind]) return { err: `${KINDS[kind].name} is not supported by the installed WhatsApp library on this server. No gems were charged.${kind === 'question' ? '\n\n(Admin: send .pollcaps and share the list.)' : ''}` };
+    if (!caps[kind]) return { err: `${KINDS[kind].name} is not supported by the installed WhatsApp library on this server. No gems were charged.` };
     const ch = await engine.resolveChannel(link.code);
     if (!ch) return { err: 'Could not find that channel. Check the link.' };
     return { ch, caps };
@@ -217,11 +240,6 @@ async function handleBoost(kind, sock, mek, ctx) {
             } else if (order.choice === 'random') {
                 return reply(`❌ I could not read this poll's options.\nType the option exactly as it appears in the poll:\n${prefix}bpoll <link> Yes`);
             }
-        } else if (kind === 'question') {
-            const parts = String(q).replace(/https?:\/\/\S+/i, '').split('|').map(s => s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).filter(Boolean);
-            const bad = parts.find(t => /https?:\/\/|www\.|\b\d{9,}\b|@\d{6,}/i.test(t));
-            if (bad) return reply('❌ Links and phone numbers are not allowed in comments.');
-            order.texts = (parts.length ? parts : DEFAULT_COMMENTS).slice(0, 20).map(t => t.slice(0, 200));
         }
 
         if (!KINDS[kind].paid || C.COST[kind] === 0) {
@@ -253,35 +271,35 @@ async function handleBoost(kind, sock, mek, ctx) {
 const base = { category: 'tools', filename: __filename };
 
 cmd({ pattern: 'boost', alias: ['boosts', 'cboost'], desc: 'WhatsApp channel boost menu', ...base },
-async (sock, mek, m, ctx) => {
+guard(async (sock, mek, m, ctx) => {
     const { from, reply, prefix = '.' } = ctx;
     const num = await whoIs(sock, mek);
     const bal = await gems.balance(num);
     const row = (k, cmdName) => ({ title: `${KINDS[k].icon} ${KINDS[k].name}`, description: priceLine(k), id: `${prefix}bhelp ${k}` });
     await sendButtons(sock, from, mek, reply, {
-        text: `🚀 *WHATSAPP CHANNEL BOOST*\n\n👥 Follow Boost — ${priceLine('follow')}\n😍 React Boost — ${priceLine('react')}\n🗳️ Poll Vote Boost — ${priceLine('poll')}\n💬 Question Boost — ${priceLine('question')}\n\n💎 Your gems: *${bal}*`,
+        text: `🚀 *WHATSAPP CHANNEL BOOST*\n\n👥 Follow Boost — ${priceLine('follow')}\n😍 React Boost — ${priceLine('react')}\n🗳️ Poll Vote Boost — ${priceLine('poll')}\n\n💎 Your gems: *${bal}*`,
         footer: 'Pick a boost to see how to use it',
         buttons: [
             { type: 'list', title: '🚀 Choose boost', sections: [{ title: 'Boosts', rows: Object.keys(KINDS).map(k => row(k)) }] },
             { type: 'reply', text: '💎 My Gems', id: `${prefix}gems` }
         ]
     });
-});
+}));
 
 cmd({ pattern: 'bhelp', desc: 'boost usage', dontAddCommandList: true, ...base },
-async (sock, mek, m, { reply, q, prefix = '.' }) => {
+guard(async (sock, mek, m, { reply, q, prefix = '.' }) => {
     const k = String(q || '').trim().toLowerCase();
     if (!KINDS[k]) return reply(`Use ${prefix}boost`);
     return reply(usage(prefix, k));
-});
+}));
 
 cmd({ pattern: 'gems', alias: ['gem', 'wallet', 'balance'], desc: 'Your gem balance', ...base },
-async (sock, mek, m, { reply }) => {
+guard(async (sock, mek, m, { reply }) => {
     const num = await whoIs(sock, mek);
     const [bal, hist] = await Promise.all([gems.balance(num), gems.history(num, 5)]);
     const h = hist.map(t => `${t.delta > 0 ? '➕' : '➖'} ${Math.abs(t.delta)}  _${String(t.reason).split(':')[0]}_`).join('\n');
     return reply(`💎 *Your gems:* ${bal}${h ? `\n\n*Last transactions*\n${h}` : ''}\n\nNeed more gems? Contact the admin.`);
-});
+}));
 
 cmd({ pattern: 'bfollow', alias: ['followboost'], desc: 'Channel follow boost (paid)', ...base },
 guard((sock, mek, m, ctx) => handleBoost('follow', sock, mek, ctx)));
@@ -289,11 +307,8 @@ cmd({ pattern: 'breact', alias: ['reactboost'], desc: 'Channel react boost (free
 guard((sock, mek, m, ctx) => handleBoost('react', sock, mek, ctx)));
 cmd({ pattern: 'bpoll', alias: ['pollboost', 'bpool', 'poolboost', 'bvote'], desc: 'Channel poll vote boost (free, limited)', ...base },
 guard((sock, mek, m, ctx) => handleBoost('poll', sock, mek, ctx)));
-cmd({ pattern: 'bquestion', alias: ['questionboost', 'bq', 'bquestions', 'bcomment'], desc: 'Channel question boost (paid)', ...base },
-guard((sock, mek, m, ctx) => handleBoost('question', sock, mek, ctx)));
-
 cmd({ pattern: 'bok', desc: 'confirm boost order', dontAddCommandList: true, ...base },
-async (sock, mek, m, ctx) => {
+guard(async (sock, mek, m, ctx) => {
     const { from, reply, args } = ctx;
     const num = await whoIs(sock, mek);
     const lock = gems.lockUser(num);
@@ -305,23 +320,23 @@ async (sock, mek, m, ctx) => {
         ran = true;
         return await execute(sock, from, mek, reply, num, order);
     } finally { gems.unlockUser(num, ran); }
-});
+}));
 
 cmd({ pattern: 'bno', desc: 'cancel boost order', dontAddCommandList: true, ...base },
-async (sock, mek, m, { reply, args }) => {
+guard(async (sock, mek, m, { reply, args }) => {
     const num = await whoIs(sock, mek);
     return reply(gems.dropOrder(args[0], num) ? '❎ Order cancelled. No gems were charged.' : 'Nothing to cancel.');
-});
+}));
 
 cmd({ pattern: 'boostpool', desc: 'Join / leave the boost pool (your linked number)', ...base },
-async (sock, mek, m, { reply, args }) => {
+guard(async (sock, mek, m, { reply, args }) => {
     if (!mek.key.fromMe) return;    // only the owner of this linked session
     const sid = `dina_${digits(String(sock.user.id).split(':')[0])}`;
     const a = String(args[0] || '').toLowerCase();
     if (a !== 'on' && a !== 'off') return reply(`Boost pool: *${gems.isOptedOut(sid) ? 'OFF' : 'ON'}*\nUse .boostpool on / off`);
     await gems.setOptOut(sid, a === 'off');
     return reply(a === 'off' ? '🚫 Your number will no longer be used for boosts.' : '✅ Your number can be used for boosts.');
-});
+}));
 
 // ── platform owner only (silent for others) ──────────────────────────────────
 cmd({ pattern: 'gemadd', desc: 'owner: add gems', dontAddCommandList: true, ...base },
@@ -345,7 +360,7 @@ cmd({ pattern: 'boostcaps', desc: 'owner: what the installed baileys supports', 
 async (sock, mek, m, { reply, senderNumber }) => {
     if (!isPlatformOwner(await whoIs(sock, mek)) && !isPlatformOwner(senderNumber)) return;
     const c = engine.capabilities();
-    return reply(`🧪 *Boost capabilities*\nSessions in pool: ${c.sessions}\nfollow: ${c.follow}\nreact: ${c.react}\npoll: ${c.poll}\nquestion: ${c.question}  (native: ${engine.QUESTION_METHODS.join(', ')} | or proto.questionResponseMessage)`);
+    return reply(`🧪 *Boost capabilities*\nSessions in pool: ${c.sessions}\nfollow: ${c.follow}\nreact: ${c.react}\npoll: ${c.poll}`);
 });
 
 cmd({ pattern: 'pollcaps', desc: 'owner: poll/vote methods of the installed baileys', dontAddCommandList: true, ...base },
