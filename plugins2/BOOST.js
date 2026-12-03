@@ -73,6 +73,22 @@ async function sendButtons(sock, from, mek, reply, { text, footer, buttons }) {
     await reply(`${text}${rows ? `\n\n${rows}` : ''}${alt ? `\n\n${alt}` : ''}${footer ? `\n\n_${footer}_` : ''}`);
 }
 
+// real error text for the chat (so the user sees WHY a boost failed, not just "Error")
+function errText(e) {
+    let m = String((e && (e.message || e.error || e)) || 'unknown error');
+    const code = e && ((e.output && e.output.statusCode) || e.statusCode || e.code || (e.data && e.data.code));
+    if (code && !m.includes(String(code))) m += ` (code ${code})`;
+    return m.replace(/\s+/g, ' ').slice(0, 220);
+}
+// any crash in a command handler is sent to the chat instead of disappearing
+const guard = (fn) => async (sock, mek, m, ctx) => {
+    try { return await fn(sock, mek, m, ctx); }
+    catch (e) {
+        console.error('[BOOST] command error:', e);
+        try { return await ctx.reply(`❌ *Error:* ${errText(e)}`); } catch (_) {}
+    }
+};
+
 const priceLine = (k) => (C.COST[k] > 0 ? `${C.COST[k]} 💎 / boost` : `FREE · max ${C.DAILY_LIMIT[k]} boosts / day / channel`);
 
 function usage(prefix, kind) {
@@ -153,6 +169,7 @@ async function execute(sock, from, mek, reply, num, order) {
         await gems.logBoost({ number: num, kind, channel: jid, post: postId || '', requested: r.requested, ok: r.ok, failed: r.failed, cost: charged ? cost : 0 });
         const bal = await gems.balance(num);
         let msg = `✅ *${KINDS[kind].name} done*\n📢 ${order.name}\n🎯 Delivered: *${r.ok}* / ${r.requested}${r.failed ? `  (failed ${r.failed})` : ''}`;
+        if (r.failed && r.errors && Object.keys(r.errors).length) msg += `\n⚠️ Failed reasons:\n${Object.entries(r.errors).map(([k, v]) => `• ${k} ×${v}`).join('\n')}`;
         if (cost > 0) msg += `\n💎 Spent: ${cost}  ·  Balance: *${bal}*`;
         if (slotScope) {
             const st = await gems.slotStatus(jid, kind, C.DAILY_LIMIT[kind]);
@@ -164,7 +181,7 @@ async function execute(sock, from, mek, reply, num, order) {
         if (charged) await gems.refund(num, cost, `refund-error:${kind}`).catch(() => {});
         if (slotScope) await gems.releaseSlot(slotScope, kind).catch(() => {});
         if (userSlot) await gems.releaseSlot(`user:${num}`, 'orders').catch(() => {});
-        return reply('❌ Something went wrong. If gems were taken they were refunded.');
+        return reply(`❌ *Boost error:* ${errText(e)}${charged ? '\n💎 Gems refunded.' : ''}`);
     }
 }
 
@@ -226,7 +243,7 @@ async function handleBoost(kind, sock, mek, ctx) {
         });
     } catch (e) {
         console.error('[BOOST] error:', e);
-        reply('❌ Error. Try again.');
+        reply(`❌ *Error:* ${errText(e)}`);
     } finally {
         gems.unlockUser(num, ran);
     }
@@ -267,13 +284,13 @@ async (sock, mek, m, { reply }) => {
 });
 
 cmd({ pattern: 'bfollow', alias: ['followboost'], desc: 'Channel follow boost (paid)', ...base },
-(sock, mek, m, ctx) => handleBoost('follow', sock, mek, ctx));
+guard((sock, mek, m, ctx) => handleBoost('follow', sock, mek, ctx)));
 cmd({ pattern: 'breact', alias: ['reactboost'], desc: 'Channel react boost (free, limited)', ...base },
-(sock, mek, m, ctx) => handleBoost('react', sock, mek, ctx));
+guard((sock, mek, m, ctx) => handleBoost('react', sock, mek, ctx)));
 cmd({ pattern: 'bpoll', alias: ['pollboost', 'bpool', 'poolboost', 'bvote'], desc: 'Channel poll vote boost (free, limited)', ...base },
-(sock, mek, m, ctx) => handleBoost('poll', sock, mek, ctx));
+guard((sock, mek, m, ctx) => handleBoost('poll', sock, mek, ctx)));
 cmd({ pattern: 'bquestion', alias: ['questionboost', 'bq', 'bquestions', 'bcomment'], desc: 'Channel question boost (paid)', ...base },
-(sock, mek, m, ctx) => handleBoost('question', sock, mek, ctx));
+guard((sock, mek, m, ctx) => handleBoost('question', sock, mek, ctx)));
 
 cmd({ pattern: 'bok', desc: 'confirm boost order', dontAddCommandList: true, ...base },
 async (sock, mek, m, ctx) => {
