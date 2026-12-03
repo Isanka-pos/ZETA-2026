@@ -7,6 +7,7 @@
 //   .bfollow   <channel link> [n]  → follow boost            (💎 paid)
 //   .breact    <post link> [emojis]→ reaction boost          (free, limited / day / channel)
 //   .bpoll     <poll link> [option]→ poll vote boost         (free, limited / day / channel)
+//   .bquestion <post link> [text]  → question / comment boost  (💎 5 gems)
 //   .bok <token> / .bno <token>    → confirm / cancel a paid order (buttons do this)
 //   .boostpool on|off              → (session owner) join / leave the boost pool
 //
@@ -28,8 +29,10 @@ const { CONFIG: C, digits, fmtLeft } = gems;
 const KINDS = {
     follow:   { icon: '👥', name: 'Follow Boost',   paid: true  },
     react:    { icon: '😍', name: 'React Boost',    paid: false },
-    poll:     { icon: '🗳️', name: 'Poll Vote Boost', paid: false }
+    poll:     { icon: '🗳️', name: 'Poll Vote Boost', paid: false },
+    question: { icon: '💬', name: 'Question Boost',  paid: true  }
 };
+const DEFAULT_QUESTIONS = ['🔥🔥🔥', 'Nice post 👏', 'Super 😍', 'Great news!', '❤️❤️', 'Well said 💯'];
 const DEFAULT_EMOJIS = ['❤️', '🔥', '😍', '👏', '💯'];
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -120,7 +123,8 @@ function usage(prefix, kind) {
     const lines = {
         follow:   `${prefix}bfollow https://whatsapp.com/channel/XXXXXXXX [count]`,
         react:    `${prefix}breact https://whatsapp.com/channel/XXXXXXXX/123 ❤️ 🔥 😍`,
-        poll:     `${prefix}bpoll https://whatsapp.com/channel/XXXXXXXX/123 [option text | number | random]`
+        poll:     `${prefix}bpoll https://whatsapp.com/channel/XXXXXXXX/123 [option text | number | random]`,
+        question: `${prefix}bquestion https://whatsapp.com/channel/XXXXXXXX/123 [answer text | text1 ; text2]`
     };
     return `${k.icon} *${k.name}*\n💰 ${priceLine(kind)}\n👥 up to ${C.SIZE[kind]} accounts per boost\n\n*Use:*\n${lines[kind]}`;
 }
@@ -230,6 +234,9 @@ async function handleBoost(kind, sock, mek, ctx) {
         } else if (kind === 'react') {
             order.emojis = engine.splitEmojis(rest);
             if (!order.emojis.length) order.emojis = DEFAULT_EMOJIS;
+        } else if (kind === 'question') {
+            const t = rest.split(/[;\n]/).map(s => s.trim()).filter(Boolean).slice(0, 10);
+            order.texts = t.length ? t : DEFAULT_QUESTIONS;
         } else if (kind === 'poll') {
             order.choice = rest || 'random';
             const poll = await engine.resolvePoll(order.jid, order.postId);
@@ -277,7 +284,7 @@ guard(async (sock, mek, m, ctx) => {
     const bal = await gems.balance(num);
     const row = (k, cmdName) => ({ title: `${KINDS[k].icon} ${KINDS[k].name}`, description: priceLine(k), id: `${prefix}bhelp ${k}` });
     await sendButtons(sock, from, mek, reply, {
-        text: `🚀 *WHATSAPP CHANNEL BOOST*\n\n👥 Follow Boost — ${priceLine('follow')}\n😍 React Boost — ${priceLine('react')}\n🗳️ Poll Vote Boost — ${priceLine('poll')}\n\n💎 Your gems: *${bal}*`,
+        text: `🚀 *WHATSAPP CHANNEL BOOST*\n\n👥 Follow Boost — ${priceLine('follow')}\n💬 Question Boost — ${priceLine('question')}\n😍 React Boost — ${priceLine('react')}\n🗳️ Poll Vote Boost — ${priceLine('poll')}\n\n💎 Your gems: *${bal}*`,
         footer: 'Pick a boost to see how to use it',
         buttons: [
             { type: 'list', title: '🚀 Choose boost', sections: [{ title: 'Boosts', rows: Object.keys(KINDS).map(k => row(k)) }] },
@@ -307,6 +314,8 @@ cmd({ pattern: 'breact', alias: ['reactboost'], desc: 'Channel react boost (free
 guard((sock, mek, m, ctx) => handleBoost('react', sock, mek, ctx)));
 cmd({ pattern: 'bpoll', alias: ['pollboost', 'bpool', 'poolboost', 'bvote'], desc: 'Channel poll vote boost (free, limited)', ...base },
 guard((sock, mek, m, ctx) => handleBoost('poll', sock, mek, ctx)));
+cmd({ pattern: 'bquestion', alias: ['questionboost', 'bcomment', 'bq'], desc: 'Channel question / comment boost (5 gems)', ...base },
+guard((sock, mek, m, ctx) => handleBoost('question', sock, mek, ctx)));
 cmd({ pattern: 'bok', desc: 'confirm boost order', dontAddCommandList: true, ...base },
 guard(async (sock, mek, m, ctx) => {
     const { from, reply, args } = ctx;
