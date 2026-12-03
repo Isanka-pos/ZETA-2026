@@ -19,7 +19,7 @@ const { spawn } = require('child_process');
 
 let baileys;
 try { baileys = require('baileys'); } catch { baileys = require('@whiskeysockets/baileys'); }
-const { proto, prepareWAMessageMedia, downloadMediaMessage } = baileys;
+const { proto, prepareWAMessageMedia, downloadMediaMessage, downloadContentFromMessage } = baileys;
 
 // ───── config ─────
 const SOUND_SECONDS = 5;                    // audio length inside the sticker
@@ -216,7 +216,48 @@ function pickAudio(c) {
     if (d && /^(audio|video)\//i.test(String(d.mimetype || ''))) return { documentMessage: d };
     return null;
 }
-function findTarget(conn, mek, from) {
+function fromFramework(m) {
+    // lib/msg.js: m.quoted.msg is the real audio/video/document node of the replied message
+    const q = m && m.quoted;
+    if (!q || typeof q !== 'object') return null;
+    const t = q.type || '';
+    const node = q.msg || q[t];
+    if (!node) return null;
+    if (t === 'audioMessage') return { audioMessage: node };
+    if (t === 'videoMessage') return { videoMessage: node };
+    if (t === 'documentMessage' && /^(audio|video)\//i.test(String(node.mimetype || ''))) return { documentMessage: node };
+    return pickAudio(unwrap(q));
+}
+
+// download with the SAME method lib/msg.js uses (works with url OR directPath), then fall back
+async function fetchMedia(conn, target) {
+    const kind = target.message.audioMessage ? 'audio' : target.message.videoMessage ? 'video' : 'document';
+    const node = target.message.audioMessage || target.message.videoMessage || target.message.documentMessage;
+    let lastErr;
+    try {
+        if (!node.url && !node.directPath) throw new Error('No valid media URL or directPath present in message');
+        const stream = await downloadContentFromMessage(node, kind);
+        const chunks = [];
+        let size = 0;
+        for await (const c of stream) {
+            size += c.length;
+            if (size > MAX_INPUT_BYTES) throw new Error('File too large.');
+            chunks.push(c);
+        }
+        const b = Buffer.concat(chunks);
+        if (b.length) return b;
+    } catch (e) { lastErr = e; }
+    try {
+        const b = await downloadMediaMessage(target, 'buffer', {}, { logger: conn.logger || console, reuploadRequest: conn.updateMediaMessage });
+        if (Buffer.isBuffer(b) && b.length) return b;
+    } catch (e) { lastErr = e; }
+    if (/No valid media URL|directPath/i.test(String(lastErr && lastErr.message))) {
+        throw new Error('WhatsApp did not include the audio file in the reply. Forward the voice note / song to this chat again, then reply to that new copy with the command.');
+    }
+    throw lastErr || new Error('Failed to download the audio.');
+}
+
+function findTarget(conn, mek, from, m) {
     const content = unwrap(mek?.message);
     const direct = pickAudio(content);
     if (direct) return { key: mek.key, message: direct };
@@ -230,6 +271,8 @@ function findTarget(conn, mek, from) {
             return { key: { remoteJid: from, id: ctx.stanzaId, fromMe: !!me && me === part, participant: ctx.participant }, message: q };
         }
     }
+    const fw = fromFramework(m);
+    if (fw) return { key: { remoteJid: from, id: m.quoted.id, fromMe: !!m.quoted.fromMe, participant: m.quoted.sender }, message: fw };
     return null;
 }
 
@@ -243,7 +286,7 @@ cmd({
 }, async (conn, mek, m, { from, reply, q, prefix = '.', command = 'svoice' }) => {
     const react = (t) => conn.sendMessage(from, { react: { text: t, key: mek.key } }).catch(() => {});
 
-    const target = findTarget(conn, mek, from);
+    const target = findTarget(conn, mek, from, m);
     if (!target) {
         return reply(
             `🎙️ *VOICE STICKER*\n\nReply to a voice note / song with:\n` +
@@ -266,8 +309,7 @@ cmd({
     let dir = null;
     try {
         await react('⏳');
-        const buf = await downloadMediaMessage(target, 'buffer', {}, { logger: conn.logger || console, reuploadRequest: conn.updateMediaMessage });
-        if (!Buffer.isBuffer(buf) || !buf.length) throw new Error('Failed to download the audio.');
+        const buf = await fetchMedia(conn, target);
         if (buf.length > MAX_INPUT_BYTES) throw new Error('File too large.');
 
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'svoice-'));
