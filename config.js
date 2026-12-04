@@ -51,7 +51,7 @@ module.exports = {
     // widiyata). Meka danna one: aye methana thibba eka mokuth GitHub ekata push
     // unoth, wena kenekuta zip eka evva unoth — meka wisin database password eka
     // aye leak wenna puluwan. process.env eken denna nam eka override wela wada karai.
-    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://hecokat596_db_user:tkL8v3ZV196HtCyX@cluster0.07rjdvl.mongodb.net/asta_md_bot",
+    MONGODB_URI: process.env.MONGODB_URI || "mongodb+srv://chutumaliya_db_user:eInh5TZHRUeZql96@cluster0.z88awjf.mongodb.net/",
 
     // ⚠️ Wenama Mongo Atlas cluster ekක් — number ekak ekwara pair unahama methanata
     // save wela, ayeth e number ekama pair karanna giyoth block karanna use wenne.
