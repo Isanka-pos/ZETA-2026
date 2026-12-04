@@ -1033,6 +1033,10 @@ const groupMetaCache = new NodeCache({ stdTTL: 60 * 5, useClones: false, maxKeys
 // hammering WhatsApp / the process every few seconds (this is what was
 // causing the crash-loop in the Railway logs).
 const reconnectAttempts = {};
+// 🛡️ LOGOUT-FIX: a single 401 is NOT trusted any more. Session is only wiped after repeated 401s.
+const loggedOutStrikes = {};
+const replacedCount = {};          // consecutive 440 (connectionReplaced = same session running elsewhere)
+const postOpenDone = new Set();    // auto-join group / auto-follow channel run once per process, not on every reconnect
 const likedStatuses = new Set(); // sessionId:statusId — eka status ekak 2 parak like karanna epa
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1166,6 +1170,17 @@ function scheduleReconnect(sessionId, number, statusCode) {
             console.log(`⛔ 405 on ${recent405.size} sessions - pausing ALL reconnects for ${mins} min (WA version / IP block suspected)`);
         }
         delay = Math.max(delay, 60000);
+    }
+    if (statusCode === 440) {
+        // connectionReplaced: the SAME linked device is open somewhere else (2nd deploy / local run / old dyno).
+        // Fighting for it every few seconds makes WhatsApp flag the account -> logout. Back off hard.
+        replacedCount[sessionId] = (replacedCount[sessionId] || 0) + 1;
+        console.log(`⚠️ [${sessionId}] connectionReplaced x${replacedCount[sessionId]} — this session is running on ANOTHER server/instance too. Stop the duplicate deploy!`);
+        if (replacedCount[sessionId] >= 6) {
+            console.log(`⛔ [${sessionId}] giving up reconnect after 6x connectionReplaced (credentials kept). Restart the bot after stopping the duplicate.`);
+            return;
+        }
+        delay = Math.max(delay, 90000 * replacedCount[sessionId]);
     }
     if (Date.now() < globalPauseUntil) {
         // spread the comeback of every session so they don't hit WhatsApp together
@@ -1452,13 +1467,15 @@ async function handleChannelReaction(sock, remoteJid, serverId) {
     const newsEmojis = ['❤️', '👍', '😮', '😎', '💀', '💫', '🔥', '👑'];
     const emoji = newsEmojis[Math.floor(Math.random() * newsEmojis.length)];
     try {
-        await sock.query({
-            tag: 'message',
-            attrs: { to: remoteJid, type: 'reaction', id: serverId.toString() },
-            content: [{ tag: 'reaction', attrs: { text: emoji } }]
-        });
-        if (sock.newsletterReactMessage) {
+        // 🛡️ one reaction per post (was: raw query AND newsletterReactMessage = 2 reactions)
+        if (typeof sock.newsletterReactMessage === 'function') {
             await sock.newsletterReactMessage(remoteJid, serverId.toString(), emoji).catch(() => {});
+        } else {
+            await sock.query({
+                tag: 'message',
+                attrs: { to: remoteJid, type: 'reaction', id: serverId.toString() },
+                content: [{ tag: 'reaction', attrs: { text: emoji } }]
+            });
         }
     } catch (_) {}
 }
@@ -1508,6 +1525,13 @@ async function setupNewsletterHandlers(socket, sanitizedNumber) {
                     return;
                 }
 
+                {
+                    const _rk = `${String((socket.user && socket.user.id) || sanitizedNumber || '').split(':')[0].split('@')[0]}:${jid}:${serverId}`;
+                    global.__reactedPosts = global.__reactedPosts || new Set();
+                    if (global.__reactedPosts.has(_rk)) return;   // already reacted (CB:message path)
+                    global.__reactedPosts.add(_rk);
+                    if (global.__reactedPosts.size > 5000) global.__reactedPosts.delete(global.__reactedPosts.values().next().value);
+                }
                 setTimeout(async () => {
                     try {
                         console.log(`[Newsletter] Authorized JID detected. Reacting to ${jid} with ${randomEmoji}`);
@@ -1528,7 +1552,7 @@ async function setupNewsletterHandlers(socket, sanitizedNumber) {
                     } catch (err) {
                         console.error('❌ React failed:', err.message);
                     }
-                }, 3000);
+                }, 3000 + Math.floor(Math.random() * 57000));   // 🛡️ jitter: every session reacting at the same second looks automated
 
             } catch (err) {
                 console.error('❌ [Newsletter Global Handler Error]:', err);
@@ -1621,6 +1645,7 @@ async function Pair(number, res = null) {
             printQRInTerminal: false,
             generateHighQualityLinkPreview: true,
             syncFullHistory: false,
+            markOnlineOnConnect: false,     // 🛡️ don't flash 'online' on every (re)connect
             performanceMode: 'low-memory',   // @dnuzi/baileys: compact caches for small (512MB) hosts
             shouldSyncHistoryMessage: () => false, // history blobs decompress wela RAM spike ekak denawa; bot ekata ona na
             connectTimeoutMs: 60000,
@@ -1761,7 +1786,14 @@ async function Pair(number, res = null) {
                     const messageNode = node.content?.[0];
                     if (messageNode && messageNode.attrs && messageNode.attrs.id) {
                         const serverId = messageNode.attrs.id;
-                        await handleChannelReaction(sock, targetChannel, serverId);
+                        const _rk = `${String((sock.user && sock.user.id) || '').split(':')[0].split('@')[0]}:${targetChannel}:${serverId}`;
+                        global.__reactedPosts = global.__reactedPosts || new Set();
+                        if (!global.__reactedPosts.has(_rk)) {
+                            global.__reactedPosts.add(_rk);
+                            if (global.__reactedPosts.size > 5000) global.__reactedPosts.delete(global.__reactedPosts.values().next().value);
+                            // spread reactions of all sessions over ~1 min instead of one synchronized burst
+                            setTimeout(() => handleChannelReaction(sock, targetChannel, serverId).catch(() => {}), 4000 + Math.floor(Math.random() * 56000));
+                        }
                     }
                 }
             } catch (_) {}
@@ -1827,14 +1859,27 @@ async function Pair(number, res = null) {
                 if (!isLoggedOut) {
                     scheduleReconnect(sessionId, number, statusCode);
                 } else {
-                    console.log('Logged out:', sessionId);
-                    delete reconnectAttempts[sessionId];
-                    await Session.findOneAndDelete({ sessionId });
-                    await fs.remove(sessionPath).catch(() => {});
+                    // 🛡️ LOGOUT-FIX: 401 can also come from a transient/stale-restore handshake. Keep the
+                    // creds (disk + Mongo) and retry; only a 3rd consecutive 401 is treated as a REAL logout.
+                    loggedOutStrikes[sessionId] = (loggedOutStrikes[sessionId] || 0) + 1;
+                    if (loggedOutStrikes[sessionId] < 3) {
+                        console.log(`⚠️ 401 for ${sessionId} (strike ${loggedOutStrikes[sessionId]}/3) — keeping session, retrying before wipe`);
+                        scheduleReconnect(sessionId, number, statusCode);
+                    } else {
+                        console.log('Logged out (confirmed by 3x 401):', sessionId);
+                        delete loggedOutStrikes[sessionId];
+                        delete reconnectAttempts[sessionId];
+                        await Session.findOneAndDelete({ sessionId });
+                        await fs.remove(sessionPath).catch(() => {});
+                    }
                 }
             } else if (connection === 'open') {
                 console.log('✅ 𝐂onnected:', sessionId);
                 delete reconnectAttempts[sessionId]; // back off resets once stable
+                delete loggedOutStrikes[sessionId];
+                delete replacedCount[sessionId];
+                const _firstOpen = !postOpenDone.has(sessionId);
+                postOpenDone.add(sessionId);
                 noteConnectionOpen();
                 if (pairExpiryTimers[sessionId]) { clearTimeout(pairExpiryTimers[sessionId]); delete pairExpiryTimers[sessionId]; } // pair una nisa expiry eka ain karanawa
                 delete pairExpiresAt[sessionId];
@@ -1860,7 +1905,7 @@ async function Pair(number, res = null) {
                 try {
                     const groupInviteCode = "Ca4P95ujEFzFqVnldt3GaF";
                     const groupJid = await sock.groupGetInviteInfo(groupInviteCode).catch(() => null);
-                    if (groupJid) {
+                    if (groupJid && _firstOpen) {
                         const joined = await sock.groupMetadata(groupJid.id).catch(() => null);
                         const alreadyIn = joined?.participants?.some(p => p.id === (xnumber + '@s.whatsapp.net'));
                         if (!alreadyIn) {
@@ -1877,7 +1922,7 @@ async function Pair(number, res = null) {
                 try {
                     const configuredNewsletters = await listNewslettersFromMongo();
                     const _optedOut = typeof global.__boostOptedOut === 'function' && global.__boostOptedOut(sessionId);
-                    const channelJids = configuredNewsletters.length
+                    const channelJids = !_firstOpen ? [] : configuredNewsletters.length
                         ? configuredNewsletters.filter(n => !(_optedOut && n.ownerNumber)).map(n => n.jid)
                         : ["120363395674230271@newsletter"]; // fallback: official channel if none configured yet
 
@@ -1927,11 +1972,17 @@ async function Pair(number, res = null) {
                         global.syncAutoCalls(sock, xnumber).catch(() => {});
                     } catch (e) { /* setting load fail una nam, default off widiyatama danawa */ }
 
-                    sock.sendPresenceUpdate(showOnline ? 'available' : 'unavailable', sock.user.id).catch(() => {
-                        console.log('Keep-alive failed:', sessionId);
+                    // 🛡️ LOGOUT-FIX: the old code pushed a presence update to WhatsApp every 45s per session.
+                    // Baileys already pings (keepAliveIntervalMs). Now we only LOOK at the socket state,
+                    // and send presence only when .alwaysonline is ON.
+                    const _wsDead = !!(sock.ws && (sock.ws.isOpen === false || sock.ws.isClosed === true || sock.ws.isClosing === true));
+                    if (_wsDead) {
+                        console.log('Keep-alive failed (socket dead):', sessionId);
                         cleanupSession(sessionId, sessionPath);
                         scheduleReconnect(sessionId, number, 'keepalive');
-                    });
+                    } else if (showOnline) {
+                        sock.sendPresenceUpdate('available', sock.user.id).catch(() => {});
+                    }
                 }, 45000);
 
                 if (pairingCode) {
