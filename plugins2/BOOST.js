@@ -5,9 +5,8 @@
 //   .boost                         → menu (buttons)
 //   .gems                          → your gem balance (+ last transactions)
 //   .bfollow   <channel link> [n]  → follow boost            (💎 paid)
-//   .breact    <post link> [emojis]→ reaction boost          (free, limited / day / channel)
+//   .breact    <post link> [count] [emojis] → reaction boost (free · web API · 5 uses / day / user)
 //   .bpoll     <poll link> [option]→ poll vote boost         (free, limited / day / channel)
-//   .bquestion <post link> [text]  → question / comment boost  (💎 5 gems)
 //   .bok <token> / .bno <token>    → confirm / cancel a paid order (buttons do this)
 //   .boostpool on|off              → (session owner) join / leave the boost pool
 //
@@ -23,16 +22,16 @@ const { cmd } = require('../command');
 const config = require('../config');
 const gems = require('../lib/gems');
 const engine = require('../lib/boost-engine');
+const reactApi = require('../lib/react-api');
+require('../lib/autoboost');   // retires the old Auto Boost records once (see lib/autoboost.js)
 
 const { CONFIG: C, digits, fmtLeft } = gems;
 
 const KINDS = {
     follow:   { icon: '👥', name: 'Follow Boost',   paid: true  },
     react:    { icon: '😍', name: 'React Boost',    paid: false },
-    poll:     { icon: '🗳️', name: 'Poll Vote Boost', paid: false },
-    question: { icon: '💬', name: 'Question Boost',  paid: true  }
+    poll:     { icon: '🗳️', name: 'Poll Vote Boost', paid: false }
 };
-const DEFAULT_QUESTIONS = ['🔥🔥🔥', 'Nice post 👏', 'Super 😍', 'Great news!', '❤️❤️', 'Well said 💯'];
 const DEFAULT_EMOJIS = ['❤️', '🔥', '😍', '👏', '💯'];
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -56,6 +55,15 @@ async function whoIs(sock, mek) {
         } catch (_) {}
     }
     return digits(raw.split('@')[0].split(':')[0]);
+}
+
+/** 🎁 first time this number touches the boost system → 500 free gems (once). Tells the user. */
+async function welcome(num, reply) {
+    try {
+        const g = await gems.ensureWelcome(num);
+        if (g > 0) await reply(`🎁 *Welcome to ZETA BOOST!*\n\nYou received *${g}* free 💎 gems.\nType *.boost* to see what you can do with them.`);
+        return g;
+    } catch (_) { return 0; }
 }
 
 let _sendInteractive;
@@ -116,17 +124,19 @@ const guard = (fn) => async (sock, mek, m, ctx0) => {
     }
 };
 
-const priceLine = (k) => (C.COST[k] > 0 ? `${C.COST[k]} 💎 / boost` : `FREE · max ${C.DAILY_LIMIT[k]} boosts / day / channel`);
+const priceLine = (k) => (C.COST[k] > 0 ? `${C.COST[k]} 💎 / boost`
+    : k === 'react' ? `FREE · ${C.REACT.USER_DAILY} uses / day per user`
+    : `FREE · max ${C.DAILY_LIMIT[k]} boosts / day / channel`);
 
 function usage(prefix, kind) {
     const k = KINDS[kind];
     const lines = {
         follow:   `${prefix}bfollow https://whatsapp.com/channel/XXXXXXXX [count]`,
-        react:    `${prefix}breact https://whatsapp.com/channel/XXXXXXXX/123 ❤️ 🔥 😍`,
-        poll:     `${prefix}bpoll https://whatsapp.com/channel/XXXXXXXX/123 [option text | number | random]`,
-        question: `${prefix}bquestion https://whatsapp.com/channel/XXXXXXXX/123 [answer text | text1 ; text2]`
+        react:    `${prefix}breact https://whatsapp.com/channel/XXXXXXXX/123 [count] [❤️ 🔥 😍]  (max ${reactApi.MAX_EMOJIS} emojis)`,
+        poll:     `${prefix}bpoll https://whatsapp.com/channel/XXXXXXXX/123 [option text | number | random]`
     };
-    return `${k.icon} *${k.name}*\n💰 ${priceLine(kind)}\n👥 up to ${C.SIZE[kind]} accounts per boost\n\n*Use:*\n${lines[kind]}`;
+    const size = kind === 'react' ? `🔢 up to ${C.REACT.MAX_COUNT} reactions per use (default ${C.REACT.DEFAULT_COUNT})` : `👥 up to ${C.SIZE[kind]} accounts per boost`;
+    return `${k.icon} *${k.name}*\n💰 ${priceLine(kind)}\n${size}\n\n*Use:*\n${lines[kind]}`;
 }
 
 function parseArgs(q) {
@@ -212,11 +222,84 @@ async function execute(sock, from, mek, reply, num, order) {
     }
 }
 
+// ── 🌐 REACT BOOST (web API, per-user daily limit) ────────────────────────────
+// Reactions come from the API, never from the bot users' linked WhatsApp numbers.
+async function handleReact(sock, mek, ctx) {
+    const { reply, q, prefix = '.' } = ctx;
+    const num = await whoIs(sock, mek);
+    if (!num) return reply('❌ Could not identify your number.');
+    await welcome(num, reply);
+
+    const text = String(q || '');
+    const post = reactApi.normalizePostLink(text);
+    if (!post) return reply(usage(prefix, 'react'));
+
+    // options after the link: [count] [emojis]
+    const rest = text.replace(/https?:\/\/\S+/i, ' ');
+    const numTok = rest.match(/(?:^|\s)(\d{1,6})(?=\s|$)/);
+    let count = numTok ? parseInt(numTok[1], 10) : C.REACT.DEFAULT_COUNT;
+    if (!Number.isInteger(count) || count < 1) count = C.REACT.DEFAULT_COUNT;
+    if (count > C.REACT.MAX_COUNT) count = C.REACT.MAX_COUNT;
+    let emojis = reactApi.splitEmojis(rest);
+    if (!emojis.length) emojis = DEFAULT_EMOJIS.slice(0, 2);
+
+    const lock = gems.lockUser(num);
+    if (!lock.ok) return reply(lock.why === 'busy' ? '⏳ Your previous boost is still running.' : `⏳ Slow down — wait *${fmtLeft(lock.waitMs)}*.`);
+    let ran = false, orderSlot = false, reactSlot = false;
+    const unlimited = isPlatformOwner(num);
+    try {
+        // 1) overall per-user daily orders cap
+        if (!unlimited) {
+            const u = await gems.claimSlot(`user:${num}`, 'orders', C.USER_DAILY_ORDERS);
+            if (!u.ok) return reply(`⛔ Daily order limit reached. Unlocks in *${fmtLeft(u.unlockAt - Date.now())}*.`);
+            orderSlot = true;
+
+            // 2) React Boost: 5 uses / user / 24h  (slot is claimed BEFORE the request → spamming cannot race past it)
+            const r = await gems.claimSlot(`user:${num}`, 'react', C.REACT.USER_DAILY);
+            if (!r.ok) {
+                await gems.releaseSlot(`user:${num}`, 'orders'); orderSlot = false;
+                return reply(`🔒 *React Boost* daily limit reached (${C.REACT.USER_DAILY}/${C.REACT.USER_DAILY}).\n⏳ Unlocks in *${fmtLeft(r.unlockAt - Date.now())}*.`);
+            }
+            reactSlot = true;
+        }
+
+        ran = true;
+        await reply(`🚀 Sending reactions…`);
+        const res = await reactApi.submitReacts(post.url, count, emojis);
+
+        if (!res.ok) {
+            // refund the daily use only when we are SURE nothing was sent
+            if (res.definitelyNotSent) {
+                if (reactSlot) await gems.releaseSlot(`user:${num}`, 'react');
+                if (orderSlot) await gems.releaseSlot(`user:${num}`, 'orders');
+                reactSlot = orderSlot = false;
+            }
+            return reply(`❌ ${res.error}${res.definitelyNotSent ? '\n\nYour daily use was not counted.' : ''}`);
+        }
+
+        await gems.logBoost({ number: num, kind: 'react', channel: post.code, post: post.postId, requested: count, ok: count, failed: 0, cost: 0 });
+        let msg = `✅ *React Boost submitted*\n\n🔗 ${post.url}\n🔢 Reactions: *${count}*\n🎭 Emojis: ${emojis.join(' ')}\n⏳ Reactions arrive gradually — it can take a few minutes.`;
+        if (!unlimited) {
+            const st = await gems.slotStatus(`user:${num}`, 'react', C.REACT.USER_DAILY);
+            msg += `\n📊 Today: ${st.used}/${C.REACT.USER_DAILY}` + (st.left === 0 ? `  🔒 unlocks in ${fmtLeft(st.unlockAt - Date.now())}` : '');
+        } else msg += `\n👑 Owner: unlimited`;
+        return reply(msg);
+    } catch (e) {
+        console.error('[BOOST] react error:', e);
+        if (reactSlot) await gems.releaseSlot(`user:${num}`, 'react').catch(() => {});
+        if (orderSlot) await gems.releaseSlot(`user:${num}`, 'orders').catch(() => {});
+        return reply(`❌ *React error:* ${errText(e)}\n\nYour daily use was not counted.`);
+    } finally {
+        gems.unlockUser(num, ran);
+    }
+}
+
 // ── order creation: free kinds run now, paid kinds ask for confirmation ──────
 async function handleBoost(kind, sock, mek, ctx) {
     const { from, reply, q, prefix = '.' } = ctx;
     const num = await whoIs(sock, mek);
     if (!num) return reply('❌ Could not identify your number.');
+    await welcome(num, reply);
     const { link, rest } = parseArgs(q);
     if (!link) return reply(usage(prefix, kind));
 
@@ -234,9 +317,6 @@ async function handleBoost(kind, sock, mek, ctx) {
         } else if (kind === 'react') {
             order.emojis = engine.splitEmojis(rest);
             if (!order.emojis.length) order.emojis = DEFAULT_EMOJIS;
-        } else if (kind === 'question') {
-            const t = rest.split(/[;\n]/).map(s => s.trim()).filter(Boolean).slice(0, 10);
-            order.texts = t.length ? t : DEFAULT_QUESTIONS;
         } else if (kind === 'poll') {
             order.choice = rest || 'random';
             const poll = await engine.resolvePoll(order.jid, order.postId);
@@ -281,10 +361,11 @@ cmd({ pattern: 'boost', alias: ['boosts', 'cboost'], desc: 'WhatsApp channel boo
 guard(async (sock, mek, m, ctx) => {
     const { from, reply, prefix = '.' } = ctx;
     const num = await whoIs(sock, mek);
+    await welcome(num, reply);
     const bal = await gems.balance(num);
     const row = (k, cmdName) => ({ title: `${KINDS[k].icon} ${KINDS[k].name}`, description: priceLine(k), id: `${prefix}bhelp ${k}` });
     await sendButtons(sock, from, mek, reply, {
-        text: `🚀 *WHATSAPP CHANNEL BOOST*\n\n👥 Follow Boost — ${priceLine('follow')}\n💬 Question Boost — ${priceLine('question')}\n😍 React Boost — ${priceLine('react')}\n🗳️ Poll Vote Boost — ${priceLine('poll')}\n\n💎 Your gems: *${bal}*`,
+        text: `🚀 *WHATSAPP CHANNEL BOOST*\n\n👥 Follow Boost — ${priceLine('follow')}\n😍 React Boost — ${priceLine('react')}\n🗳️ Poll Vote Boost — ${priceLine('poll')}\n\n💎 Your gems: *${bal}*`,
         footer: 'Pick a boost to see how to use it',
         buttons: [
             { type: 'list', title: '🚀 Choose boost', sections: [{ title: 'Boosts', rows: Object.keys(KINDS).map(k => row(k)) }] },
@@ -303,6 +384,7 @@ guard(async (sock, mek, m, { reply, q, prefix = '.' }) => {
 cmd({ pattern: 'gems', alias: ['gem', 'wallet', 'balance'], desc: 'Your gem balance', ...base },
 guard(async (sock, mek, m, { reply }) => {
     const num = await whoIs(sock, mek);
+    await welcome(num, reply);
     const [bal, hist] = await Promise.all([gems.balance(num), gems.history(num, 5)]);
     const h = hist.map(t => `${t.delta > 0 ? '➕' : '➖'} ${Math.abs(t.delta)}  _${String(t.reason).split(':')[0]}_`).join('\n');
     return reply(`💎 *Your gems:* ${bal}${h ? `\n\n*Last transactions*\n${h}` : ''}\n\nNeed more gems? Contact the admin.`);
@@ -310,12 +392,10 @@ guard(async (sock, mek, m, { reply }) => {
 
 cmd({ pattern: 'bfollow', alias: ['followboost'], desc: 'Channel follow boost (paid)', ...base },
 guard((sock, mek, m, ctx) => handleBoost('follow', sock, mek, ctx)));
-cmd({ pattern: 'breact', alias: ['reactboost'], desc: 'Channel react boost (free, limited)', ...base },
-guard((sock, mek, m, ctx) => handleBoost('react', sock, mek, ctx)));
+cmd({ pattern: 'breact', alias: ['reactboost'], desc: 'Channel react boost (free, 5 / day)', ...base },
+guard((sock, mek, m, ctx) => handleReact(sock, mek, ctx)));
 cmd({ pattern: 'bpoll', alias: ['pollboost', 'bpool', 'poolboost', 'bvote'], desc: 'Channel poll vote boost (free, limited)', ...base },
 guard((sock, mek, m, ctx) => handleBoost('poll', sock, mek, ctx)));
-cmd({ pattern: 'bquestion', alias: ['questionboost', 'bcomment', 'bq'], desc: 'Channel question / comment boost (5 gems)', ...base },
-guard((sock, mek, m, ctx) => handleBoost('question', sock, mek, ctx)));
 cmd({ pattern: 'bok', desc: 'confirm boost order', dontAddCommandList: true, ...base },
 guard(async (sock, mek, m, ctx) => {
     const { from, reply, args } = ctx;
