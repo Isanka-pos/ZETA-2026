@@ -42,7 +42,10 @@ async (conn, mek, m, { from, reply, q, prefix, sender }) => {
     busy.add(key);
     try {
         await conn.sendMessage(from, { react: { text: '🔍', key: mek.key } });
-        const raw = await supun.gitReverse(url);
+        let told = false;
+        const raw = await supun.gitReverse(url, {
+            onRetry: () => { if (!told) { told = true; reply('⏳ *This site takes a while to analyse — still working, please wait…*').catch(() => {}); } }
+        });
         lastUse.set(key, Date.now());
         const out = supun.cleanChat(raw, 60000);
         const head = `🔁 *GIT REVERSE*\n🔗 ${url}`;

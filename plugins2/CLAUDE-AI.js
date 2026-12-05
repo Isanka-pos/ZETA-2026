@@ -20,7 +20,10 @@ async (conn, mek, m, { from, reply, q, prefix, pushname }) => {
     const question = q.trim().slice(0, 1500);
     try {
         await conn.sendMessage(from, { react: { text: '💭', key: mek.key } });
-        const answer = supun.cleanChat(await supun.claudeAi(question), 3500);
+        let told = false;
+        const answer = supun.cleanChat(await supun.claudeAi(question, {
+            onRetry: () => { if (!told) { told = true; reply('⏳ *The AI server is busy — retrying, please wait…*').catch(() => {}); } }
+        }), 3500);
 
         let caption = `╭━━━〔 *CLAUDE AI* 〕━━━╮\n`;
         caption += `┃ 👤 *Asked by:* ${pushname || 'User'}\n`;

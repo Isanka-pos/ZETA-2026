@@ -56,7 +56,10 @@ async (conn, mek, m, { from, reply, q, prefix, sender }) => {
     busy.add(key);
     try {
         await conn.sendMessage(from, { react: { text: '⌨️', key: mek.key } });
-        const raw = await supun.promptCode(prompt, language);
+        let told = false;
+        const raw = await supun.promptCode(prompt, language, {
+            onRetry: () => { if (!told) { told = true; reply('⏳ *The AI server is busy — retrying, please wait…*').catch(() => {}); } }
+        });
         lastUse.set(key, Date.now());
         const code = pickCode(raw);
         const ext = LANGS[language] || 'txt';
