@@ -2,10 +2,7 @@
 
 const { cmd } = require('../command');
 const config = require('../config');
-const axios = require('axios');
-
-const API_KEY = 'zan_w8lSd1pK_t79f2pa52p';
-const API_URL = 'https://api.zanta-mini.store/api/wife';
+const supun = require('../lib/supun-api');   // 🌐 qwen3 (supunofc.site) — replaces the old zanta-mini "wife" API
 const BOT_LOGO_URL = 'https://raw.githubusercontent.com/Isanka-pos/ZETA-2026/050aa9f6ef25249c432d06e00adf9d8bbd46f66b/assets/logo.jpg';
 
 // Thread Memory, Mood & Love Points Store
@@ -38,35 +35,36 @@ function trackZetagirlMessage(id) {
     if (zetagirlThread.length > THREAD_LIMIT) zetagirlThread.shift();
 }
 
-function extractReply(data) {
-    if (!data) return null;
-    if (typeof data === 'string') return data.trim() || null;
-    if (data.success === false || data.status === false) return null;
+// short per-user memory so the chat feels continuous (kept in RAM, trimmed)
+const chatMemory = new Map();            // userKey -> [{ q, a }]
+const MEMORY_TURNS = 5;
+const MEMORY_USERS_MAX = 300;
 
-    const candidates = [
-        data.result, data.results, data.reply,
-        data.response, data.message, data.answer, data.data
-    ];
-
-    for (const c of candidates) {
-        if (typeof c === 'string' && c.trim()) return c.trim();
-        if (c && typeof c === 'object') {
-            const inner = c.reply || c.response || c.message || c.text || c.answer || c.result;
-            if (typeof inner === 'string' && inner.trim()) return inner.trim();
-        }
-    }
-    return null;
+function personaPrompt(userKey, text) {
+    const turns = (chatMemory.get(userKey) || []).slice(-MEMORY_TURNS);
+    let history = turns.map(t => `User: ${t.q}\nZeta Girl: ${t.a}`).join('\n');
+    if (history.length > 900) history = history.slice(-900);          // GET url must stay short
+    return (
+        `You are "Zeta Girl", a sweet, caring, playful and slightly shy virtual girlfriend living inside a WhatsApp bot called ZETA MD. ` +
+        `Current mood: ${currentMood}. Reply in the SAME language and style the user writes in (Sinhala script, Singlish, or English). ` +
+        `Keep it short: 1-3 warm sentences, with 1-2 cute emojis. Never say you are an AI model, never mention Qwen, Alibaba or any company, no markdown headings, no lists.` +
+        (history ? `\n\nConversation so far:\n${history}` : '') +
+        `\n\nUser: ${text}\nZeta Girl:`
+    );
 }
 
-async function askZetagirl(q) {
+async function askZetagirl(q, userKey = 'anon') {
     try {
-        const promptWithMood = `[Mood: ${currentMood}] ${q}`;
-        const res = await axios.get(API_URL, {
-            params: { apiKey: API_KEY, text: promptWithMood },
-            headers: { 'User-Agent': 'Mozilla/5.0' },
-            timeout: 30000
-        });
-        return extractReply(res.data);
+        const text = String(q || '').replace(/(^|\s)-v(\s|$)/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);   // "-v" = voice flag, not part of the question
+        if (!text) return null;
+        const raw = await supun.qwen3(personaPrompt(userKey, text));
+        const answer = supun.cleanChat(raw, 900).replace(/^\s*(zeta girl|assistant)\s*:\s*/i, '');
+        if (!answer) return null;
+        const list = chatMemory.get(userKey) || [];
+        list.push({ q: text.slice(0, 200), a: answer.slice(0, 300) });
+        chatMemory.set(userKey, list.slice(-MEMORY_TURNS));
+        if (chatMemory.size > MEMORY_USERS_MAX) chatMemory.delete(chatMemory.keys().next().value);
+        return answer;
     } catch (e) {
         console.log('[zetagirl] API error:', e.message);
         return null;
@@ -135,7 +133,7 @@ function attachZetagirlReplyListener(conn) {
                 
                 await conn.sendPresenceUpdate('composing', from);
 
-                const aiResponse = await askZetagirl(body);
+                const aiResponse = await askZetagirl(body, sender);
                 if (!aiResponse) {
                     await conn.sendMessage(from, { text: '❌ Sorry honey, known error 🥺' }, { quoted: msg });
                     continue;
@@ -176,7 +174,7 @@ async (conn, mek, m, { from, q, reply, sender }) => {
 
         await conn.sendPresenceUpdate('composing', from);
 
-        const aiResponse = await askZetagirl(q);
+        const aiResponse = await askZetagirl(q, user);
         if (!aiResponse) {
             return reply('❌ *මේක Maintain තත්වයේ තියෙන්නේ තව පැය 3 විතර Try කරන්න* 🥺');
         }
@@ -249,6 +247,7 @@ cmd({
 },
 async (conn, mek, m, { reply }) => {
     zetagirlThread.length = 0;
+    chatMemory.clear();
     return reply("🧹 *Zeta Girl ගේ Chat Thread Memory එක සාර්ථකව Clear කළා!*");
 });
 

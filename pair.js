@@ -103,6 +103,8 @@ const SESSION_BASE_PATH = './sessions';
 // MEMORY FIX: no TTL before => this cache grew forever. 10 min TTL is plenty for retry counters.
 const msgRetryCounterCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 5000 });
 
+// ⚡ SPEED: gzip html/css/json (dashboard.html was sent as ~37 KB raw). Needs `npm i compression` (in package.json).
+try { app.use(require('compression')({ threshold: 1024 })); } catch (_) { console.log('[speed] "compression" package not installed — run npm install'); }
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -250,6 +252,9 @@ const SessionSchema = new mongoose.Schema({
     sessionId: String,
     data: Object
 });
+// ⚡ SPEED: sessionId was NOT indexed → every Session.findOne/update (each save, each dashboard refresh)
+// scanned EVERY big session document. A plain (non-unique) index fixes it without risking old duplicates.
+SessionSchema.index({ sessionId: 1 });
 const Session = mongoose.model('Session', SessionSchema);
 
 // ── AUTO-CLEANUP: CORRUPTED (BAD MAC) SESSIONS ──
@@ -725,7 +730,14 @@ for (const cmd of events.commands) {
     }
 }
 
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+    etag: true,
+    setHeaders: (res, file) => {
+        // images/fonts rarely change → cache a day; html/css/js revalidate (cheap 304) so updates show up
+        if (/\.(png|jpe?g|gif|webp|svg|ico|woff2?)$/i.test(file)) res.setHeader('Cache-Control', 'public, max-age=86400');
+        else res.setHeader('Cache-Control', 'no-cache');
+    }
+}));
 
 // 💎 Gem admin panel (give/take gems) — needs env GEM_ADMIN_KEY (see lib/gem-admin.js)
 try { app.use('/gems', require('./lib/gem-admin')()); } catch (e) { console.error('[gem-admin] not mounted:', e.message); }
@@ -2654,22 +2666,65 @@ function numberToJid(number) {
     return clean + '@s.whatsapp.net';
 }
 
+// ⚡ tiny TTL cache + in-flight sharing (many dashboard tabs / refreshes = ONE db query)
+const _ttlCache = new Map();
+function cachedQuery(key, ttlMs, fn) {
+    const hit = _ttlCache.get(key);
+    const now = Date.now();
+    if (hit && hit.exp > now) return hit.p;
+    const p = Promise.resolve().then(fn).catch(err => { _ttlCache.delete(key); throw err; });
+    _ttlCache.set(key, { exp: now + ttlMs, p });
+    return p;
+}
+const dropDashboardCache = () => { _ttlCache.delete('sessionList'); _ttlCache.delete('newsletters'); };
+// any admin write (delete session, add/remove channel, ...) → next dashboard refresh must see it immediately
+app.use('/api', (req, res, next) => { if (req.method !== 'GET') res.on('finish', dropDashboardCache); next(); });
+
+// session ids + expiry map. distinct('sessionId') is answered from the index → the huge `data` field is never read
+async function loadSessionList() {
+    return cachedQuery('sessionList', 5000, async () => {
+        const [ids, auths] = await Promise.all([
+            Session.distinct('sessionId'),
+            UserAuth.find({}, { sessionId: 1, expiresAt: 1 }).lean()
+        ]);
+        const expiryMap = new Map(auths.map(a => [a.sessionId, a.expiresAt]));
+        return ids.filter(Boolean).sort().map(id => ({
+            number: String(id).replace('dina_', ''),
+            sessionId: id,
+            expiresAt: expiryMap.get(id) || null
+        }));
+    });
+}
+const withConnected = (rows) => rows.map(r => ({ ...r, connected: !!activeSockets[r.sessionId] }));
+
 // hama session ekkma (connected + disconnected) — Mongo eke save wela thiyena okkoma
 app.get('/api/sessions/list', requireAdminKey, async (req, res) => {
     try {
-        const sessions = await Session.find({}, { sessionId: 1, updatedAt: 1 }).lean();
-        const auths = await UserAuth.find({}, { sessionId: 1, expiresAt: 1 }).lean();
-        const expiryMap = new Map(auths.map(a => [a.sessionId, a.expiresAt]));
-        const list = sessions.map(s => {
-            const number = (s.sessionId || '').replace('dina_', '');
-            return {
-                number,
-                sessionId: s.sessionId,
-                connected: !!activeSockets[s.sessionId],
-                expiresAt: expiryMap.get(s.sessionId) || null
-            };
-        });
+        const list = withConnected(await loadSessionList());
         res.json({ success: true, total: list.length, sessions: list });
+    } catch (e) {
+        res.status(500).json({ success: false, error: e.message });
+    }
+});
+
+// ⚡ ONE request for the whole dashboard (was: sessions + active + stats + newsletters = 4 requests every refresh)
+app.get('/api/dashboard/overview', requireAdminKey, async (req, res) => {
+    try {
+        const [rows, newsletters] = await Promise.all([
+            loadSessionList(),
+            cachedQuery('newsletters', 5000, () => Newsletter.find().lean())
+        ]);
+        const sessions = withConnected(rows);
+        const mem = process.memoryUsage();
+        res.json({
+            success: true,
+            total: sessions.length,
+            active: Object.keys(activeSockets).length,
+            sessions,
+            newsletters,
+            uptimeSeconds: Math.floor(process.uptime()),
+            memory: { rssMB: Math.round(mem.rss / 1024 / 1024), heapUsedMB: Math.round(mem.heapUsed / 1024 / 1024) }
+        });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
     }
@@ -2794,7 +2849,7 @@ app.post('/api/session/force-reconnect', requireAdminKey, async (req, res) => {
 app.get('/api/stats', requireAdminKey, async (req, res) => {
     try {
         const mem = process.memoryUsage();
-        const totalSessions = await Session.countDocuments();
+        const totalSessions = await Session.estimatedDocumentCount();
         res.json({
             success: true,
             active: Object.keys(activeSockets).length,
@@ -3481,7 +3536,11 @@ app.get('/', (req, res) => res.send('Bots Server Running!'));
 app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
 app.get('/pluginuse', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pluginuse.html')));
 app.get('/zetagf-usage', (req, res) => res.sendFile(path.join(__dirname, 'public', 'zetagf-usage.html')));
-app.get('/chats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'chats.html')));
+app.get('/chats', (req, res) => {
+    // BUG FIX: public/chats.html does not exist (the chats page is msg.html) → /chats used to answer with an error
+    const f = require('fs').existsSync(path.join(__dirname, 'public', 'chats.html')) ? 'chats.html' : 'msg.html';
+    res.sendFile(path.join(__dirname, 'public', f));
+});
 
 const keepAliveServer = () => {
     setInterval(() => {

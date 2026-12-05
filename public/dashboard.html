@@ -4,8 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Zeta-MD Dashboard</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap"></noscript>
 <style>
   :root { --bg:#020204; --purple:#7B2CBF; --cyan:#00F5FF; --pink:#FF3D9A; }
   * { font-family:'Plus Jakarta Sans',sans-serif; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -21,14 +24,12 @@
       -webkit-mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 25%, transparent 88%);
       mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 25%, transparent 88%);
   }
-  .grain-overlay {
-      position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0.03;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-  .glow { position: fixed; z-index:0; pointer-events:none; border-radius:9999px; filter:blur(110px); animation: float 12s ease-in-out infinite; }
+  .glow { position: fixed; z-index:0; pointer-events:none; border-radius:9999px; }   /* was: filter:blur(110px) + infinite animation = constant repaint (very slow on phones) */
+  .glow-p { background: radial-gradient(circle, rgba(147,51,234,.20) 0%, rgba(147,51,234,0) 68%); }
+  .glow-c { background: radial-gradient(circle, rgba(6,182,212,.18) 0%, rgba(6,182,212,0) 68%); }
   @keyframes float { 0%,100% { transform: translate(0,0); } 50% { transform: translate(20px,25px); } }
 
-  .card { position:relative; z-index:1; background:rgba(255,255,255,0.022); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); border:1px solid rgba(255,255,255,0.075); border-radius:18px; box-shadow: 0 25px 60px -25px rgba(0,0,0,0.9), inset 0 1px 1px rgba(255,255,255,0.035); transition: border-color .25s, transform .25s; }
+  .card { position:relative; z-index:1; background:rgba(18,18,26,0.78); border:1px solid rgba(255,255,255,0.075); border-radius:18px; box-shadow: 0 14px 34px -22px rgba(0,0,0,0.9), inset 0 1px 1px rgba(255,255,255,0.035); transition: border-color .25s, transform .25s; }
   .card:hover { border-color:rgba(0,245,255,0.22); }
   .card-lift:hover { transform: translateY(-2px); }
 
@@ -70,7 +71,7 @@
       background: conic-gradient(from var(--rot,0deg), transparent 0deg, rgba(123,44,191,0.45) 60deg, transparent 140deg, rgba(0,245,255,0.35) 230deg, transparent 320deg);
       -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
       -webkit-mask-composite: xor; mask-composite: exclude;
-      opacity:.5; animation: rotBorder 7s linear infinite; pointer-events:none; z-index:-1;
+      opacity:.5; pointer-events:none; z-index:-1;
   }
   @property --rot { syntax: '<angle>'; inherits:false; initial-value:0deg; }
   @keyframes rotBorder { to { --rot:360deg; } }
@@ -81,9 +82,8 @@
 <body class="p-4 md:p-8">
 
 <div class="grid-overlay"></div>
-<div class="grain-overlay"></div>
-<div class="glow w-[340px] h-[340px] bg-purple-600/12 top-[-70px] left-[-70px]"></div>
-<div class="glow w-[340px] h-[340px] bg-cyan-500/12 top-[-70px] right-[-70px]" style="animation-delay:-5s"></div>
+<div class="glow glow-p w-[340px] h-[340px] top-[-70px] left-[-70px]"></div>
+<div class="glow glow-c w-[340px] h-[340px] top-[-70px] right-[-70px]"></div>
 
 <div class="max-w-6xl mx-auto relative z-10">
   <div class="flex items-center justify-between mb-6 flex-wrap gap-3">
@@ -208,7 +208,7 @@
 </div>
 
 <!-- Settings modal -->
-<div id="settingsModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+<div id="settingsModal" class="fixed inset-0 bg-black/75 hidden items-center justify-center p-4 z-50">
   <div class="card modal-card p-5 w-full max-w-md max-h-[88vh] max-h-[88dvh] overflow-y-auto">
     <div class="flex items-center justify-between mb-4">
       <p class="font-bold mono" id="modalNumber">Settings</p>
@@ -393,7 +393,7 @@ async function unlock() {
   btn.disabled = true;
   btn.innerText = 'Checking…';
   try {
-    const r = await fetch('/api/sessions/list', { headers: { 'x-admin-key': adminKey } });
+    const r = await fetch('/api/dashboard/overview', { headers: { 'x-admin-key': adminKey } });
     const data = await r.json().catch(() => null);
     if (!data) {
       errEl.innerText = `Server error (HTTP ${r.status}).`;
@@ -418,28 +418,9 @@ async function unlock() {
   }
 }
 
-async function boot() {
-  await loadSessions();
-  await loadNewsletters();
-  await loadStats();
-  setInterval(loadSessions, 10000);
-  setInterval(loadStats, 15000);
-  setInterval(loadNewsletters, 30000);
-  pingLoop();
-}
-
 function formatUptime(sec) {
   const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60);
   return `${h}h ${m}m`;
-}
-
-async function loadStats() {
-  try {
-    const data = await api('/api/stats');
-    if (!data.success) return;
-    document.getElementById('statUptime').innerText = formatUptime(data.uptimeSeconds);
-    document.getElementById('statRam').innerText = data.memory.rssMB + ' MB';
-  } catch (e) {}
 }
 
 async function sendBroadcast() {
@@ -462,10 +443,13 @@ async function resetUserPassword() {
     : '❌ ' + (res.error || 'Failed');
 }
 
-async function loadNewsletters() {
+let _lastNlSig = null, _lastSessSig = null;
+function renderNewsletters(list) {
   try {
-    const data = await api('/api/newsletters');
-    if (!data.success) return;
+    const data = { newsletters: list || [] };
+    const sig = data.newsletters.map(n => n.jid + '|' + (n.expiresAt ? formatRemaining(n.expiresAt) : '') + '|' + (n.emojis || []).join('') + '|' + (n.ownerNumber || '')).join(';');
+    if (sig === _lastNlSig) return;            // nothing changed → no DOM work
+    _lastNlSig = sig;
     const listEl = document.getElementById('newsletterList');
     const emptyEl = document.getElementById('newsletterEmpty');
     listEl.innerHTML = '';
@@ -540,19 +524,12 @@ async function removeNewsletter(jid) {
   if (res.success) loadNewsletters();
 }
 
-async function pingLoop() {
-  const t0 = Date.now();
-  try { await fetch('/'); document.getElementById('pingBadge').innerText = (Date.now()-t0) + 'ms'; }
-  catch(e){ document.getElementById('pingBadge').innerText = 'offline'; }
-  setTimeout(pingLoop, 8000);
-}
-
-async function loadSessions() {
+function renderSessions(sessions) {
   try {
-    const [sessData, activeData] = await Promise.all([api('/api/sessions/list'), api('/api/active')]);
-    if (!sessData.success) return;
-    document.getElementById('statTotal').innerText = sessData.total;
-    document.getElementById('statActive').innerText = activeData.total_active_bots || 0;
+    const sessData = { sessions: sessions || [] };
+    const sig = sessData.sessions.map(s => s.number + (s.connected ? '1' : '0')).join(',');
+    if (sig === _lastSessSig) return;          // nothing changed → no DOM work
+    _lastSessSig = sig;
 
     const listEl = document.getElementById('sessionsList');
     const emptyEl = document.getElementById('emptyMsg');
@@ -560,6 +537,7 @@ async function loadSessions() {
     if (!sessData.sessions.length) { emptyEl.classList.remove('hidden'); return; }
     emptyEl.classList.add('hidden');
 
+    const frag = document.createDocumentFragment();
     sessData.sessions.forEach(s => {
       const row = document.createElement('div');
       row.className = 'session-row flex items-center justify-between px-3 py-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.05] border border-white/[0.05] hover:border-cyan-400/20 cursor-pointer transition';
@@ -577,11 +555,62 @@ async function loadSessions() {
         </div>
         <span class="text-white/20 text-lg">›</span>
       `;
-      listEl.appendChild(row);
+      frag.appendChild(row);
     });
-  } catch (e) {
-    if (e.message === 'unauthorized') location.reload();
+    listEl.appendChild(frag);
+  } catch (e) {}
+}
+
+// ───────── data loading: ONE request (/api/dashboard/overview) instead of four ─────────
+let _ovBusy = null, _pollTimer = null;
+
+function renderStats(d) {
+  document.getElementById('statTotal').innerText = d.total != null ? d.total : (d.sessions || []).length;
+  document.getElementById('statActive').innerText = d.active || 0;
+  if (d.uptimeSeconds != null) document.getElementById('statUptime').innerText = formatUptime(d.uptimeSeconds);
+  if (d.memory) document.getElementById('statRam').innerText = d.memory.rssMB + ' MB';
+}
+
+let _ovAgain = false;
+function loadOverview() {
+  if (_ovBusy) { _ovAgain = true; return _ovBusy; }   // never run two at once — but an action that changed data gets one more refresh right after
+  _ovBusy = (async () => {
+    try {
+      const d = await api('/api/dashboard/overview');
+      if (!d || !d.success) return;
+      renderStats(d);
+      renderSessions(d.sessions);
+      renderNewsletters(d.newsletters);
+    } catch (e) {
+      if (e && e.message === 'unauthorized') { sessionStorage.removeItem('Zeta_admin_key'); location.reload(); }
+    } finally { _ovBusy = null; if (_ovAgain) { _ovAgain = false; loadOverview(); } }
+  })();
+  return _ovBusy;
+}
+// old names are still used by buttons / actions
+function loadSessions() { return loadOverview(); }
+function loadNewsletters() { return loadOverview(); }
+function loadStats() { return loadOverview(); }
+
+function startPolling() {
+  if (_pollTimer) clearInterval(_pollTimer);
+  _pollTimer = setInterval(() => { if (!document.hidden) loadOverview(); }, 12000);   // paused while the tab is in the background
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && adminKey) loadOverview(); });
+
+async function pingLoop() {
+  if (!document.hidden) {
+    const t0 = Date.now();
+    try { await fetch('/', { cache: 'no-store' }); document.getElementById('pingBadge').innerText = (Date.now() - t0) + 'ms'; }
+    catch (e) { document.getElementById('pingBadge').innerText = 'offline'; }
   }
+  setTimeout(pingLoop, 10000);
+}
+
+async function boot() {
+  await loadOverview();
+  startPolling();
+  pingLoop();
 }
 
 async function connectAll() {
@@ -642,7 +671,7 @@ function closeModal() {
 // Auto-fill key if remembered this session
 (function(){
   const saved = sessionStorage.getItem('Zeta_admin_key');
-  if (saved) { document.getElementById('adminKeyInput').value = saved; }
+  if (saved) { document.getElementById('adminKeyInput').value = saved; unlock(); }   // was: only pre-filled, you still had to click
 })();
 </script>
 </body>
